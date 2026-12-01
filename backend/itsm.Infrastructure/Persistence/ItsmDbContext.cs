@@ -409,6 +409,12 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.IsSlaPaused).HasDefaultValue(false);
             entity.Property(x => x.SlaTimerPaused).HasDefaultValue(false);
             entity.Property(x => x.SlaAccumulatedPauseMinutes).HasDefaultValue(0);
+            entity.Property(x => x.SlaReactionAccumulatedPauseMinutes).HasDefaultValue(0);
+            entity.Property(x => x.SlaResolutionAccumulatedPauseMinutes).HasDefaultValue(0);
+            entity.Property(x => x.SlaReactionAccumulatedPauseMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.SlaResolutionAccumulatedPauseMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.SlaReactionElapsedMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.SlaResolutionElapsedMinutes).HasPrecision(10, 2);
             entity.Property(x => x.SlaCalendarSnapshot).HasColumnType("jsonb");
             entity.Property(x => x.EscalationLevel).HasDefaultValue(0);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");

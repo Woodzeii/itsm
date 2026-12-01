@@ -172,6 +172,18 @@ export class AuthService {
         return localStorage.getItem(TOKEN_KEY);
     }
 
+    getUserId(): number | null {
+        const token = this.getToken();
+        if (!token) return null;
+
+        const payload = this.decodeJwt(token);
+        const value = payload?.['sub']
+            ?? payload?.['nameid']
+            ?? payload?.['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'];
+        const userId = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
+        return Number.isInteger(userId) && userId > 0 ? userId : null;
+    }
+
     getTenantId(): number | null {
         const tenantId = Number(localStorage.getItem(TENANT_ID_KEY));
         return Number.isInteger(tenantId) && tenantId > 0 ? tenantId : null;

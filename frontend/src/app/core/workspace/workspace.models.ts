@@ -25,6 +25,15 @@ export interface Ticket {
     resolutionSla?: string;
     reactionSlaDeadline?: string | null;
     resolutionSlaDeadline?: string | null;
+    reactionSlaStartedAt?: string | null;
+    resolutionSlaStartedAt?: string | null;
+    actualReactionTime?: string | null;
+    actualResolutionTime?: string | null;
+    reactionSlaBreachedAt?: string | null;
+    resolutionSlaBreachedAt?: string | null;
+    reactionSlaElapsedMinutes?: number | null;
+    resolutionSlaElapsedMinutes?: number | null;
+    isSlaPaused?: boolean;
     assetId?: string;
     requesterLogin?: string;
     requesterId?: number;
@@ -332,6 +341,12 @@ export interface AdminSettings {
     allowAdminsCreateAdmins?: boolean;
     twoFactorMode?: 'all' | 'admins' | 'optional';
     twoFactorGraceDays?: number;
+}
+
+export interface ServiceDeskHeadSetting {
+    userId: number | null;
+    login: string | null;
+    fullName: string | null;
 }
 
 export interface TenantAdminCreationPolicy {

@@ -3,9 +3,9 @@ import { ChangeDetectorRef, Component, HostListener, OnInit, inject } from '@ang
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
-import { finalize } from 'rxjs';
+import { finalize, map, of, switchMap } from 'rxjs';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { AdminSettings, CriticalityLevelOption, EscalationHistoryEntry, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType } from '../../core/workspace/workspace.models';
+import { AdminSettings, CriticalityLevelOption, EscalationHistoryEntry, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
 import { AdminService } from '../../core/admin/admin.service';
 import { RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
@@ -79,7 +79,7 @@ type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
             @if (settings.assignmentMode === 'manual') {
               <label>Ответственный за ручное назначение<select name="manualAssigner" [(ngModel)]="manualAssignerUserId"><option [ngValue]="null">Любой администратор или менеджер</option>@for (user of assignerOptions; track user.id) { <option [ngValue]="user.id">{{ user.fullName }}</option> }</select></label>
             }
-            <label>Руководитель (инженер ТП)<select name="manager" [(ngModel)]="settings.manager">@for (engineer of settings.engineers ?? []; track engineer) { <option [value]="engineer">{{ engineer }}</option> }</select></label>
+            <label>Руководитель службы поддержки (эскалации)<select name="serviceDeskHead" [(ngModel)]="serviceDeskHeadUserId">@for (engineer of serviceDeskHeadOptions; track engineer.id) { <option [ngValue]="engineer.id">{{ engineer.fullName }}</option> }</select></label>
             <label>Поставка<select name="tenantMode" [(ngModel)]="settings.tenantMode"><option value="on-premise">On-premise</option><option value="saas">SaaS с изоляцией тенантов</option></select></label>
             <label>Учёт SLA<select name="slaMode" [(ngModel)]="settings.slaMode"><option value="24/7">Круглосуточно</option><option value="working-hours">По рабочему графику</option></select></label>
             @if (settings.slaMode === 'working-hours') { <label>Рабочий график<input name="workingHours" [(ngModel)]="settings.workingHours" /></label><div class="calendar-settings"><strong>Рабочие дни</strong><div class="day-list">@for (day of weekDays; track day) { <label class="check"><input type="checkbox" [name]="'workday-' + day" [checked]="settings.workingDays.includes(day)" (change)="toggleWorkingDay(day,$event)" /> {{ day }}</label> }</div><strong>Праздничные исключения</strong><div class="inline"><input type="date" name="newHoliday" [(ngModel)]="newHoliday" /><button class="quiet" type="button" [disabled]="!newHoliday" (click)="addHoliday()">Добавить дату</button></div><div class="holiday-list">@for (holiday of settings.holidays; track holiday) { <span>{{ holiday }}<button type="button" [attr.aria-label]="'Убрать праздник ' + holiday" (click)="removeHoliday(holiday)">×</button></span> }</div></div> }
@@ -413,10 +413,15 @@ export class AdminWorkspaceComponent implements OnInit {
     private savedSettingsSnapshot = '';
     private settingsLoaded = false;
     private ticketTypesLoaded = false;
+    private serviceDeskHeadLoaded = false;
+    private assignmentSettingLoaded = false;
+    private savedServiceDeskHeadUserId: number | null = null;
     portalAccountError = '';
     passwordPolicyError = '';
     manualAssignerUserId: number | null = null;
     assignerOptions: { id: number; fullName: string }[] = [];
+    serviceDeskHeadUserId: number | null = null;
+    serviceDeskHeadOptions: UserRecord[] = [];
     ticketTypes: TicketType[] = [];
     forms: TicketFormDefinition[] = [];
     formTicketTypes: TicketFormType[] = [];
@@ -546,10 +551,28 @@ export class AdminWorkspaceComponent implements OnInit {
             error: err => this.error = err.message,
         });
         if (this.section === 'settings') {
+            this.workspace.getServiceDeskHead().subscribe({
+                next: head => {
+                    this.serviceDeskHeadUserId = head.userId;
+                    this.serviceDeskHeadLoaded = true;
+                    this.refreshDirtyBaselineIfLoaded();
+                    this.changeDetector.markForCheck();
+                },
+                error: err => {
+                    this.error = err?.error?.detail ?? err.message;
+                    this.serviceDeskHeadLoaded = true;
+                    this.refreshDirtyBaselineIfLoaded();
+                    this.changeDetector.markForCheck();
+                },
+            });
             this.workspace.getAssignmentSetting().subscribe({
                 next: assignment => {
                     this.manualAssignerUserId = assignment.manualAssignerUserId ?? null;
-                    if (!this.settings) return;
+                    this.assignmentSettingLoaded = true;
+                    if (!this.settings) {
+                        this.refreshDirtyBaselineIfLoaded();
+                        return;
+                    }
                     this.settings = {
                         ...this.settings,
                         assignmentMode: assignment.mode === 'manual' ? 'manual' : 'automatic',
@@ -557,15 +580,42 @@ export class AdminWorkspaceComponent implements OnInit {
                     };
                     this.refreshDirtyBaselineIfLoaded();
                 },
-                error: err => this.error = err?.error?.detail ?? err.message,
-            });
-            this.workspace.getUsers().subscribe({
-                next: users => {
-                    this.assignerOptions = users
-                        .filter(user => user.isActive && (user.roleIds.includes(2) || user.roleIds.includes(4)))
-                        .map(user => ({ id: user.id, fullName: user.fullName }));
+                error: err => {
+                    this.error = err?.error?.detail ?? err.message;
+                    this.assignmentSettingLoaded = true;
+                    this.refreshDirtyBaselineIfLoaded();
                 },
-                error: () => this.assignerOptions = [],
+            });
+            this.workspace.getSystemRoles().subscribe({
+                next: roles => {
+                    const agentRoleId = roles.find(role => role.code === 'agent')?.id;
+                    const assignmentRoleIds = new Set(roles
+                        .filter(role => ['admin', 'tenant_owner', 'manager'].includes(role.code))
+                        .map(role => role.id));
+                    this.workspace.getUsers().subscribe({
+                        next: users => {
+                            this.assignerOptions = users
+                                .filter(user => user.isActive && user.roleIds.some(roleId => assignmentRoleIds.has(roleId)))
+                                .map(user => ({ id: user.id, fullName: user.fullName }));
+                            this.serviceDeskHeadOptions = agentRoleId == null
+                                ? []
+                                : users.filter(user => user.isActive && user.roleIds.includes(agentRoleId));
+                            this.changeDetector.markForCheck();
+                        },
+                        error: err => {
+                            this.error = err.message;
+                            this.assignerOptions = [];
+                            this.serviceDeskHeadOptions = [];
+                            this.changeDetector.markForCheck();
+                        },
+                    });
+                },
+                error: err => {
+                    this.error = err.message;
+                    this.assignerOptions = [];
+                    this.serviceDeskHeadOptions = [];
+                    this.changeDetector.markForCheck();
+                },
             });
         }
         if (this.section === 'settings' || this.section === 'users') {
@@ -680,10 +730,19 @@ export class AdminWorkspaceComponent implements OnInit {
             allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
             manualAssignerUserId: this.manualAssignerUserId,
         };
-        this.workspace.saveAdminSettings(settingsForSave, this.ticketTypes).pipe(finalize(() => {
-            this.settingsSaving = false;
-            this.changeDetector.markForCheck();
-        })).subscribe({
+        this.workspace.saveAdminSettings(settingsForSave, this.ticketTypes).pipe(
+            switchMap(settings => {
+                if (this.serviceDeskHeadUserId == null
+                    || this.serviceDeskHeadUserId === this.savedServiceDeskHeadUserId) {
+                    return of(settings);
+                }
+                return this.workspace.saveServiceDeskHead(this.serviceDeskHeadUserId).pipe(map(() => settings));
+            }),
+            finalize(() => {
+                this.settingsSaving = false;
+                this.changeDetector.markForCheck();
+            }),
+        ).subscribe({
             next: settings => {
                 this.settings = this.normalizeSettings({
                     ...settings,
@@ -1333,18 +1392,24 @@ export class AdminWorkspaceComponent implements OnInit {
             ticketTypes: this.ticketTypes,
             archived: this.archivedTicketTypes.map(type => type.id),
             manualAssignerUserId: this.manualAssignerUserId,
+            serviceDeskHeadUserId: this.serviceDeskHeadUserId,
             allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
         });
     }
 
     private refreshDirtyBaselineIfLoaded(): void {
-        if (!this.savedSettingsSnapshot && this.settingsLoaded && this.ticketTypesLoaded) {
+        if (!this.savedSettingsSnapshot
+            && this.settingsLoaded
+            && this.ticketTypesLoaded
+            && (this.section !== 'settings'
+                || (this.serviceDeskHeadLoaded && this.assignmentSettingLoaded))) {
             this.markSettingsClean();
         }
     }
 
     private markSettingsClean(): void {
         this.savedSettingsSnapshot = this.settingsSnapshot();
+        this.savedServiceDeskHeadUserId = this.serviceDeskHeadUserId;
     }
 
     canDeactivate(): boolean {

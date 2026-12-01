@@ -1950,6 +1950,13 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("sla_policy_id");
 
+                    b.Property<decimal>("SlaReactionAccumulatedPauseMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("sla_reaction_accumulated_pause_minutes");
+
                     b.Property<DateTimeOffset?>("SlaReactionBreachedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_reaction_breached_at");
@@ -1957,6 +1964,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("SlaReactionDeadline")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_reaction_deadline");
+
+                    b.Property<decimal?>("SlaReactionElapsedMinutes")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("sla_reaction_elapsed_minutes");
 
                     b.Property<DateTimeOffset?>("SlaReactionStartedAt")
                         .HasColumnType("timestamp with time zone")
@@ -1966,6 +1978,13 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("sla_reaction_time_minutes");
 
+                    b.Property<decimal>("SlaResolutionAccumulatedPauseMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("sla_resolution_accumulated_pause_minutes");
+
                     b.Property<DateTimeOffset?>("SlaResolutionBreachedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_resolution_breached_at");
@@ -1973,6 +1992,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("SlaResolutionDeadline")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_resolution_deadline");
+
+                    b.Property<decimal?>("SlaResolutionElapsedMinutes")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("sla_resolution_elapsed_minutes");
 
                     b.Property<DateTimeOffset?>("SlaResolutionStartedAt")
                         .HasColumnType("timestamp with time zone")
@@ -2221,7 +2245,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("ticket_id");
 
-                    b.Property<int>("UserId")
+                    b.Property<int?>("UserId")
                         .HasColumnType("integer")
                         .HasColumnName("user_id");
 
@@ -3520,7 +3544,6 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .WithMany("TicketAuditLogs")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
                         .HasConstraintName("fk_ticket_audit_logs_users_user_id");
 
                     b.Navigation("Ticket");

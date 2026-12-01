@@ -84,6 +84,8 @@ describe('AdminWorkspaceComponent user list', () => {
                             portalSlaFields: [],
                             reportAccessRoles: [],
                         }),
+                        getServiceDeskHead: () => of({ userId: 7, login: user.username, fullName: user.fullName }),
+                        saveServiceDeskHead: (userId: number) => of({ userId, login: user.username, fullName: user.fullName }),
                         getAssignmentSetting: () => of({
                             mode: 'auto',
                             manualAssignerUserId: null,
@@ -117,6 +119,7 @@ describe('AdminWorkspaceComponent user list', () => {
                         }),
                         saveForm: (form: unknown) => of(form),
                         getUsers: () => of([]),
+                        getSystemRoles: () => of([{ id: 3, code: 'agent', name: 'Инженер' }]),
                     },
                 },
                 {
@@ -404,6 +407,27 @@ describe('AdminWorkspaceComponent user list', () => {
         fixture.detectChanges();
 
         expect(saveAdminSettings).toHaveBeenCalled();
+        expect(component.hasUnsavedSettings).toBe(false);
+    });
+
+    it('saves a changed Service Desk Head with the administration settings', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const component = fixture.componentInstance;
+        const saveHead = vi.spyOn(TestBed.inject(WorkspaceService), 'saveServiceDeskHead')
+            .mockReturnValue(of({ userId: 42, login: 'new.head', fullName: 'Новый руководитель' }));
+
+        component.serviceDeskHeadUserId = 42;
+        expect(component.hasUnsavedSettings).toBe(true);
+        component.saveSettings();
+        await fixture.whenStable();
+
+        expect(saveHead).toHaveBeenCalledWith(42);
         expect(component.hasUnsavedSettings).toBe(false);
     });
 

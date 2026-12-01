@@ -36,6 +36,7 @@ describe('TicketQueueComponent real queue', () => {
         getTickets: ReturnType<typeof vi.fn>;
         getTicketStatusTransitions: ReturnType<typeof vi.fn>;
         knownAssigneeNames: ReturnType<typeof vi.fn>;
+        knownAssignableAssignees: ReturnType<typeof vi.fn>;
         resolveStatusId: ReturnType<typeof vi.fn>;
         resolveAssigneeId: ReturnType<typeof vi.fn>;
         changeTicketStatus: ReturnType<typeof vi.fn>;
@@ -63,6 +64,7 @@ describe('TicketQueueComponent real queue', () => {
                 { fromStatusId: 4, toStatusId: 5, fromStatusName: 'Проверка', toStatusName: 'Закрыта' },
             ])),
             knownAssigneeNames: vi.fn().mockReturnValue(['Пётр Петров']),
+            knownAssignableAssignees: vi.fn().mockReturnValue([{ id: 5, name: 'Пётр Петров' }]),
             resolveStatusId: vi.fn((name: string) => name === 'В работе' ? 3 : undefined),
             resolveAssigneeId: vi.fn((name: string) => name === 'Пётр Петров' ? 5 : undefined),
             changeTicketStatus: vi.fn().mockImplementation((_id: string, statusId: number) => of({
@@ -121,6 +123,12 @@ describe('TicketQueueComponent real queue', () => {
                                 'В работе': [],
                             },
                         }),
+                        getAssignmentSetting: () => of({
+                            mode: 'manual',
+                            manualAssignerUserId: null,
+                            manualAssignerName: null,
+                            activeAgentsCount: 2,
+                        }),
                         getRequesters: () => of([
                             { id: 7, username: 'anna.belova', fullName: 'Анна Белова', department: 'Бухгалтерия', email: 'anna@itsm.local' },
                         ]),
@@ -128,7 +136,13 @@ describe('TicketQueueComponent real queue', () => {
                 },
                 {
                     provide: AuthService,
-                    useValue: { canRead: () => true, getLogin: () => 'agent', getRole: () => 'agent' },
+                    useValue: {
+                        canRead: () => true,
+                        getLogin: () => 'agent',
+                        getRole: () => 'agent',
+                        getActiveRole: () => 'agent',
+                        getUserId: () => 5,
+                    },
                 },
                 {
                     provide: ActivatedRoute,
@@ -171,6 +185,58 @@ describe('TicketQueueComponent real queue', () => {
             '2030-10-31T12:00:00Z',
             '2030-11-01T10:00:00Z',
         ]);
+    });
+
+    it('updates the visible SLA countdown and marks it breached at the deadline', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2030-10-31T11:57:00Z'));
+        const fixture = createFixture();
+        const ticket = { ...openTicket, reactionSlaDeadline: '2030-10-31T12:00:00Z' };
+        const component = fixture.componentInstance;
+
+        try {
+            expect(component.slaDisplayValue(ticket, 'reaction')).toBe('3 мин');
+            vi.advanceTimersByTime(60_000);
+            expect(component.slaDisplayValue(ticket, 'reaction')).toBe('2 мин');
+            vi.advanceTimersByTime(120_000);
+            expect(component.slaDisplayValue(ticket, 'reaction')).toBe('Просрочено');
+            expect(component.slaState(ticket, 'reaction')).toBe('breached');
+            expect(component.slaState({
+                ...ticket,
+                isSlaPaused: true,
+                reactionSlaBreachedAt: '2030-10-31T11:59:00Z',
+            }, 'reaction')).toBe('breached');
+        } finally {
+            fixture.destroy();
+            vi.useRealTimers();
+        }
+    });
+
+    it('allows only the configured manager to reassign tickets in automatic mode', () => {
+        vi.spyOn(TestBed.inject(WorkspaceService), 'getAssignmentSetting').mockReturnValue(of({
+            mode: 'auto',
+            manualAssignerUserId: 5,
+            manualAssignerName: 'Manager',
+            activeAgentsCount: 2,
+        }));
+        const auth = TestBed.inject(AuthService);
+        vi.spyOn(auth, 'getActiveRole').mockReturnValue('manager');
+        const getUserId = vi.spyOn(auth, 'getUserId').mockReturnValue(6);
+        const fixture = createFixture();
+        const component = fixture.componentInstance;
+
+        component.select(openTicket);
+        fixture.detectChanges();
+        expect(component.canManageAssignment).toBe(false);
+        expect(fixture.nativeElement.querySelector('.assignment')).toBeNull();
+        fixture.destroy();
+
+        getUserId.mockReturnValue(5);
+        const authorizedFixture = createFixture();
+        authorizedFixture.componentInstance.select(openTicket);
+        authorizedFixture.detectChanges();
+        expect(authorizedFixture.componentInstance.canManageAssignment).toBe(true);
+        expect(authorizedFixture.nativeElement.querySelector('.assignment')).not.toBeNull();
     });
 
     it('filters the real queue by status and assignee', () => {

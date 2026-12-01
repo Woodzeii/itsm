@@ -79,6 +79,22 @@ describe('HttpWorkspaceApiService backend contract', () => {
         }));
     });
 
+    it('loads and saves the tenant Service Desk Head setting', () => {
+        let current: { userId: number | null; login: string | null; fullName: string | null } | undefined;
+        service.getServiceDeskHead().subscribe(result => current = result);
+
+        const getRequest = http.expectOne(`${environment.apiBaseUrl}/ticket-configuration/service-desk-head`);
+        expect(getRequest.request.method).toBe('GET');
+        getRequest.flush({ userId: 7, login: 'test.agent', fullName: 'Тестовый инженер' });
+        expect(current).toEqual({ userId: 7, login: 'test.agent', fullName: 'Тестовый инженер' });
+
+        service.saveServiceDeskHead(8).subscribe();
+        const putRequest = http.expectOne(`${environment.apiBaseUrl}/ticket-configuration/service-desk-head`);
+        expect(putRequest.request.method).toBe('PUT');
+        expect(putRequest.request.body).toEqual({ userId: 8 });
+        putRequest.flush({ userId: 8, login: 'other.agent', fullName: 'Другой инженер' });
+    });
+
     it('changes priority through PUT /tickets/{id}', () => {
         service.changeTicketPriority('42', 'Высокий').subscribe();
 

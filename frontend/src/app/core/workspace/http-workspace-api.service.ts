@@ -6,6 +6,7 @@ import { AssetLifecycle } from './workspace.models';
 import { environment } from '../../../environments/environment';
 import {
     AdminSettings,
+    ServiceDeskHeadSetting,
     AssetDetails,
     AssetClassOption,
     AssetMovementRequest,
@@ -420,6 +421,15 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             buildServiceDeskSettingsPayload(settings, ticketTypes),
         ).pipe(map(saved => toAdminSettings(saved)));
     }
+    getServiceDeskHead() {
+        return this.http.get<ServiceDeskHeadSetting>(`${this.baseUrl}/ticket-configuration/service-desk-head`);
+    }
+    saveServiceDeskHead(userId: number) {
+        return this.http.put<ServiceDeskHeadSetting>(
+            `${this.baseUrl}/ticket-configuration/service-desk-head`,
+            { userId },
+        );
+    }
     getTenantAdminCreationPolicy() {
         return this.http.get<TenantAdminCreationPolicy>(`${this.baseUrl}/tenants/settings`).pipe(
             map(normalizeTenantAdminCreationPolicy),
@@ -518,6 +528,11 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
                 for (const status of lookups.statuses) {
                     this.statusIds.set(status.name.toLocaleLowerCase(), status.id);
                 }
+                for (const assignee of lookups.assignees ?? []) {
+                    const key = assignee.name.toLocaleLowerCase();
+                    this.assigneeIds.set(key, assignee.id);
+                    this.assigneeNames.set(key, assignee.name);
+                }
                 return lookups;
             }),
         );
@@ -596,6 +611,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
 
     knownAssigneeNames(): string[] {
         return [...this.assigneeNames.values()].sort((left, right) => left.localeCompare(right, 'ru'));
+    }
+
+    knownAssignableAssignees(): { id: number; name: string }[] {
+        return [...this.assigneeIds.entries()]
+            .map(([name, id]) => ({ id, name: this.assigneeNames.get(name) ?? name }))
+            .sort((left, right) => left.name.localeCompare(right.name, 'ru'));
     }
 
     private rememberLookups(ticket: BackendTicket): void {
@@ -1152,12 +1173,22 @@ interface BackendTicket {
     updatedAt?: string;
     slaReactionDeadline?: string | null;
     slaResolutionDeadline?: string | null;
+    slaReactionStartedAt?: string | null;
+    slaResolutionStartedAt?: string | null;
+    actualReactionTime?: string | null;
+    actualResolutionTime?: string | null;
+    slaReactionBreachedAt?: string | null;
+    slaResolutionBreachedAt?: string | null;
+    slaReactionElapsedMinutes?: number | null;
+    slaResolutionElapsedMinutes?: number | null;
+    isSlaPaused?: boolean;
 }
 
 interface BackendTicketLookups {
     types: { id: number; code: string; name: string }[];
     statuses: { id: number; code: string; name: string }[];
     transitions: TicketStatusTransitionOption[];
+    assignees: { id: number; name: string }[];
 }
 
 interface BackendTicketMessage {
@@ -1352,6 +1383,15 @@ function toTicket(ticket: BackendTicket): Ticket {
         resolutionSla: formatRemaining(ticket.slaResolutionDeadline),
         reactionSlaDeadline: ticket.slaReactionDeadline,
         resolutionSlaDeadline: ticket.slaResolutionDeadline,
+        reactionSlaStartedAt: ticket.slaReactionStartedAt,
+        resolutionSlaStartedAt: ticket.slaResolutionStartedAt,
+        actualReactionTime: ticket.actualReactionTime,
+        actualResolutionTime: ticket.actualResolutionTime,
+        reactionSlaBreachedAt: ticket.slaReactionBreachedAt,
+        resolutionSlaBreachedAt: ticket.slaResolutionBreachedAt,
+        reactionSlaElapsedMinutes: ticket.slaReactionElapsedMinutes,
+        resolutionSlaElapsedMinutes: ticket.slaResolutionElapsedMinutes,
+        isSlaPaused: ticket.isSlaPaused ?? false,
         assetId: ticket.assetId != null ? String(ticket.assetId) : undefined,
         requesterId: ticket.requesterId ?? undefined,
         creatorName: ticket.creatorName,
