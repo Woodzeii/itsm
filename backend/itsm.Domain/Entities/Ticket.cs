@@ -24,6 +24,8 @@ public class Ticket : IMultiTenant
     public int? AssetId { get; set; }
     public JsonElement? CustomFieldsData { get; set; }
     public int? SlaPolicyId { get; set; }
+    public int? SlaReactionTimeMinutes { get; set; }
+    public int? SlaResolutionTimeMinutes { get; set; }
     public DateTimeOffset? SlaReactionStartedAt { get; set; }
     public DateTimeOffset? SlaResolutionStartedAt { get; set; }
     public DateTimeOffset? SlaReactionDeadline { get; set; }

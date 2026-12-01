@@ -99,6 +99,31 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(types).toEqual([{ id: '12', name: 'Инцидент' }]);
     });
 
+    it('loads the backend-allowed ticket status transitions', () => {
+        let transitions: unknown;
+        service.getTicketStatusTransitions().subscribe(result => transitions = result);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/tickets/lookups`);
+        expect(request.request.method).toBe('GET');
+        request.flush({
+            types: [],
+            statuses: [{ id: 1, code: 'new', name: 'Открыта' }],
+            transitions: [{
+                fromStatusId: 1,
+                toStatusId: 2,
+                fromStatusName: 'Открыта',
+                toStatusName: 'Ожидает выполнения',
+            }],
+        });
+
+        expect(transitions).toEqual([{
+            fromStatusId: 1,
+            toStatusId: 2,
+            fromStatusName: 'Открыта',
+            toStatusName: 'Ожидает выполнения',
+        }]);
+    });
+
     it('loads and maps the selected ticket type form schema', () => {
         let form: unknown;
         service.getFormTemplate('12').subscribe(result => form = result);

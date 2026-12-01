@@ -225,19 +225,26 @@ public class TenantService : ITenantService
             };
             _db.SlaPolicies.Add(defaultSlaPolicy);
         }
-
         _db.TicketTypes.AddRange(ticketTypes);
         _db.CriticalityLevels.AddRange(criticalityLevels);
-        _db.TicketStatuses.Add(new TicketStatus
+        var ticketStatuses = new[]
         {
-            TenantId = tenant.Id,
-            Code = "new",
-            Name = "Открыта",
-            IsSlaPausing = false,
-            SortOrder = 1
-        });
+            new TicketStatus { TenantId = tenant.Id, Code = "new", Name = "Открыта", SortOrder = 1 },
+            new TicketStatus { TenantId = tenant.Id, Code = "pending", Name = "Ожидает выполнения", SortOrder = 2 },
+            new TicketStatus { TenantId = tenant.Id, Code = "in_progress", Name = "В работе", SortOrder = 3 },
+            new TicketStatus { TenantId = tenant.Id, Code = "review", Name = "Проверка", IsSlaPausing = true, SortOrder = 4 },
+            new TicketStatus { TenantId = tenant.Id, Code = "closed", Name = "Закрыта", SortOrder = 5 }
+        };
+        _db.TicketStatuses.AddRange(ticketStatuses);
         await _db.SaveChangesAsync(ct);
 
+        _db.TicketStatusTransitions.AddRange(
+            Enumerable.Range(0, ticketStatuses.Length - 1)
+                .Select(index => new TicketStatusTransition
+                {
+                    FromStatusId = ticketStatuses[index].Id,
+                    ToStatusId = ticketStatuses[index + 1].Id
+                }));
         _db.SlaValues.AddRange(
             from type in ticketTypes
             from criticality in criticalityLevels

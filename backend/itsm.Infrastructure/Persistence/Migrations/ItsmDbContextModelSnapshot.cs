@@ -1962,6 +1962,10 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_reaction_started_at");
 
+                    b.Property<int?>("SlaReactionTimeMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("sla_reaction_time_minutes");
+
                     b.Property<DateTimeOffset?>("SlaResolutionBreachedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_resolution_breached_at");
@@ -1973,6 +1977,10 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("SlaResolutionStartedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sla_resolution_started_at");
+
+                    b.Property<int?>("SlaResolutionTimeMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("sla_resolution_time_minutes");
 
                     b.Property<bool>("SlaTimerPaused")
                         .ValueGeneratedOnAdd()
@@ -2530,13 +2538,6 @@ namespace itsm.Infrastructure.Persistence.Migrations
                             CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
                             FromStatusId = 4,
                             ToStatusId = 5
-                        },
-                        new
-                        {
-                            Id = 5,
-                            CreatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
-                            FromStatusId = 4,
-                            ToStatusId = 2
                         },
                         new
                         {

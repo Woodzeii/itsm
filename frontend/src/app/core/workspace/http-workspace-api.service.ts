@@ -36,6 +36,7 @@ import {
     TicketComment,
     TicketHistory,
     TicketAttachment,
+    TicketStatusTransitionOption,
     TicketFormDefinition,
     TicketFormType,
     Ticket,
@@ -580,6 +581,10 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
 
         return [...this.statusIds.entries()]
             .find(([statusName]) => statusName.includes(key) || key.includes(statusName))?.[1];
+    }
+
+    getTicketStatusTransitions(): Observable<TicketStatusTransitionOption[]> {
+        return this.getTicketLookups().pipe(map(lookups => lookups.transitions));
     }
 
     /** ID исполнителя по имени из уже загруженной очереди. */
@@ -1152,6 +1157,7 @@ interface BackendTicket {
 interface BackendTicketLookups {
     types: { id: number; code: string; name: string }[];
     statuses: { id: number; code: string; name: string }[];
+    transitions: TicketStatusTransitionOption[];
 }
 
 interface BackendTicketMessage {

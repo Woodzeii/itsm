@@ -6,7 +6,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
-import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition } from '../../core/workspace/workspace.models';
+import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption } from '../../core/workspace/workspace.models';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
 
 
@@ -59,7 +59,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
             <div class="ticket-facts"><div><small>Автор</small><strong>{{ selected.creatorName || selected.requester }}</strong></div>@if (selected.creatorName) { <div><small>Заявитель</small><strong>{{ selected.requester }}</strong></div> }<div><small>Исполнитель</small><strong>{{ selected.assignee || 'Не назначен' }}</strong></div><div><small>Критичность</small><strong>{{ selected.priority }}</strong></div><div><small>Статус</small><strong>{{ selected.status }}</strong></div><div><small>Реакция</small><strong>{{ selected.reactionSla || '—' }}</strong>@if (selected.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.reactionSlaDeadline">{{ selected.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div><div><small>Решение</small><strong>{{ selected.resolutionSla || selected.slaRemaining }}</strong>@if (selected.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.resolutionSlaDeadline">{{ selected.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div></div>
             @if (settings?.assignmentMode === 'manual') { <div class="assignment"><label>Исполнитель<select name="assignee" [(ngModel)]="assigneeDraft"><option value="">Выбрать инженера</option>@for (engineer of engineerOptions; track engineer) { <option [value]="engineer">{{ engineer }}</option> }</select></label><button class="secondary" type="button" [disabled]="!assigneeDraft || isAssigning" (click)="assign()">Назначить</button><button class="secondary" type="button" [disabled]="isAssigning" (click)="autoAssign()">Распределить автоматически</button></div> }
             @if (isEngineer && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
-            @for (nextStatus of nextStatuses; track nextStatus) { <button class="primary transition" type="button" (click)="changeStatus(nextStatus.statusId)">Перевести в «{{ nextStatus.name }}»</button> }
+            @if (nextStatus; as next) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
 
             @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" (click)="escalate()">Повысить критичность и эскалировать</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
@@ -235,6 +235,7 @@ export class TicketQueueComponent implements OnInit {
     private readonly route = inject(ActivatedRoute);
 
     tickets: Ticket[] = [];
+    statusTransitions: TicketStatusTransitionOption[] = [];
     settings: AdminSettings | null = null;
     selected: Ticket | null = null;
     activityPanel: 'history' | 'comments' | null = null;
@@ -296,16 +297,12 @@ export class TicketQueueComponent implements OnInit {
         const query = this.query.toLocaleLowerCase();
         return this.tickets.filter(ticket => (!this.typeFilter || ticket.type === this.typeFilter) && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter) && (!this.statusFilter || ticket.status === this.statusFilter) && (!this.priorityFilter || ticket.priority === this.priorityFilter) && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
     }
-    get nextStatuses(): { name: string; statusId: number }[] {
-        return this.selected
-            ? (this.settings?.statusTransitions[this.selected.status] ?? [])
-                .map(name => ({
-                    name,
-                    statusId: this.ticketsApi.resolveStatusId(name)
-                        ?? (this.settings?.statuses.findIndex(status => status.name === name) ?? -1) + 1,
-                }))
-                .filter(item => item.statusId > 0)
-            : [];
+    get nextStatus(): { name: string; statusId: number } | null {
+        if (!this.selected?.statusId) return null;
+        const transition = this.statusTransitions.find(item => item.fromStatusId === this.selected?.statusId);
+        return transition
+            ? { name: transition.toStatusName, statusId: transition.toStatusId }
+            : null;
     }
     get visibleComments() { return (this.selected?.comments ?? []).filter(comment => !comment.internal || this.canUseInternalComments); }
     get canSelectRequester(): boolean {
@@ -318,6 +315,16 @@ export class TicketQueueComponent implements OnInit {
         this.isEngineer = this.auth.canRead();
         this.canUseInternalComments = this.auth.getRole() === 'admin' || this.auth.getRole() === 'agent';
         this.load();
+        this.ticketsApi.getTicketStatusTransitions().subscribe({
+            next: transitions => {
+                this.statusTransitions = transitions;
+                this.changeDetector.markForCheck();
+            },
+            error: err => {
+                this.error = err.message;
+                this.changeDetector.markForCheck();
+            },
+        });
       this.workspace.getAdminSettings().subscribe({
           next: settings => { this.settings = settings; this.changeDetector.markForCheck(); },
           error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
@@ -631,7 +638,7 @@ export class TicketQueueComponent implements OnInit {
       this.ticketsApi.changeTicketPriority(this.selected.id, this.priorityDraft).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Критичность изменена на «${ticket.priority}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     changeStatus(statusId: number): void {
-      if (!this.selected || !this.nextStatuses.some(status => status.statusId === statusId)) return;
+      if (!this.selected || this.nextStatus?.statusId !== statusId) return;
       this.ticketsApi.changeTicketStatus(this.selected.id, statusId).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Статус изменен на «${ticket.status}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     addComment(): void {

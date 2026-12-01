@@ -87,7 +87,7 @@ public class TenantServiceTests
             .Include(value => value.CriticalityLevel)
             .Include(value => value.SlaPolicy)
             .ToListAsync();
-        var status = await db.TicketStatuses.SingleAsync();
+        var statuses = await db.TicketStatuses.OrderBy(item => item.SortOrder).ToArrayAsync();
 
         types.Should().BeEquivalentTo(new[]
         {
@@ -109,8 +109,22 @@ public class TenantServiceTests
             && value.SlaPolicy.ScheduleType == "24x7"
             && value.SlaPolicy.ReactionTimeMinutes == 60
             && value.SlaPolicy.ResolutionTimeMinutes == 240);
-        status.Code.Should().Be("new");
-        status.Name.Should().Be("Открыта");
+        statuses.Select(status => status.Code).Should().Equal("new", "pending", "in_progress", "review", "closed");
+        statuses.Select(status => status.Name).Should().Equal(
+            "Открыта",
+            "Ожидает выполнения",
+            "В работе",
+            "Проверка",
+            "Закрыта");
+        var statusIds = statuses.Select(status => status.Id).ToHashSet();
+        var statusTransitions = await db.TicketStatusTransitions
+            .Where(transition => statusIds.Contains(transition.FromStatusId)
+                && statusIds.Contains(transition.ToStatusId))
+            .ToArrayAsync();
+        statusTransitions.Should().HaveCount(4);
+        statusTransitions.Should().OnlyContain(transition =>
+            statuses.Single(status => status.Id == transition.ToStatusId).SortOrder
+            == statuses.Single(status => status.Id == transition.FromStatusId).SortOrder + 1);
     }
 
     [Fact]

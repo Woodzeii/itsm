@@ -639,7 +639,6 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             new TicketStatusTransition { Id = 2, FromStatusId = 2, ToStatusId = 3, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 3, FromStatusId = 3, ToStatusId = 4, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 4, FromStatusId = 4, ToStatusId = 5, CreatedAt = seedDate },
-            new TicketStatusTransition { Id = 5, FromStatusId = 4, ToStatusId = 2, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 6, FromStatusId = 1, ToStatusId = 6, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 7, FromStatusId = 2, ToStatusId = 6, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 8, FromStatusId = 3, ToStatusId = 6, CreatedAt = seedDate },

@@ -222,11 +222,18 @@ public sealed record AssetTicketHistoryItem(
 
 public sealed record TicketLookupsResponse(
     IReadOnlyList<TicketTypeLookup> Types,
-    IReadOnlyList<TicketStatusLookup> Statuses);
+    IReadOnlyList<TicketStatusLookup> Statuses,
+    IReadOnlyList<TicketStatusTransitionLookup> Transitions);
 
 public sealed record TicketTypeLookup(int Id, string Code, string Name);
 
 public sealed record TicketStatusLookup(int Id, string Code, string Name);
+
+public sealed record TicketStatusTransitionLookup(
+    int FromStatusId,
+    int ToStatusId,
+    string FromStatusName,
+    string ToStatusName);
 
 /// <summary>Details recorded for a manual ticket escalation.</summary>
 public sealed record TicketEscalationResponse(

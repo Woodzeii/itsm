@@ -34,6 +34,13 @@ export interface Ticket {
     fields?: Record<string, string | number | boolean | null>;
 }
 
+export interface TicketStatusTransitionOption {
+    fromStatusId: number;
+    toStatusId: number;
+    fromStatusName: string;
+    toStatusName: string;
+}
+
 export interface TicketComment {
     id: string;
     author: string;

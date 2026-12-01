@@ -22,8 +22,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
     private const string RepairTypeCode = "repair";
     private const string ClosedStatusCode = "closed";
-    private const string PendingStatusCode = "pending";
-    private const string ReviewStatusCode = "review";
     private const string EscalatedStatusCode = "escalated";
     private const string InProgressStatusCode = "in_progress";
     private const long MaxAttachmentSizeBytes = 10 * 1024 * 1024;
@@ -78,7 +76,20 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ThenBy(status => status.Id)
             .Select(status => new TicketStatusLookup(status.Id, status.Code ?? string.Empty, status.Name))
             .ToArrayAsync(ct);
-        return new TicketLookupsResponse(types, statuses);
+        var transitions = await (
+            from transition in db.TicketStatusTransitions.AsNoTracking()
+            join source in db.TicketStatuses.AsNoTracking()
+                on transition.FromStatusId equals source.Id
+            join target in db.TicketStatuses.AsNoTracking()
+                on transition.ToStatusId equals target.Id
+            orderby source.SortOrder, target.SortOrder, transition.ToStatusId
+            select new TicketStatusTransitionLookup(
+                transition.FromStatusId,
+                transition.ToStatusId,
+                source.Name,
+                target.Name))
+            .ToArrayAsync(ct);
+        return new TicketLookupsResponse(types, statuses, transitions);
     }
 
     public async Task<IReadOnlyList<RequesterOptionResponse>> GetRequesterOptionsAsync(CancellationToken ct = default) =>
@@ -540,9 +551,11 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.Status = targetStatus;
         ticket.IsSlaPaused = targetStatus.IsSlaPausing;
         ticket.SlaTimerPaused = targetStatus.IsSlaPausing;
-        if (ticket.SlaReactionDeadline is not null && targetStatus.Code == PendingStatusCode)
+        if (ticket.SlaReactionDeadline is not null && targetStatus.Code == InProgressStatusCode)
             ticket.ActualReactionTime ??= now;
-        if (targetStatus.Code is ReviewStatusCode or ClosedStatusCode)
+        if (targetStatus.Code == InProgressStatusCode)
+            StartResolutionTimer(ticket, now);
+        if (targetStatus.Code == ClosedStatusCode)
             ticket.ActualResolutionTime ??= now;
         RecordSlaBreaches(ticket, now);
         ticket.UpdatedAt = now;
@@ -1108,6 +1121,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         var now = DateTimeOffset.UtcNow;
         var oldStatusId = ticket.StatusId;
+        RecordSlaBreaches(ticket, now);
 
         openEscalation.AcceptedByUserId = actorId;
         openEscalation.AcceptedAt = now;
@@ -1115,6 +1129,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         ticket.StatusId = inProgressStatus.Id;
         ticket.Status = inProgressStatus;
+        ticket.ActualReactionTime ??= ticket.SlaReactionDeadline is null ? null : now;
+        StartResolutionTimer(ticket, now);
         ticket.AssigneeId = actorId;
         ticket.Assignee = await db.Users.FirstAsync(user => user.Id == actorId, ct);
         ticket.AssigneeGroupId = null;
@@ -1357,12 +1373,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             SourceType = "web",
             CreatedAt = DateTimeOffset.UtcNow
         };
-        if (isStaff && ticket.SlaReactionDeadline is not null)
-        {
-            var now = message.CreatedAt;
-            RecordSlaBreaches(ticket, now);
-            ticket.ActualReactionTime ??= now;
-        }
         db.TicketMessages.Add(message);
         foreach (var upload in uploads)
         {
@@ -1659,16 +1669,30 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var calendar = SlaCalendarCalculator.CreateSnapshot(schedule, hours, exceptions);
 
         ticket.SlaPolicyId = policy?.Id;
+        ticket.SlaReactionTimeMinutes = reactionDuration;
+        ticket.SlaResolutionTimeMinutes = resolutionDuration;
         ticket.SlaCalendarSnapshot = SlaCalendarCalculator.Serialize(calendar);
         ticket.SlaReactionStartedAt = createdAt;
-        ticket.SlaResolutionStartedAt = createdAt;
         ticket.SlaReactionDeadline = SlaCalendarCalculator.AddWorkingMinutes(
             createdAt,
             reactionDuration,
             calendar);
+        ticket.SlaResolutionStartedAt = null;
+        ticket.SlaResolutionDeadline = null;
+    }
+
+    private static void StartResolutionTimer(Ticket ticket, DateTimeOffset startedAt)
+    {
+        if (ticket.SlaResolutionStartedAt is not null
+            || ticket.SlaResolutionTimeMinutes is not int duration
+            || ticket.SlaCalendarSnapshot is null)
+            return;
+
+        var calendar = SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot);
+        ticket.SlaResolutionStartedAt = startedAt;
         ticket.SlaResolutionDeadline = SlaCalendarCalculator.AddWorkingMinutes(
-            createdAt,
-            resolutionDuration,
+            startedAt,
+            duration,
             calendar);
     }
 

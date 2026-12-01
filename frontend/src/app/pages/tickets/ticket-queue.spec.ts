@@ -34,6 +34,7 @@ describe('TicketQueueComponent real queue', () => {
 
     let api: {
         getTickets: ReturnType<typeof vi.fn>;
+        getTicketStatusTransitions: ReturnType<typeof vi.fn>;
         knownAssigneeNames: ReturnType<typeof vi.fn>;
         resolveStatusId: ReturnType<typeof vi.fn>;
         resolveAssigneeId: ReturnType<typeof vi.fn>;
@@ -55,10 +56,20 @@ describe('TicketQueueComponent real queue', () => {
         queryParams = new BehaviorSubject(convertToParamMap({}));
         api = {
             getTickets: vi.fn().mockReturnValue(of([openTicket, assignedTicket])),
+            getTicketStatusTransitions: vi.fn().mockReturnValue(of([
+                { fromStatusId: 1, toStatusId: 2, fromStatusName: 'Открыта', toStatusName: 'Ожидает выполнения' },
+                { fromStatusId: 2, toStatusId: 3, fromStatusName: 'Ожидает выполнения', toStatusName: 'В работе' },
+                { fromStatusId: 3, toStatusId: 4, fromStatusName: 'В работе', toStatusName: 'Проверка' },
+                { fromStatusId: 4, toStatusId: 5, fromStatusName: 'Проверка', toStatusName: 'Закрыта' },
+            ])),
             knownAssigneeNames: vi.fn().mockReturnValue(['Пётр Петров']),
             resolveStatusId: vi.fn((name: string) => name === 'В работе' ? 3 : undefined),
             resolveAssigneeId: vi.fn((name: string) => name === 'Пётр Петров' ? 5 : undefined),
-            changeTicketStatus: vi.fn().mockReturnValue(of({ ...openTicket, status: 'В работе', statusId: 3 })),
+            changeTicketStatus: vi.fn().mockImplementation((_id: string, statusId: number) => of({
+                ...openTicket,
+                status: statusId === 2 ? 'Ожидает выполнения' : 'В работе',
+                statusId,
+            })),
             assignTicket: vi.fn().mockReturnValue(of({ ...openTicket, assignee: 'Пётр Петров', assigneeId: 5 })),
             getTicketComments: vi.fn().mockReturnValue(of([])),
             getTicketCommentsPage: vi.fn().mockReturnValue(of([])),
@@ -173,14 +184,17 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.filteredTickets.map(ticket => ticket.id)).toEqual(['43']);
     });
 
-    it('builds status buttons with real status ids and calls PUT status endpoint helper', () => {
+    it('offers only the next allowed status and advances to the following transition', () => {
         const component = createComponent();
         component.select(openTicket);
 
-        expect(component.nextStatuses).toEqual([{ name: 'В работе', statusId: 3 }]);
+        expect(component.nextStatus).toEqual({ name: 'Ожидает выполнения', statusId: 2 });
+
+        component.changeStatus(2);
+        expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 2);
+        expect(component.nextStatus).toEqual({ name: 'В работе', statusId: 3 });
 
         component.changeStatus(3);
-
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 3);
     });
 

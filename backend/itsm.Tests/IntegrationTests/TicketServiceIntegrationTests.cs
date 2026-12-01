@@ -18,6 +18,24 @@ namespace itsm.Tests.IntegrationTests;
 public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 {
     [Fact]
+    public async Task TicketLookupsReturnTheBackendStatusTransitionSequence()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var lookups = await CreateService(scope).GetLookupsAsync();
+
+        var standardTransitions = lookups.Transitions
+            .Where(item => item.FromStatusName != "Эскалирована" && item.ToStatusName != "Эскалирована")
+            .Select(item => (item.FromStatusName, item.ToStatusName));
+        Assert.Equal(new[]
+        {
+            ("Открыта", "Ожидает выполнения"),
+            ("Ожидает выполнения", "В работе"),
+            ("В работе", "Проверка"),
+            ("Проверка", "Закрыта")
+        }, standardTransitions);
+    }
+
+    [Fact]
     public async Task GetFormTemplateWithoutSavedTemplateReturnsBuiltInFields()
     {
         await using var scope = await fixture.CreateScopeAsync();
@@ -65,7 +83,9 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal("High", ticket.Priority);
         Assert.Null(ticket.AssigneeId);
         Assert.Equal(ticket.CreatedAt.AddMinutes(60), ticket.SlaReactionDeadline);
-        Assert.Equal(ticket.CreatedAt.AddMinutes(240), ticket.SlaResolutionDeadline);
+        var persistedTicket = await scope.Db.Tickets.SingleAsync(item => item.Id == ticket.Id);
+        Assert.Null(persistedTicket.SlaResolutionStartedAt);
+        Assert.Null(persistedTicket.SlaResolutionDeadline);
         Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
             log.TicketId == ticket.Id && log.FieldName == "created"));
     }
@@ -103,9 +123,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(3, response.CriticalityLevelId);
         Assert.Equal(policy.Id, ticket.SlaPolicyId);
         Assert.Equal(ticket.CreatedAt.AddMinutes(120), ticket.SlaReactionDeadline);
-        Assert.Equal(ticket.CreatedAt.AddMinutes(600), ticket.SlaResolutionDeadline);
+        Assert.Null(ticket.SlaResolutionDeadline);
         Assert.Equal(ticket.CreatedAt, ticket.SlaReactionStartedAt);
-        Assert.Equal(ticket.CreatedAt, ticket.SlaResolutionStartedAt);
+        Assert.Null(ticket.SlaResolutionStartedAt);
+        Assert.Equal(600, ticket.SlaResolutionTimeMinutes);
         Assert.NotNull(ticket.SlaCalendarSnapshot);
 
         await service.ChangeStatusAsync(
@@ -114,9 +135,49 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             creator.Id,
             []);
         ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.Null(ticket.ActualReactionTime);
+        Assert.Null(ticket.SlaResolutionDeadline);
+        await service.CreateMessageAsync(
+            response.Id,
+            new CreateTicketMessageRequest { MessageBody = "Взяли заявку в обработку." },
+            creator.Id,
+            isStaff: true);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.Null(ticket.ActualReactionTime);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 3 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
 
         Assert.NotNull(ticket.ActualReactionTime);
+        Assert.NotNull(ticket.SlaResolutionStartedAt);
+        Assert.Equal(ticket.ActualReactionTime, ticket.SlaResolutionStartedAt);
+        Assert.Equal(
+            SlaCalendarCalculator.AddWorkingMinutes(
+                ticket.SlaResolutionStartedAt.Value,
+                600,
+                SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot!)),
+            ticket.SlaResolutionDeadline);
         Assert.Null(ticket.ActualResolutionTime);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 4 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.Null(ticket.ActualResolutionTime);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 5 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.NotNull(ticket.ActualResolutionTime);
     }
 
     [Fact]
@@ -143,15 +204,21 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
         Assert.Null(ticket.SlaPolicyId);
         Assert.Equal(ticket.CreatedAt.AddMinutes(121), ticket.SlaReactionDeadline);
-        Assert.Equal(ticket.CreatedAt.AddMinutes(601), ticket.SlaResolutionDeadline);
+        Assert.Null(ticket.SlaResolutionDeadline);
 
         await service.ChangeStatusAsync(
             response.Id,
             new ChangeTicketStatusRequest { StatusId = 2 },
             creator.Id,
             []);
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 3 },
+            creator.Id,
+            []);
         ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
         Assert.NotNull(ticket.ActualReactionTime);
+        Assert.Equal(601, (ticket.SlaResolutionDeadline - ticket.SlaResolutionStartedAt)?.TotalMinutes);
     }
 
     [Fact]
@@ -192,7 +259,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
         Assert.Equal("work_hours", SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot!).ScheduleType);
         Assert.NotNull(ticket.SlaReactionDeadline);
-        Assert.NotNull(ticket.SlaResolutionDeadline);
+        Assert.Null(ticket.SlaResolutionDeadline);
     }
 
 
