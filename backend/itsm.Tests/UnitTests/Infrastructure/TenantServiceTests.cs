@@ -61,7 +61,7 @@ public class TenantServiceTests
     }
 
     [Fact]
-    public async Task Create_SeedsPortalIncidentTypeAndInitialStatusForNewTenant()
+    public async Task Create_SeedsDefaultTicketTypesAndInitialStatusForNewTenant()
     {
         var (service, db) = Create();
         var tenant = await service.CreateAsync(new CreateTenantRequest
@@ -74,12 +74,41 @@ public class TenantServiceTests
         });
 
         db.SetTenantId(tenant.Id);
-        var type = await db.TicketTypes.SingleAsync();
+        var types = await db.TicketTypes
+            .OrderBy(type => type.Code)
+            .Select(type => new { type.Code, type.Name, type.IsPortalAvailable })
+            .ToListAsync();
+        var criticalities = await db.CriticalityLevels
+            .OrderBy(level => level.Code)
+            .Select(level => level.Code)
+            .ToListAsync();
+        var slaValues = await db.SlaValues
+            .Include(value => value.TicketType)
+            .Include(value => value.CriticalityLevel)
+            .Include(value => value.SlaPolicy)
+            .ToListAsync();
         var status = await db.TicketStatuses.SingleAsync();
 
-        type.Code.Should().Be("incident");
-        type.Name.Should().Be("Инцидент");
-        type.IsPortalAvailable.Should().BeTrue();
+        types.Should().BeEquivalentTo(new[]
+        {
+            new { Code = "access", Name = "Запрос на доступ", IsPortalAvailable = true },
+            new { Code = "change", Name = "Изменение", IsPortalAvailable = true },
+            new { Code = "incident", Name = "Инцидент", IsPortalAvailable = true },
+            new { Code = "service_request", Name = "Запрос на обслуживание", IsPortalAvailable = true }
+        });
+        criticalities.Should().BeEquivalentTo("high", "low", "medium");
+        slaValues.Should().HaveCount(12);
+        slaValues.Select(value => value.TicketType.Code).Distinct()
+            .Should().BeEquivalentTo("incident", "service_request", "change", "access");
+        slaValues.Select(value => value.CriticalityLevel.Code).Distinct()
+            .Should().BeEquivalentTo("low", "medium", "high");
+        slaValues.Should().OnlyContain(value =>
+            value.ReactionTimeMinutes == 60
+            && value.ResolutionTimeMinutes == 240
+            && value.SlaPolicy != null
+            && value.SlaPolicy.ScheduleType == "24x7"
+            && value.SlaPolicy.ReactionTimeMinutes == 60
+            && value.SlaPolicy.ResolutionTimeMinutes == 240);
         status.Code.Should().Be("new");
         status.Name.Should().Be("Открыта");
     }

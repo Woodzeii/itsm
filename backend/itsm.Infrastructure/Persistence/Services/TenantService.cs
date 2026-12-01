@@ -172,13 +172,62 @@ public class TenantService : ITenantService
         _db.Tenants.Add(tenant);
         await _db.SaveChangesAsync(ct);
 
-        _db.TicketTypes.Add(new TicketType
+        var ticketTypes = new[]
         {
-            TenantId = tenant.Id,
-            Code = "incident",
-            Name = "Инцидент",
-            IsPortalAvailable = true
-        });
+            new TicketType
+            {
+                TenantId = tenant.Id,
+                Code = "incident",
+                Name = "Инцидент",
+                IsPortalAvailable = true
+            },
+            new TicketType
+            {
+                TenantId = tenant.Id,
+                Code = "service_request",
+                Name = "Запрос на обслуживание",
+                IsPortalAvailable = true
+            },
+            new TicketType
+            {
+                TenantId = tenant.Id,
+                Code = "change",
+                Name = "Изменение",
+                IsPortalAvailable = true
+            },
+            new TicketType
+            {
+                TenantId = tenant.Id,
+                Code = "access",
+                Name = "Запрос на доступ",
+                IsPortalAvailable = true
+            }
+        };
+        var criticalityLevels = new[]
+        {
+            new CriticalityLevel { TenantId = tenant.Id, Code = "low", Name = "Низкий", SortOrder = 1 },
+            new CriticalityLevel { TenantId = tenant.Id, Code = "medium", Name = "Средний", SortOrder = 2 },
+            new CriticalityLevel { TenantId = tenant.Id, Code = "high", Name = "Высокий", SortOrder = 3 }
+        };
+        var defaultSlaPolicy = await _db.SlaPolicies.FirstOrDefaultAsync(
+            policy => policy.ScheduleType == "24x7"
+                && policy.ReactionTimeMinutes == 60
+                && policy.ResolutionTimeMinutes == 240,
+            ct);
+        if (defaultSlaPolicy is null)
+        {
+            defaultSlaPolicy = new SlaPolicy
+            {
+                Name = "Стандартный SLA (1 час / 4 часа)",
+                ScheduleType = "24x7",
+                ReactionTimeMinutes = 60,
+                ResolutionTimeMinutes = 240
+            };
+            _db.SlaPolicies.Add(defaultSlaPolicy);
+        }
+
+        _db.TicketTypes.AddRange(ticketTypes);
+        _db.CriticalityLevels.AddRange(criticalityLevels);
         _db.TicketStatuses.Add(new TicketStatus
         {
             TenantId = tenant.Id,
@@ -188,6 +237,20 @@ public class TenantService : ITenantService
             SortOrder = 1
         });
         await _db.SaveChangesAsync(ct);
+
+        _db.SlaValues.AddRange(
+            from type in ticketTypes
+            from criticality in criticalityLevels
+            select new SlaValue
+            {
+                TicketTypeId = type.Id,
+                CriticalityLevelId = criticality.Id,
+                SlaPolicyId = defaultSlaPolicy.Id,
+                ReactionTimeMinutes = 60,
+                ResolutionTimeMinutes = 240
+            });
+        await _db.SaveChangesAsync(ct);
+
         if (transaction is not null)
             await transaction.CommitAsync(ct);
 

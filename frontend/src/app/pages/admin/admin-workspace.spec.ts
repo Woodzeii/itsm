@@ -160,6 +160,41 @@ describe('AdminWorkspaceComponent user list', () => {
         ).toEqual(['ФИО', 'Email', 'Username', 'Департамент', 'Руководитель', 'Статус', 'Роли', '2FA', 'Действия']);
     });
 
+    it('explains SLA time units and per-criticality settings', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        const pageText = (fixture.nativeElement as HTMLElement).textContent ?? '';
+        expect(pageText).toContain('Укажите время в минутах отдельно для каждого типа заявки и уровня критичности.');
+        expect(pageText).toContain('60 — 1 час на реакцию, 240 — 4 часа на решение.');
+        expect(pageText).toContain('Реакция, мин');
+        expect(pageText).toContain('Решение, мин');
+    });
+
+    it('defaults new ticket types to one-hour reaction and four-hour resolution targets', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        component.openTicketTypeEditor();
+
+        expect(component.ticketTypeDraft?.reactionSla).toBe('1 ч');
+        expect(component.ticketTypeDraft?.resolutionSla).toBe('4 ч');
+        expect(Object.values(component.ticketTypeDraft?.slaByCriticality ?? {}))
+            .toEqual([{ reaction: '1 ч', resolution: '4 ч' }]);
+    });
+
     it('does not allow built-in form fields to be deleted', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
             useValue: { snapshot: { data: { section: 'forms' } } },

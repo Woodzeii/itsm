@@ -100,10 +100,11 @@ type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
           </section>
 
           <section class="panel"><header><h2>Типы заявок и SLA</h2><p>Нормативы времени реакции и решения задаются для сочетания типа и критичности</p></header>
+            <p class="field-note sla-guidance">Укажите время в минутах отдельно для каждого типа заявки и уровня критичности. Например: 60 — 1 час на реакцию, 240 — 4 часа на решение.</p>
             <div class="type-toolbar"><button class="quiet" type="button" (click)="openTicketTypeEditor()">+ Добавить тип заявки</button></div>
             <div class="type-list">@for (type of ticketTypes; track type.id) { <article class="type-row">
               <div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div>
-              <div class="sla-grid">@for (level of settings.criticalities; track level) { <div class="sla-level"><strong>{{ level }}</strong><label>Реакция<input [name]="'reaction-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.reaction || type.reactionSla" (ngModelChange)="setTypeSla(type,level,'reaction',$event)" /></label><label>Решение<input [name]="'resolution-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.resolution || type.resolutionSla" (ngModelChange)="setTypeSla(type,level,'resolution',$event)" /></label></div> }</div>
+              <div class="sla-grid">@for (level of settings.criticalities; track level) { <div class="sla-level"><strong>{{ level }}</strong><label>Реакция, мин<input [name]="'reaction-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.reaction || type.reactionSla" (ngModelChange)="setTypeSla(type,level,'reaction',$event)" /></label><label>Решение, мин<input [name]="'resolution-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.resolution || type.resolutionSla" (ngModelChange)="setTypeSla(type,level,'resolution',$event)" /></label></div> }</div>
             </article> }</div>
             @if (archivedTicketTypes.length) {
               <div class="archived-types"><h3>Архив типов заявок</h3>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button><button class="remove-type" type="button" (click)="deleteArchivedType(type)">Удалить</button></div> }</div>
@@ -901,9 +902,9 @@ export class AdminWorkspaceComponent implements OnInit {
                 builtIn: false,
                 slaEnabled: true,
                 reactionSla: '1 ч',
-                resolutionSla: '8 ч',
+                resolutionSla: '4 ч',
                 slaByCriticality: Object.fromEntries(
-                    (this.settings?.criticalities ?? []).map(level => [level, { reaction: '1 ч', resolution: '8 ч' }]),
+                    (this.settings?.criticalities ?? []).map(level => [level, { reaction: '1 ч', resolution: '4 ч' }]),
                 ),
             };
         this.ticketTypeEditorOpen = true;
