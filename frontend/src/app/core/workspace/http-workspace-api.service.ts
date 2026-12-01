@@ -632,7 +632,7 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
         assignmentMode: 'automatic',
         manager: '',
         slaEnabled: true,
-        slaMode: 'working-hours',
+        slaMode: '24/7',
         workingHours: '09:00-18:00',
         workingDays: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт'],
         holidays: [],
@@ -689,6 +689,10 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
         assignmentMode: settings?.assignmentMode === 'manual' ? 'manual' : defaults.assignmentMode,
         manualAssignerUserId: settings?.manualAssignerUserId ?? null,
         slaEnabled: settings?.slaEnabled ?? defaults.slaEnabled,
+        slaMode: settings?.slaMode === 'working-hours' ? 'working-hours' : defaults.slaMode,
+        workingHours: settings?.workingHours ?? defaults.workingHours,
+        workingDays: [...(settings?.workingDays ?? defaults.workingDays)],
+        holidays: [...(settings?.holidays ?? defaults.holidays)],
         criticalities: criticalities.length ? criticalities : defaults.criticalities,
         criticalityLevels: levels.length
             ? levels
@@ -750,6 +754,10 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
         slaEnabled: settings.slaEnabled,
         assignmentMode: settings.assignmentMode === 'manual' ? 'manual' : 'auto',
         manualAssignerUserId: settings.assignmentMode === 'manual' ? (settings.manualAssignerUserId ?? null) : null,
+        slaMode: settings.slaMode,
+        workingHours: settings.workingHours,
+        workingDays: [...settings.workingDays],
+        holidays: [...settings.holidays],
         portalSlaFields: {
             showReactionTime: settings.portalSlaFields.includes('Время реакции'),
             showResolutionTime: settings.portalSlaFields.includes('Время решения'),
@@ -974,6 +982,10 @@ interface BackendServiceDeskSettings {
     allowAdminsCreateAdmins?: boolean;
     canManageAdminCreation?: boolean;
     slaEnabled?: boolean;
+    slaMode?: AdminSettings['slaMode'];
+    workingHours?: string;
+    workingDays?: string[];
+    holidays?: string[];
     assignmentMode?: string;
     manualAssignerUserId?: number | null;
     manualAssignerName?: string | null;
@@ -1332,6 +1344,8 @@ function toTicket(ticket: BackendTicket): Ticket {
         closedOn: isClosed ? ticket.updatedAt : undefined,
         reactionSla: formatRemaining(ticket.slaReactionDeadline),
         resolutionSla: formatRemaining(ticket.slaResolutionDeadline),
+        reactionSlaDeadline: ticket.slaReactionDeadline,
+        resolutionSlaDeadline: ticket.slaResolutionDeadline,
         assetId: ticket.assetId != null ? String(ticket.assetId) : undefined,
         requesterId: ticket.requesterId ?? undefined,
         creatorName: ticket.creatorName,

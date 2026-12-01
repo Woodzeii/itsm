@@ -1,3 +1,4 @@
+using System.Globalization;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
 using itsm.Domain.Entities;
@@ -12,6 +13,9 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     private const int MaxCriticalityLevels = 5;
     private const string ClosedStatusCode = "closed";
     private const string PortalUserRoleCode = "portal_user";
+    private const string HolidayDescription = "service-desk-settings";
+    private const string DefaultWorkingHours = "09:00-18:00";
+    private static readonly string[] DayNames = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
 
     public async Task<ServiceDeskSettingsDto> GetAsync(bool canManageAdminCreation, CancellationToken ct = default)
     {
@@ -29,12 +33,45 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             .OrderBy(user => user.Username)
             .Select(user => user.Username)
             .ToArrayAsync(ct);
+        var workingSchedule = await db.WorkingSchedules.AsNoTracking()
+            .Where(item => item.TenantId == tenant.Id && item.ScheduleType == "work_hours" && item.IsActive)
+            .OrderBy(item => item.Id)
+            .FirstOrDefaultAsync(ct);
+        var workingHours = DefaultWorkingHours;
+        IReadOnlyList<string> workingDays = ["Пн", "Вт", "Ср", "Чт", "Пт"];
+        if (workingSchedule is not null)
+        {
+            var hours = await db.WorkingHours.AsNoTracking()
+                .Where(item => item.WorkingScheduleId == workingSchedule.Id)
+                .OrderBy(item => item.DayOfWeek)
+                .ToArrayAsync(ct);
+            if (hours.Length > 0)
+            {
+                var first = hours[0];
+                var start = first.StartTime.ToString("HH:mm", CultureInfo.InvariantCulture);
+                var end = first.EndTime.ToString("HH:mm", CultureInfo.InvariantCulture);
+                workingHours = $"{start}-{end}";
+                if (hours.Any(hour => hour.DayOfWeek is < 0 or > 6))
+                    throw new InvalidOperationException("В сохранённом SLA-расписании указан некорректный день недели.");
+                workingDays = hours.Select(hour => DayNames[hour.DayOfWeek]).ToArray();
+            }
+        }
+        var holidays = await db.CalendarExceptions.AsNoTracking()
+            .Where(item => item.TenantId == tenant.Id
+                && item.Description == HolidayDescription
+                && !item.IsWorkDay)
+            .OrderBy(item => item.ExceptionDate)
+            .ToArrayAsync(ct);
 
         return new ServiceDeskSettingsDto
         {
             AllowAdminsCreateAdmins = tenant.AllowAdminsCreateAdmins,
             CanManageAdminCreation = canManageAdminCreation,
             SlaEnabled = tenant.SlaEnabled,
+            SlaMode = tenant.SlaMode,
+            WorkingHours = workingHours,
+            WorkingDays = workingDays,
+            Holidays = holidays.Select(item => item.ExceptionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(),
             AssignmentMode = assignment?.Mode ?? "auto",
             ManualAssignerUserId = assignment?.ManualAssignerUserId,
             ManualAssignerName = manualAssignerName,
@@ -72,6 +109,21 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
         if (request.SlaEnabled is bool slaEnabled)
             tenant.SlaEnabled = slaEnabled;
+
+        if (request.SlaMode is string slaMode)
+        {
+            var mode = slaMode.Trim().ToLowerInvariant();
+            if (mode is not ("24/7" or "working-hours"))
+                throw new ArgumentException("Режим SLA должен быть 24/7 или working-hours.");
+            tenant.SlaMode = mode;
+        }
+
+        if (request.WorkingHours is not null || request.WorkingDays is not null || request.Holidays is not null)
+            await ApplyWorkingScheduleAsync(
+                request.WorkingHours ?? DefaultWorkingHours,
+                request.WorkingDays ?? ["Пн", "Вт", "Ср", "Чт", "Пт"],
+                request.Holidays ?? [],
+                ct);
 
         if (request.AssignmentMode is string assignmentMode)
         {
@@ -136,6 +188,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             await ApplyTicketTypesAsync(ticketTypes, ct);
 
         await db.SaveChangesAsync(ct);
+        await EnsureDefaultSlaValuesAsync(ct);
+        await db.SaveChangesAsync(ct);
         if (transaction is not null)
             await transaction.CommitAsync(ct);
 
@@ -188,6 +242,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             CreatedAt = DateTimeOffset.UtcNow
         };
         db.CriticalityLevels.Add(level);
+        await db.SaveChangesAsync(ct);
+        await EnsureDefaultSlaValuesAsync(ct);
         await db.SaveChangesAsync(ct);
         return (await LoadCriticalitiesAsync(ct)).Single(item => item.Id == level.Id);
     }
@@ -300,6 +356,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             IsSlaEnabled = request.IsSlaEnabled
         };
         db.TicketTypes.Add(type);
+        await db.SaveChangesAsync(ct);
+        await EnsureDefaultSlaValuesAsync(ct);
         await db.SaveChangesAsync(ct);
         return (await GetTicketTypesAsync(ct)).Single(item => item.Id == type.Id);
     }
@@ -419,8 +477,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             await UpsertSlaValueAsync(
                 ticketTypeId,
                 criticalityId,
-                item.ReactionTimeMinutes,
-                item.ResolutionTimeMinutes,
+                item.ReactionTimeMinutes ?? 60,
+                item.ResolutionTimeMinutes ?? 240,
                 item.IsDisabled,
                 ct);
         }
@@ -473,6 +531,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             });
         }
 
+        await db.SaveChangesAsync(ct);
+        await EnsureDefaultSlaValuesAsync(ct);
         await db.SaveChangesAsync(ct);
     }
 
@@ -527,8 +587,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
                 await UpsertSlaValueAsync(
                     type.Id,
                     criticalityId,
-                    slaItem.ReactionTimeMinutes,
-                    slaItem.ResolutionTimeMinutes,
+                    slaItem.ReactionTimeMinutes ?? 60,
+                    slaItem.ResolutionTimeMinutes ?? 240,
                     slaItem.IsDisabled,
                     ct);
             }
@@ -578,9 +638,147 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
         value.ReactionTimeMinutes = reactionTimeMinutes;
         value.ResolutionTimeMinutes = resolutionTimeMinutes;
+        value.SlaPolicyId = null;
         value.IsDisabled = isDisabled;
         value.UpdatedAt = DateTimeOffset.UtcNow;
+        if (!isDisabled)
+        {
+            value.ReactionTimeMinutes ??= 60;
+            value.ResolutionTimeMinutes ??= 240;
+            if (value.ReactionTimeMinutes is <= 0 || value.ResolutionTimeMinutes is <= 0)
+                throw new ArgumentException("Длительности SLA должны быть больше нуля.");
+        }
         return value;
+    }
+
+    private async Task EnsureDefaultSlaValuesAsync(CancellationToken ct)
+    {
+        var typeIds = await db.TicketTypes
+            .Where(type => !type.IsArchived)
+            .Select(type => type.Id)
+            .ToArrayAsync(ct);
+        var criticalityIds = await db.CriticalityLevels
+            .Where(level => level.IsActive)
+            .Select(level => level.Id)
+            .ToArrayAsync(ct);
+        if (typeIds.Length == 0 || criticalityIds.Length == 0)
+            return;
+
+        var existingPairs = await db.SlaValues
+            .Where(value => typeIds.Contains(value.TicketTypeId)
+                && criticalityIds.Contains(value.CriticalityLevelId))
+            .Select(value => new { value.TicketTypeId, value.CriticalityLevelId })
+            .ToArrayAsync(ct);
+        var existing = existingPairs
+            .Select(pair => (pair.TicketTypeId, pair.CriticalityLevelId))
+            .ToHashSet();
+        db.SlaValues.AddRange(
+            from typeId in typeIds
+            from criticalityId in criticalityIds
+            where !existing.Contains((typeId, criticalityId))
+            select new SlaValue
+            {
+                TicketTypeId = typeId,
+                CriticalityLevelId = criticalityId,
+                ReactionTimeMinutes = 60,
+                ResolutionTimeMinutes = 240
+            });
+    }
+
+    private async Task ApplyWorkingScheduleAsync(
+        string workingHoursText,
+        IReadOnlyList<string> workingDays,
+        IReadOnlyList<string> holidays,
+        CancellationToken ct)
+    {
+        var pieces = workingHoursText.Split('-', StringSplitOptions.TrimEntries);
+        if (pieces.Length != 2
+            || !TimeOnly.TryParseExact(pieces[0], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
+            || !TimeOnly.TryParseExact(pieces[1], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
+            || start >= end)
+            throw new ArgumentException("Рабочее время задайте в формате ЧЧ:ММ-ЧЧ:ММ, например 09:00-18:00.");
+
+        var dayNumbers = workingDays
+            .Select(day => Array.IndexOf(DayNames, day))
+            .ToArray();
+        if (dayNumbers.Length == 0 || dayNumbers.Any(day => day < 0) || dayNumbers.Distinct().Count() != dayNumbers.Length)
+            throw new ArgumentException("Выберите хотя бы один корректный рабочий день.");
+
+        var parsedHolidays = holidays
+            .Select(holiday => DateOnly.TryParseExact(
+                holiday,
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var date)
+                    ? date
+                    : throw new ArgumentException($"Некорректная дата праздника «{holiday}»."))
+            .Distinct()
+            .ToHashSet();
+        var tenantId = db.CurrentTenantId;
+        var schedule = await db.WorkingSchedules
+            .Where(item => item.TenantId == tenantId && item.ScheduleType == "work_hours")
+            .OrderBy(item => item.Id)
+            .FirstOrDefaultAsync(ct);
+        if (schedule is null)
+        {
+            schedule = new WorkingSchedule
+            {
+                TenantId = tenantId,
+                Name = "Рабочий график тенанта",
+                ScheduleType = "work_hours",
+                TimeZoneId = "Europe/Moscow",
+                IsActive = true
+            };
+            db.WorkingSchedules.Add(schedule);
+            await db.SaveChangesAsync(ct);
+        }
+        else
+        {
+            schedule.Version = checked(schedule.Version + 1);
+        }
+        schedule.IsActive = true;
+        var existingHours = await db.WorkingHours
+            .Where(item => item.WorkingScheduleId == schedule.Id)
+            .ToArrayAsync(ct);
+        db.WorkingHours.RemoveRange(existingHours);
+        db.WorkingHours.AddRange(dayNumbers.Select(day => new WorkingHour
+        {
+            WorkingScheduleId = schedule.Id,
+            DayOfWeek = day,
+            StartTime = start,
+            EndTime = end
+        }));
+
+        var ownedHolidays = await db.CalendarExceptions
+            .Where(item => item.TenantId == tenantId && item.Description == HolidayDescription)
+            .ToArrayAsync(ct);
+        db.CalendarExceptions.RemoveRange(ownedHolidays.Where(item => !parsedHolidays.Contains(item.ExceptionDate)));
+        foreach (var date in parsedHolidays)
+        {
+            var existing = await db.CalendarExceptions.FirstOrDefaultAsync(
+                item => item.TenantId == tenantId && item.ExceptionDate == date,
+                ct);
+            if (existing is null)
+            {
+                db.CalendarExceptions.Add(new CalendarException
+                {
+                    TenantId = tenantId,
+                    ExceptionDate = date,
+                    IsWorkDay = false,
+                    Description = HolidayDescription
+                });
+            }
+            else if (existing.Description == HolidayDescription)
+            {
+                existing.IsWorkDay = false;
+            }
+            else if (existing.IsWorkDay)
+            {
+                throw new InvalidOperationException(
+                    $"Дата {date:yyyy-MM-dd} уже настроена как рабочее исключение и не может быть добавлена как праздник.");
+            }
+        }
     }
 
     private async Task<int> ResolveCriticalityIdAsync(TicketTypeSlaValueItem item, CancellationToken ct)

@@ -72,6 +72,25 @@ public sealed class ServiceDeskSettingsServiceTests
     }
 
     [Fact]
+    public async Task CreatingTicketTypeAddsDefaultSlaForEveryActiveCriticality()
+    {
+        var (db, service) = await CreateAsync();
+        await using var _ = db;
+
+        var type = await service.CreateTicketTypeAsync(new CreateTicketTypeRequest
+        {
+            Code = "request",
+            Name = "Запрос"
+        });
+
+        type.SlaValues.Should().HaveCount(4);
+        type.SlaValues.Should().OnlyContain(value =>
+            value.ReactionTimeMinutes == 60
+            && value.ResolutionTimeMinutes == 240
+            && !value.IsDisabled);
+    }
+
+    [Fact]
     public async Task PasswordPolicyRejectsMinimumLengthBelowEight()
     {
         var (db, service) = await CreateAsync();
@@ -93,12 +112,34 @@ public sealed class ServiceDeskSettingsServiceTests
     {
         var (db, service) = await CreateAsync();
         await using var _ = db;
+        db.SlaPolicies.Add(new SlaPolicy
+        {
+            Id = 20,
+            Name = "Старый норматив",
+            ScheduleType = "24x7",
+            ReactionTimeMinutes = 60,
+            ResolutionTimeMinutes = 240
+        });
+        db.SlaValues.Add(new SlaValue
+        {
+            Id = 20,
+            TicketTypeId = 1,
+            CriticalityLevelId = 3,
+            SlaPolicyId = 20,
+            ReactionTimeMinutes = 60,
+            ResolutionTimeMinutes = 240
+        });
+        await db.SaveChangesAsync();
 
         var result = await service.UpdateAsync(
             new UpdateServiceDeskSettingsRequest
             {
                 AllowAdminsCreateAdmins = false,
                 SlaEnabled = false,
+                SlaMode = "working-hours",
+                WorkingHours = "08:30-17:30",
+                WorkingDays = ["Пн", "Вт", "Ср", "Чт", "Пт"],
+                Holidays = ["2026-01-01"],
                 PortalSlaFields = new PortalSlaVisibilityDto { ShowReactionTime = true, ShowResolutionTime = false },
                 PasswordPolicy = new UpdatePasswordPolicyRequest
                 {
@@ -144,12 +185,19 @@ public sealed class ServiceDeskSettingsServiceTests
             value.CriticalityLevelId == 3
             && value.ReactionTimeMinutes == 30
             && value.ResolutionTimeMinutes == 240);
+        (await db.SlaValues.SingleAsync(value => value.TicketTypeId == 1 && value.CriticalityLevelId == 3))
+            .SlaPolicyId.Should().BeNull();
 
         var tenant = await db.Tenants.SingleAsync();
         tenant.AllowAdminsCreateAdmins.Should().BeFalse();
         tenant.SlaEnabled.Should().BeFalse();
+        tenant.SlaMode.Should().Be("working-hours");
         tenant.PortalSlaReactionVisible.Should().BeTrue();
         tenant.PortalSlaResolutionVisible.Should().BeFalse();
+        result.WorkingHours.Should().Be("08:30-17:30");
+        result.WorkingDays.Should().Equal("Пн", "Вт", "Ср", "Чт", "Пт");
+        result.Holidays.Should().ContainSingle("2026-01-01");
+        (await db.CalendarExceptions.SingleAsync()).IsWorkDay.Should().BeFalse();
     }
 
     [Fact]

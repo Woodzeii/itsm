@@ -28,6 +28,7 @@ public class Tenant
 
     // Настройки Service Desk
     public bool SlaEnabled { get; set; } = true;
+    public string SlaMode { get; set; } = "24/7";
     public bool PortalSlaReactionVisible { get; set; } = true;
     public bool PortalSlaResolutionVisible { get; set; } = true;
 

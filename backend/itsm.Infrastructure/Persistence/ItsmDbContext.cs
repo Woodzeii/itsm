@@ -528,6 +528,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.IsActive).HasDefaultValue(true);
             entity.Property(x => x.AllowAdminsCreateAdmins).HasDefaultValue(true);
             entity.Property(x => x.SlaEnabled).HasDefaultValue(true);
+            entity.Property(x => x.SlaMode).HasDefaultValue("24/7");
             entity.Property(x => x.PortalSlaReactionVisible).HasDefaultValue(true);
             entity.Property(x => x.PortalSlaResolutionVisible).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");

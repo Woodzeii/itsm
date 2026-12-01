@@ -23,6 +23,8 @@ export interface Ticket {
     closedOn?: string;
     reactionSla?: string;
     resolutionSla?: string;
+    reactionSlaDeadline?: string | null;
+    resolutionSlaDeadline?: string | null;
     assetId?: string;
     requesterLogin?: string;
     requesterId?: number;

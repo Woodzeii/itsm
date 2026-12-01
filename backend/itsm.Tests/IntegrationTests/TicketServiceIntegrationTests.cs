@@ -64,6 +64,8 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(creator.Id, ticket.RequesterId);
         Assert.Equal("High", ticket.Priority);
         Assert.Null(ticket.AssigneeId);
+        Assert.Equal(ticket.CreatedAt.AddMinutes(60), ticket.SlaReactionDeadline);
+        Assert.Equal(ticket.CreatedAt.AddMinutes(240), ticket.SlaResolutionDeadline);
         Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
             log.TicketId == ticket.Id && log.FieldName == "created"));
     }
@@ -84,14 +86,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             ResolutionTimeMinutes = 600
         };
         db.SlaPolicies.Add(policy);
-        db.SlaValues.Add(new SlaValue
-        {
-            TicketTypeId = 1,
-            CriticalityLevelId = 3,
-            SlaPolicy = policy,
-            ReactionTimeMinutes = 120,
-            ResolutionTimeMinutes = 600
-        });
+        var slaValue = await db.SlaValues.SingleAsync(value =>
+            value.TicketTypeId == 1 && value.CriticalityLevelId == 3);
+        slaValue.SlaPolicy = policy;
+        slaValue.ReactionTimeMinutes = 120;
+        slaValue.ResolutionTimeMinutes = 600;
         await db.SaveChangesAsync();
 
         var response = await service.CreateAsync(
@@ -118,6 +117,82 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
         Assert.NotNull(ticket.ActualReactionTime);
         Assert.Null(ticket.ActualResolutionTime);
+    }
+
+    [Fact]
+    public async Task CreateTicketUsesExplicitSlaTimesWithoutMatchingPolicy()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
+        var creator = await CreateUserAsync(db);
+        var slaValue = await db.SlaValues.SingleAsync(value =>
+            value.TicketTypeId == 1 && value.CriticalityLevelId == 3);
+        slaValue.SlaPolicyId = null;
+        slaValue.ReactionTimeMinutes = 121;
+        slaValue.ResolutionTimeMinutes = 601;
+        await db.SaveChangesAsync();
+
+        var response = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+
+        Assert.Null(ticket.SlaPolicyId);
+        Assert.Equal(ticket.CreatedAt.AddMinutes(121), ticket.SlaReactionDeadline);
+        Assert.Equal(ticket.CreatedAt.AddMinutes(601), ticket.SlaResolutionDeadline);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 2 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.NotNull(ticket.ActualReactionTime);
+    }
+
+    [Fact]
+    public async Task CreateTicketUsesTenantWorkingScheduleWhenConfigured()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
+        var tenant = await db.Tenants.SingleAsync(item => item.Id == 1);
+        tenant.SlaMode = "working-hours";
+        var schedule = new WorkingSchedule
+        {
+            TenantId = tenant.Id,
+            Name = "Tenant business hours",
+            ScheduleType = "work_hours",
+            TimeZoneId = "UTC",
+            IsActive = true
+        };
+        db.WorkingSchedules.Add(schedule);
+        await db.SaveChangesAsync();
+        db.WorkingHours.AddRange(Enumerable.Range(1, 5).Select(day => new WorkingHour
+        {
+            WorkingScheduleId = schedule.Id,
+            DayOfWeek = day,
+            StartTime = new TimeOnly(9, 0),
+            EndTime = new TimeOnly(18, 0)
+        }));
+        await db.SaveChangesAsync();
+        var creator = await CreateUserAsync(db);
+
+        var response = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+
+        Assert.Equal("work_hours", SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot!).ScheduleType);
+        Assert.NotNull(ticket.SlaReactionDeadline);
+        Assert.NotNull(ticket.SlaResolutionDeadline);
     }
 
 

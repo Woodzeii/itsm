@@ -19,6 +19,8 @@ describe('TicketQueueComponent real queue', () => {
         slaRemaining: '2 ч',
         type: 'Инцидент',
         statusId: 1,
+        reactionSlaDeadline: '2030-10-31T12:00:00Z',
+        resolutionSlaDeadline: '2030-11-01T10:00:00Z',
     };
     const assignedTicket: Ticket = {
         ...openTicket,
@@ -140,6 +142,24 @@ describe('TicketQueueComponent real queue', () => {
 
         expect(api.getTickets).toHaveBeenCalled();
         expect(component.tickets.map(ticket => ticket.id)).toEqual(['42', '43']);
+    });
+
+    it('shows absolute reaction and resolution deadlines in the queue and ticket details', () => {
+        const fixture = createFixture();
+        const rowDeadlines = fixture.nativeElement.querySelectorAll('tbody tr:first-child .sla-deadline time');
+
+        expect(Array.from(rowDeadlines, (time: HTMLTimeElement) => time.getAttribute('datetime'))).toEqual([
+            '2030-10-31T12:00:00Z',
+            '2030-11-01T10:00:00Z',
+        ]);
+
+        fixture.componentInstance.select(openTicket);
+        fixture.detectChanges();
+        const detailDeadlines = fixture.nativeElement.querySelectorAll('.ticket-detail .sla-deadline time');
+        expect(Array.from(detailDeadlines, (time: HTMLTimeElement) => time.getAttribute('datetime'))).toEqual([
+            '2030-10-31T12:00:00Z',
+            '2030-11-01T10:00:00Z',
+        ]);
     });
 
     it('filters the real queue by status and assignee', () => {

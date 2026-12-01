@@ -1777,6 +1777,13 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("sla_enabled");
 
+                    b.Property<string>("SlaMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("24/7")
+                        .HasColumnName("sla_mode");
+
                     b.Property<int>("TwoFactorGraceDays")
                         .HasColumnType("integer")
                         .HasColumnName("two_factor_grace_days");
@@ -1820,6 +1827,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                             PortalSlaReactionVisible = true,
                             PortalSlaResolutionVisible = true,
                             SlaEnabled = true,
+                            SlaMode = "24/7",
                             TwoFactorGraceDays = 0,
                             TwoFactorMode = "all"
                         });

@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '../../../environments/environment';
-import { AssetDetails } from './workspace.models';
+import { AdminSettings, AssetDetails } from './workspace.models';
 import { HttpWorkspaceApiService } from './http-workspace-api.service';
 
 describe('HttpWorkspaceApiService backend contract', () => {
@@ -35,6 +35,48 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(request.request.method).toBe('POST');
         expect(request.request.body).toEqual({ assigneeId: 7 });
         request.flush({});
+    });
+
+    it('saves and reloads the tenant SLA schedule settings', () => {
+        const settings: AdminSettings = {
+            assignmentMode: 'automatic',
+            manager: '',
+            slaEnabled: true,
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+            criticalities: ['Низкий'],
+            statuses: [],
+            statusTransitions: {},
+            portalSlaFields: [],
+        };
+        let saved: AdminSettings | undefined;
+
+        service.saveAdminSettings(settings, []).subscribe(result => saved = result);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/service-desk-settings`);
+        expect(request.request.method).toBe('PUT');
+        expect(request.request.body).toEqual(expect.objectContaining({
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+        }));
+        request.flush({
+            slaEnabled: true,
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+        });
+
+        expect(saved).toEqual(expect.objectContaining({
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+        }));
     });
 
     it('changes priority through PUT /tickets/{id}', () => {
@@ -337,6 +379,8 @@ describe('HttpWorkspaceApiService backend contract', () => {
             assignee: 'Пётр Петров',
             assetId: '15',
             fields: { office: 'Москва' },
+            reactionSlaDeadline: '2026-10-31T12:00:00+00:00',
+            resolutionSlaDeadline: '2026-11-01T10:00:00+00:00',
         });
     });
 

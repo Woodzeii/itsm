@@ -540,7 +540,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.Status = targetStatus;
         ticket.IsSlaPaused = targetStatus.IsSlaPausing;
         ticket.SlaTimerPaused = targetStatus.IsSlaPausing;
-        if (ticket.SlaPolicyId is not null && targetStatus.Code == PendingStatusCode)
+        if (ticket.SlaReactionDeadline is not null && targetStatus.Code == PendingStatusCode)
             ticket.ActualReactionTime ??= now;
         if (targetStatus.Code is ReviewStatusCode or ClosedStatusCode)
             ticket.ActualResolutionTime ??= now;
@@ -1357,7 +1357,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             SourceType = "web",
             CreatedAt = DateTimeOffset.UtcNow
         };
-        if (isStaff && ticket.SlaPolicyId is not null)
+        if (isStaff && ticket.SlaReactionDeadline is not null)
         {
             var now = message.CreatedAt;
             RecordSlaBreaches(ticket, now);
@@ -1584,6 +1584,17 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         DateTimeOffset createdAt,
         CancellationToken ct)
     {
+        var tenant = await db.Tenants.AsNoTracking()
+            .Where(item => item.Id == ticket.TenantId)
+            .Select(item => new { item.SlaEnabled, item.SlaMode })
+            .FirstOrDefaultAsync(ct);
+        var ticketTypeSlaEnabled = await db.TicketTypes.AsNoTracking()
+            .Where(item => item.Id == ticket.TypeId)
+            .Select(item => (bool?)item.IsSlaEnabled)
+            .FirstOrDefaultAsync(ct);
+        if (tenant is null || !tenant.SlaEnabled || ticketTypeSlaEnabled != true)
+            return;
+
         var slaValue = await db.SlaValues.AsNoTracking().FirstOrDefaultAsync(
             value => value.TicketTypeId == ticket.TypeId
                 && value.CriticalityLevelId == criticalityLevelId,
@@ -1597,31 +1608,35 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (slaValue.ReactionTimeMinutes is <= 0 || slaValue.ResolutionTimeMinutes is <= 0)
             throw new InvalidOperationException("В SLA должны быть заданы только положительные длительности.");
 
-        var policies = db.SlaPolicies.AsNoTracking();
+        SlaPolicy? policy = null;
         if (slaValue.SlaPolicyId is int configuredPolicyId)
         {
-            policies = policies.Where(policy => policy.Id == configuredPolicyId);
+            policy = await db.SlaPolicies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == configuredPolicyId, ct);
         }
-        else
+
+        if (slaValue.ReactionTimeMinutes is null || slaValue.ResolutionTimeMinutes is null)
         {
-            if (slaValue.ReactionTimeMinutes is int reactionMinutes)
-                policies = policies.Where(policy => policy.ReactionTimeMinutes == reactionMinutes);
-            if (slaValue.ResolutionTimeMinutes is int resolutionMinutes)
-                policies = policies.Where(policy => policy.ResolutionTimeMinutes == resolutionMinutes);
+            if (policy is null)
+            {
+                var policies = db.SlaPolicies.AsNoTracking();
+                if (slaValue.ReactionTimeMinutes is int reactionMinutes)
+                    policies = policies.Where(item => item.ReactionTimeMinutes == reactionMinutes);
+                if (slaValue.ResolutionTimeMinutes is int resolutionMinutes)
+                    policies = policies.Where(item => item.ResolutionTimeMinutes == resolutionMinutes);
+                policy = await policies.OrderBy(item => item.Id).FirstOrDefaultAsync(ct);
+            }
+            if (policy is null)
+                throw new InvalidOperationException(
+                    $"Для типа заявки {ticket.TypeId} и критичности {criticalityLevelId} не найдена SLA-политика с заданными сроками.");
         }
 
-        var policy = await policies.OrderBy(item => item.Id).FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException(
-                $"Для типа заявки {ticket.TypeId} и критичности {criticalityLevelId} не найдена SLA-политика с заданными сроками.");
-
-        var reactionDuration = slaValue.ReactionTimeMinutes ?? policy.ReactionTimeMinutes;
-        var resolutionDuration = slaValue.ResolutionTimeMinutes ?? policy.ResolutionTimeMinutes;
+        var reactionDuration = slaValue.ReactionTimeMinutes ?? policy!.ReactionTimeMinutes;
+        var resolutionDuration = slaValue.ResolutionTimeMinutes ?? policy!.ResolutionTimeMinutes;
         if (reactionDuration <= 0 || resolutionDuration <= 0)
             throw new InvalidOperationException("Длительности реакции и решения в SLA должны быть больше нуля.");
 
-        var scheduleType = string.IsNullOrWhiteSpace(policy.ScheduleType)
-            ? "24x7"
-            : policy.ScheduleType;
+        var scheduleType = tenant.SlaMode == "working-hours" ? "work_hours" : "24x7";
         var tenantId = db.GetCurrentTenantId();
         var schedule = await db.WorkingSchedules.AsNoTracking()
             .Where(item => item.IsActive
@@ -1643,7 +1658,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ToArray();
         var calendar = SlaCalendarCalculator.CreateSnapshot(schedule, hours, exceptions);
 
-        ticket.SlaPolicyId = policy.Id;
+        ticket.SlaPolicyId = policy?.Id;
         ticket.SlaCalendarSnapshot = SlaCalendarCalculator.Serialize(calendar);
         ticket.SlaReactionStartedAt = createdAt;
         ticket.SlaResolutionStartedAt = createdAt;

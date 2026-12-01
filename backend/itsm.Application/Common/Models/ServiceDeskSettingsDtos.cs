@@ -205,6 +205,10 @@ public sealed class ServiceDeskSettingsDto
     public bool AllowAdminsCreateAdmins { get; set; }
     public bool CanManageAdminCreation { get; set; }
     public bool SlaEnabled { get; set; }
+    public string SlaMode { get; set; } = "24/7";
+    public string WorkingHours { get; set; } = "09:00-18:00";
+    public IReadOnlyList<string> WorkingDays { get; set; } = [];
+    public IReadOnlyList<string> Holidays { get; set; } = [];
     public string AssignmentMode { get; set; } = "auto";
     public int? ManualAssignerUserId { get; set; }
     public string? ManualAssignerName { get; set; }
@@ -221,6 +225,10 @@ public sealed class UpdateServiceDeskSettingsRequest
 {
     public bool? AllowAdminsCreateAdmins { get; set; }
     public bool? SlaEnabled { get; set; }
+    public string? SlaMode { get; set; }
+    public string? WorkingHours { get; set; }
+    public IReadOnlyList<string>? WorkingDays { get; set; }
+    public IReadOnlyList<string>? Holidays { get; set; }
     public string? AssignmentMode { get; set; }
     public int? ManualAssignerUserId { get; set; }
     public PortalSlaVisibilityDto? PortalSlaFields { get; set; }
