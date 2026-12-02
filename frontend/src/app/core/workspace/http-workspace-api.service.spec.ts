@@ -532,23 +532,20 @@ describe('HttpWorkspaceApiService backend contract', () => {
         request.flush({ id: 43, title: 'Нет доступа к VPN', typeName: 'Инцидент' });
     });
 
-    it('builds the overview from the real ticket queue', () => {
-        let overview: { metrics: { label: string; value: string }[] } | undefined;
-        service.getOverview().subscribe(result => overview = result);
+    it('loads the overview from the dashboard API with the selected period', () => {
+        let overview: { metrics: { key: string; value: number }[] } | undefined;
+        service.getOverview(30, 'UTC').subscribe(result => overview = result);
 
-        const request = http.expectOne(`${environment.apiBaseUrl}/tickets`);
+        const request = http.expectOne(`${environment.apiBaseUrl}/dashboard/overview?periodDays=30&timeZoneId=UTC`);
         expect(request.request.method).toBe('GET');
-        request.flush([{
-            id: 42,
-            title: 'VPN',
-            statusName: 'Открыта',
-            priority: 'Критический',
-            creatorName: 'Иван',
-            createdAt: new Date().toISOString(),
-        }]);
+        request.flush({
+            metrics: [{ key: 'openTickets', label: 'Открытые заявки', value: 1 }],
+            series: [],
+            recentTickets: [],
+            auditEntries: [],
+        });
 
-        expect(overview?.metrics.find(metric => metric.label === 'Активные заявки')?.value).toBe('1');
-        expect(overview?.metrics.find(metric => metric.label === 'Критические')?.value).toBe('1');
+        expect(overview?.metrics[0]).toEqual({ key: 'openTickets', label: 'Открытые заявки', value: 1 });
     });
 
     it('builds escalations from the ticket queue instead of a missing endpoint', () => {
