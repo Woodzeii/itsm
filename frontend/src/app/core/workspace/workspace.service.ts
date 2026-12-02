@@ -29,7 +29,7 @@ export class WorkspaceService {
     private readonly api = inject(WorkspaceApi);
 
     get supportsTicketTypeConfiguration() { return this.api.supportsTicketTypeConfiguration; }
-    getOverview() { return this.api.getOverview(); }
+    getOverview(periodDays?: number) { return this.api.getOverview(periodDays); }
     getTickets() { return this.api.getTickets(); }
     getAssets() { return this.api.getAssets(); }
     getAssetClasses() { return this.api.getAssetClasses(); }

@@ -61,8 +61,10 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     private readonly assetClassCodes = new Map<string, string>();
     private readonly assigneeNames = new Map<string, string>();
 
-    getOverview() {
-        return this.getTickets().pipe(map(toOverview));
+    getOverview(periodDays = 7) {
+        return this.http.get<OverviewData>(`${this.baseUrl}/dashboard/overview`, {
+            params: { periodDays },
+        });
     }
     getTickets() {
         return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`).pipe(
@@ -894,56 +896,6 @@ function normalizeTenantAdminCreationPolicy(policy: TenantAdminCreationPolicy): 
         twoFactorMode: policy.twoFactorMode ?? 'all',
         twoFactorGraceDays: policy.twoFactorGraceDays ?? 0,
     };
-}
-
-function toOverview(tickets: Ticket[]): OverviewData {
-    const open = tickets.filter(ticket => !isClosedStatus(ticket.status));
-    const critical = open.filter(ticket => {
-        const priority = ticket.priority.toLocaleLowerCase();
-        return priority.includes('крит') || priority.includes('высок');
-    });
-    const overdue = tickets.filter(ticket => ticket.slaRemaining === 'Просрочено');
-
-    return {
-        metrics: [
-            { label: 'Активные заявки', value: String(open.length), change: '' },
-            { label: 'Критические', value: String(critical.length), change: '' },
-            { label: 'Просроченные SLA', value: String(overdue.length), change: '' },
-            { label: 'Всего заявок', value: String(tickets.length), change: '' },
-        ],
-        series: buildWeeklySeries(tickets),
-        recentTickets: tickets.slice(0, 5),
-        activeEscalations: critical.length,
-    };
-}
-
-function buildWeeklySeries(tickets: Ticket[]): OverviewData['series'] {
-    const days = Array.from({ length: 7 }, (_, index) => {
-        const date = new Date();
-        date.setDate(date.getDate() - (6 - index));
-        return date;
-    });
-
-    const incoming = days.map(day => tickets.filter(ticket => sameDay(ticket.createdAt, day)).length);
-    const resolved = days.map(day => tickets.filter(ticket =>
-        isClosedStatus(ticket.status) && sameDay(ticket.closedOn ?? ticket.createdAt, day),
-    ).length);
-    const max = Math.max(1, ...incoming, ...resolved);
-
-    return days.map((day, index) => ({
-        label: day.toLocaleDateString('ru-RU', { weekday: 'short' }),
-        incoming: Math.round(incoming[index] / max * 100),
-        resolved: Math.round(resolved[index] / max * 100),
-    }));
-}
-
-function sameDay(value: string | undefined, day: Date): boolean {
-    if (!value) return false;
-    const date = new Date(value);
-    return !Number.isNaN(date.getTime())
-        && date.getFullYear() === day.getFullYear()
-        && date.getMonth() === day.getMonth()
-        && date.getDate() === day.getDate();
 }
 
 function isClosedStatus(status: string): boolean {

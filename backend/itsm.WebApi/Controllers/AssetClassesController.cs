@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using FluentValidation;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
@@ -41,10 +42,12 @@ public class AssetClassesController : ControllerBase
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid)
             return BadRequest(new { message = "Ошибка валидации", errors = validation.ToDictionary() });
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
 
         try
         {
-            var created = await _service.CreateAsync(request, ct);
+            var created = await _service.CreateAsync(request, ct, actorId);
             return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
         }
         catch (InvalidOperationException ex)
@@ -64,8 +67,10 @@ public class AssetClassesController : ControllerBase
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid)
             return BadRequest(new { message = "Ошибка валидации", errors = validation.ToDictionary() });
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
 
-        var updated = await _service.UpdateAsync(id, request, ct);
+        var updated = await _service.UpdateAsync(id, request, ct, actorId);
         return updated is null ? NotFound() : Ok(updated);
     }
 
@@ -73,9 +78,12 @@ public class AssetClassesController : ControllerBase
     [Authorize(Roles = "admin,tenant_owner")]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+
         try
         {
-            var deleted = await _service.DeleteAsync(id, ct);
+            var deleted = await _service.DeleteAsync(id, ct, actorId);
             return deleted ? NoContent() : NotFound();
         }
         catch (InvalidOperationException ex)
@@ -88,7 +96,10 @@ public class AssetClassesController : ControllerBase
     [Authorize(Roles = "admin,tenant_owner")]
     public async Task<IActionResult> Deactivate(int id, CancellationToken ct)
     {
-        var result = await _service.DeactivateAsync(id, ct);
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+
+        var result = await _service.DeactivateAsync(id, ct, actorId);
         return result is null ? NotFound() : Ok(result);
     }
 
@@ -96,7 +107,10 @@ public class AssetClassesController : ControllerBase
     [Authorize(Roles = "admin,tenant_owner")]
     public async Task<IActionResult> Activate(int id, CancellationToken ct)
     {
-        var result = await _service.ActivateAsync(id, ct);
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+
+        var result = await _service.ActivateAsync(id, ct, actorId);
         return result is null ? NotFound() : Ok(result);
     }
 
@@ -124,10 +138,12 @@ public class AssetClassesController : ControllerBase
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid)
             return BadRequest(new { message = "Ошибка валидации", errors = validation.ToDictionary() });
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
 
         try
         {
-            var created = await _service.CreateAttributeAsync(id, request, ct);
+            var created = await _service.CreateAttributeAsync(id, request, ct, actorId);
             if (created is null) return NotFound();
 
             return CreatedAtAction(nameof(GetAttribute),
@@ -151,8 +167,10 @@ public class AssetClassesController : ControllerBase
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid)
             return BadRequest(new { message = "Ошибка валидации", errors = validation.ToDictionary() });
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
 
-        var updated = await _service.UpdateAttributeAsync(id, attributeId, request, ct);
+        var updated = await _service.UpdateAttributeAsync(id, attributeId, request, ct, actorId);
         return updated is null ? NotFound() : Ok(updated);
     }
 
@@ -160,7 +178,13 @@ public class AssetClassesController : ControllerBase
     [Authorize(Roles = "admin,tenant_owner")]
     public async Task<IActionResult> DeleteAttribute(int id, int attributeId, CancellationToken ct)
     {
-        var deleted = await _service.DeleteAttributeAsync(id, attributeId, ct);
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+
+        var deleted = await _service.DeleteAttributeAsync(id, attributeId, ct, actorId);
         return deleted ? NoContent() : NotFound();
     }
+
+    private bool TryGetUserId(out int userId) =>
+        int.TryParse(User.FindFirstValue("Id") ?? User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
 }

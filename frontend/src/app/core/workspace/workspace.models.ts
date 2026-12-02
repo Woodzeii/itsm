@@ -256,10 +256,26 @@ export interface AutoAssignResult {
 }
 
 export interface OverviewData {
-    metrics: WorkspaceMetric[];
-    series: { label: string; resolved: number; incoming: number }[];
-    recentTickets: Ticket[];
-    activeEscalations: number;
+    metrics: { key: string; label: string; value: number }[];
+    series: { date: string; resolved: number; incoming: number }[];
+    recentTickets: {
+        id: number;
+        ticketNumber: string;
+        title: string;
+        status: string;
+        priority: string | null;
+        assignee: string | null;
+        slaDeadline: string | null;
+        updatedAt: string;
+    }[];
+    auditEntries: {
+        id: number;
+        userName: string | null;
+        entityType: string;
+        entityId: number;
+        action: string;
+        createdAt: string;
+    }[];
 }
 
 export interface CreateTicketRequest {
