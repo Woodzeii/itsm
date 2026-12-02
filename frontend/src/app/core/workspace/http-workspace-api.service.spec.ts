@@ -534,9 +534,9 @@ describe('HttpWorkspaceApiService backend contract', () => {
 
     it('loads the overview from the dashboard API with the selected period', () => {
         let overview: { metrics: { key: string; value: number }[] } | undefined;
-        service.getOverview(30).subscribe(result => overview = result);
+        service.getOverview(30, 'UTC').subscribe(result => overview = result);
 
-        const request = http.expectOne(`${environment.apiBaseUrl}/dashboard/overview?periodDays=30`);
+        const request = http.expectOne(`${environment.apiBaseUrl}/dashboard/overview?periodDays=30&timeZoneId=UTC`);
         expect(request.request.method).toBe('GET');
         request.flush({
             metrics: [{ key: 'openTickets', label: 'Открытые заявки', value: 1 }],

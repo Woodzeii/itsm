@@ -188,13 +188,9 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         manager: this.settings.manager,
     }));
 
-    getOverview(periodDays = 7): Observable<OverviewData> {
+    getOverview(periodDays = 7, _timeZoneId = 'UTC'): Observable<OverviewData> {
         const tickets = this.tickets.slice(0, 10);
-        const days = Array.from({ length: periodDays }, (_, index) => {
-            const date = new Date();
-            date.setDate(date.getDate() - (periodDays - 1 - index));
-            return date;
-        });
+        const buckets = createOverviewBuckets(new Date(), periodDays);
         return of({
             metrics: [
                 { key: 'openTickets', label: 'Открытые заявки', value: this.tickets.filter(ticket => !isClosedStatus(ticket.status)).length },
@@ -202,11 +198,19 @@ export class MockWorkspaceApiService extends WorkspaceApi {
                 { key: 'trackedAssets', label: 'Активы в учёте', value: this.assets.filter(asset => asset.lifecycle !== 'Списан').length },
                 { key: 'monthlyEscalations', label: 'Эскалации за месяц', value: this.escalationHistory.length },
             ],
-            series: days.map(date => ({
-                date: date.toISOString().slice(0, 10),
-                resolved: this.tickets.filter(ticket => isClosedStatus(ticket.status) && sameDay(ticket.closedOn, date)).length,
-                incoming: this.tickets.filter(ticket => sameDay(ticket.createdOn, date)).length,
-            })),
+            series: buckets.map(bucket => {
+                const resolved = this.tickets.filter(ticket =>
+                    isClosedStatus(ticket.status)
+                    && ticket.closedOn
+                    && new Date(ticket.closedOn) >= bucket.start
+                    && new Date(ticket.closedOn) < bucket.endExclusive);
+                return {
+                    date: localDateKey(bucket.start),
+                    endDate: localDateKey(new Date(bucket.endExclusive.getTime() - 86_400_000)),
+                    resolvedOnTime: resolved.filter(ticket => ticket.slaRemaining !== 'Просрочено').length,
+                    resolvedOverdue: resolved.filter(ticket => ticket.slaRemaining === 'Просрочено').length,
+                };
+            }),
             recentTickets: tickets.map(ticket => ({
                 id: Number(ticket.id.replace(/\D/g, '')) || 0,
                 ticketNumber: ticket.ticketNumber ?? ticket.id,
@@ -215,6 +219,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
                 priority: ticket.priority,
                 assignee: ticket.assignee ?? null,
                 slaDeadline: ticket.resolutionSlaDeadline ?? null,
+                slaOverdue: ticket.slaRemaining === 'Просрочено',
                 updatedAt: ticket.createdOn ?? new Date().toISOString(),
             })),
             auditEntries: [],
@@ -905,11 +910,50 @@ function isClosedStatus(status: string): boolean {
     return normalized.includes('закрыт') || normalized.includes('решён') || normalized.includes('решен');
 }
 
-function sameDay(value: string | undefined, day: Date): boolean {
-    if (!value) return false;
-    const date = new Date(value);
-    return !Number.isNaN(date.getTime())
-        && date.getFullYear() === day.getFullYear()
-        && date.getMonth() === day.getMonth()
-        && date.getDate() === day.getDate();
+function createOverviewBuckets(today: Date, periodDays: number): { start: Date; end: Date; endExclusive: Date }[] {
+    const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const makeBucket = (start: Date, end: Date) => {
+        const endExclusive = new Date(end);
+        endExclusive.setDate(endExclusive.getDate() + 1);
+        return { start, end, endExclusive };
+    };
+
+    if (periodDays === 7) {
+        const firstDay = new Date(localToday);
+        firstDay.setDate(firstDay.getDate() - 6);
+        return Array.from({ length: 7 }, (_, index) => {
+            const date = new Date(firstDay);
+            date.setDate(firstDay.getDate() + index);
+            return makeBucket(date, date);
+        });
+    }
+
+    if (periodDays === 30) {
+        const monthStart = new Date(localToday.getFullYear(), localToday.getMonth(), 1);
+        const monthEnd = new Date(localToday.getFullYear(), localToday.getMonth() + 1, 0);
+        const buckets = [];
+        for (let start = monthStart; start <= monthEnd;) {
+            const end = new Date(start);
+            end.setDate(end.getDate() + (7 - end.getDay()) % 7);
+            if (end > monthEnd) end.setTime(monthEnd.getTime());
+            buckets.push(makeBucket(start, end));
+            start = new Date(end);
+            start.setDate(start.getDate() + 1);
+        }
+        return buckets;
+    }
+
+    const firstMonth = new Date(localToday.getFullYear(), localToday.getMonth() - 2, 1);
+    return Array.from({ length: 3 }, (_, index) => {
+        const start = new Date(firstMonth.getFullYear(), firstMonth.getMonth() + index, 1);
+        const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+        return makeBucket(start, end);
+    });
+}
+
+function localDateKey(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
 }

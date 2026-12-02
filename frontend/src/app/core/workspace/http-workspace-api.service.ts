@@ -61,9 +61,9 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     private readonly assetClassCodes = new Map<string, string>();
     private readonly assigneeNames = new Map<string, string>();
 
-    getOverview(periodDays = 7) {
+    getOverview(periodDays = 7, timeZoneId = 'UTC') {
         return this.http.get<OverviewData>(`${this.baseUrl}/dashboard/overview`, {
-            params: { periodDays },
+            params: { periodDays, timeZoneId },
         });
     }
     getTickets() {

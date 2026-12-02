@@ -257,7 +257,7 @@ export interface AutoAssignResult {
 
 export interface OverviewData {
     metrics: { key: string; label: string; value: number }[];
-    series: { date: string; resolved: number; incoming: number }[];
+    series: { date: string; endDate: string; resolvedOnTime: number; resolvedOverdue: number }[];
     recentTickets: {
         id: number;
         ticketNumber: string;
@@ -266,6 +266,7 @@ export interface OverviewData {
         priority: string | null;
         assignee: string | null;
         slaDeadline: string | null;
+        slaOverdue: boolean;
         updatedAt: string;
     }[];
     auditEntries: {
