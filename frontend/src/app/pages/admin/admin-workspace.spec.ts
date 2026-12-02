@@ -21,6 +21,7 @@ describe('AdminWorkspaceComponent user list', () => {
         getFormTemplate: ReturnType<typeof vi.fn>;
         saveForm: ReturnType<typeof vi.fn>;
     };
+    let saveAdminSettings: ReturnType<typeof vi.fn>;
 
     const user: UserSummary = {
         id: 7,
@@ -72,6 +73,7 @@ describe('AdminWorkspaceComponent user list', () => {
             })),
             saveForm: vi.fn().mockImplementation((form: unknown) => of(form)),
         };
+        saveAdminSettings = vi.fn().mockImplementation((settings: unknown) => of(settings));
         await TestBed.configureTestingModule({
             imports: [AdminWorkspaceComponent],
             providers: [
@@ -97,6 +99,8 @@ describe('AdminWorkspaceComponent user list', () => {
                             portalSlaFields: [],
                             reportAccessRoles: [],
                         }),
+                        getServiceDeskHead: () => of({ userId: 7, login: user.username, fullName: user.fullName }),
+                        saveServiceDeskHead: (userId: number) => of({ userId, login: user.username, fullName: user.fullName }),
                         getAssignmentSetting: () => of({
                             mode: 'auto',
                             manualAssignerUserId: null,
@@ -116,6 +120,9 @@ describe('AdminWorkspaceComponent user list', () => {
                             activeAgentsCount: 2,
                         }),
                         getFormTicketTypes: () => of([{ id: '12', name: 'Инцидент' }]),
+                        getTicketTypes: () => of([{ id: '12', name: 'Инцидент', portalAvailable: true, repair: false, slaEnabled: true, reactionSla: '', resolutionSla: '' }]),
+                        saveAdminSettings,
+                        saveTicketTypes: (types: unknown) => of(types),
                         getFormTemplate: () => of({
                             ticketTypeId: '12',
                             ticketTypeName: 'Инцидент',
@@ -127,6 +134,7 @@ describe('AdminWorkspaceComponent user list', () => {
                         }),
                         saveForm: (form: unknown) => of(form),
                         getUsers: () => of([]),
+                        getSystemRoles: () => of([{ id: 3, code: 'agent', name: 'Инженер' }]),
                     },
                 },
                 {
@@ -172,6 +180,90 @@ describe('AdminWorkspaceComponent user list', () => {
                 cell => cell.getAttribute('data-label'),
             ),
         ).toEqual(['ФИО', 'Email', 'Username', 'Департамент', 'Руководитель', 'Статус', 'Роли', '2FA', 'Действия']);
+    });
+
+    it('explains SLA time units and per-criticality settings', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        const component = fixture.componentInstance;
+        (fixture.nativeElement.querySelectorAll('.settings-card')[5] as HTMLElement).click();
+        expect(component.settingsModal).toBe('ticket-types');
+        fixture.detectChanges();
+
+        const pageText = (fixture.nativeElement as HTMLElement).textContent ?? '';
+        expect(pageText).toContain('Укажите время в минутах отдельно для каждого типа заявки и уровня критичности.');
+        expect(pageText).toContain('60 — 1 час на реакцию, 240 — 4 часа на решение.');
+        expect(pageText).toContain('Реакция, мин');
+        expect(pageText).toContain('Решение, мин');
+    });
+
+    it('reverts ticket type and archive edits when the settings modal is cancelled', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        const originalName = component.ticketTypes[0]!.name;
+        component.openSettingsModal('ticket-types');
+        component.ticketTypes[0]!.name = 'Изменённый тип';
+        component.archivedTicketTypes.push({ ...component.ticketTypes[0]!, id: 'archived' });
+        component.openTicketTypeEditor(component.ticketTypes[0]);
+
+        component.closeSettingsModal();
+
+        expect(component.settingsModal).toBeNull();
+        expect(component.ticketTypes[0]!.name).toBe(originalName);
+        expect(component.archivedTicketTypes).toEqual([]);
+        expect(component.ticketTypeEditorOpen).toBe(false);
+    });
+
+    it('closes a settings modal after its changes have been saved', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        component.openSettingsModal('portal-sla');
+        component.settings!.portalSlaFields.push('Время реакции');
+
+        component.saveSettingsFromModal();
+
+        expect(saveAdminSettings).toHaveBeenCalledOnce();
+        expect(component.settingsModal).toBeNull();
+        expect(component.hasUnsavedSettings).toBe(false);
+    });
+
+    it('defaults new ticket types to one-hour reaction and four-hour resolution targets', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        component.openTicketTypeEditor();
+
+        expect(component.ticketTypeDraft?.reactionSla).toBe('1 ч');
+        expect(component.ticketTypeDraft?.resolutionSla).toBe('4 ч');
+        expect(Object.values(component.ticketTypeDraft?.slaByCriticality ?? {}))
+            .toEqual([{ reaction: '1 ч', resolution: '4 ч' }]);
     });
 
     it('does not allow built-in form fields to be deleted', async () => {
@@ -291,7 +383,7 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(fixture.nativeElement.querySelector('button[aria-label="Редактировать пользователя Тестовый Пользователь"]')?.disabled).toBe(true);
     });
 
-    it('shows the admin creation policy prominently to the tenant owner and saves it', () => {
+    it('shows and saves the admin creation policy in its modal for the tenant owner', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
             useValue: { snapshot: { data: { section: 'settings' } } },
         });
@@ -306,12 +398,16 @@ describe('AdminWorkspaceComponent user list', () => {
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
         fixture.detectChanges();
+        await fixture.whenStable();
 
         expect(tenantSettingsApi.getTenantAdminCreationPolicy).toHaveBeenCalledOnce();
         expect(fixture.componentInstance.allowAdminsCreateAdmins).toBe(true);
-        const section = fixture.nativeElement.querySelector('.tenant-admin-policy') as HTMLElement;
-        expect(section.textContent).toContain('Права администраторов');
+        const component = fixture.componentInstance;
+        (fixture.nativeElement.querySelector('.settings-card') as HTMLElement).click();
+        fixture.detectChanges();
+        const section = fixture.nativeElement.querySelector('.modal-content') as HTMLElement;
         expect(section.textContent).toContain('Разрешить администраторам создавать администраторов');
+        expect(fixture.nativeElement.querySelector('.modal > header')?.textContent).toContain('Права администраторов');
 
         const toggle = section.querySelector('input[type="checkbox"]') as HTMLInputElement;
         expect(toggle.disabled).toBe(false);
@@ -320,10 +416,101 @@ describe('AdminWorkspaceComponent user list', () => {
         toggle.dispatchEvent(new Event('change'));
         fixture.detectChanges();
 
-        (section.querySelector('button') as HTMLButtonElement).click();
+        const saveButton = fixture.nativeElement.querySelector('.modal > footer .primary') as HTMLButtonElement;
+        saveButton.click();
 
-        expect(tenantSettingsApi.saveTenantAdminCreationPolicy).toHaveBeenCalledOnce();
         expect(tenantSettingsApi.saveTenantAdminCreationPolicy).toHaveBeenCalledWith(false);
+        expect(saveAdminSettings).not.toHaveBeenCalled();
+    });
+
+    it('enforces criticality limits and protects used levels', () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        component.settings = {
+            ...component.settings!,
+            criticalities: ['A', 'B', 'C', 'D', 'E'],
+            criticalityLevels: ['A', 'B', 'C', 'D', 'E'].map((name, index) => ({
+                id: index + 1,
+                code: name.toLocaleLowerCase(),
+                name,
+                sortOrder: index + 1,
+                isActive: true,
+                assignedTicketCount: 0,
+                canDelete: true,
+            })),
+            maxCriticalityLevels: 5,
+            minCriticalityLevels: 3,
+        };
+
+        component.newCriticality = 'F';
+        component.addCriticality();
+        expect(component.settings.criticalities).toHaveLength(5);
+        expect(component.error).toContain('5');
+
+        component.settings.criticalityLevels![1].assignedTicketCount = 2;
+        component.removeCriticality(1);
+        expect(component.settings.criticalities).toHaveLength(5);
+        expect(component.error).toContain('назначен');
+    });
+
+    it('tracks unsaved changes and resets the dirty state after save', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const component = fixture.componentInstance;
+
+        expect(component.hasUnsavedSettings).toBe(false);
+        (fixture.nativeElement.querySelectorAll('.settings-card')[3] as HTMLElement).click();
+        component.settings!.maxCriticalityLevels = 4;
+        expect(component.hasUnsavedSettings).toBe(true);
+        fixture.detectChanges();
+
+        const saveButton = fixture.nativeElement.querySelector('.modal > footer .primary') as HTMLButtonElement;
+        expect(saveButton.disabled).toBe(false);
+        component.saveSettingsFromModal();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(saveAdminSettings).toHaveBeenCalled();
+        expect(component.hasUnsavedSettings).toBe(false);
+        expect(component.settingsModal).toBeNull();
+
+        (fixture.nativeElement.querySelectorAll('.settings-card')[1] as HTMLElement).click();
+        component.twoFactorMode = 'admins';
+        expect(component.hasUnsavedSettings).toBe(true);
+        component.closeSettingsModal();
+        expect(component.twoFactorMode).toBe('all');
+        expect(component.hasUnsavedSettings).toBe(false);
+    });
+
+    it('saves a changed Service Desk Head with the administration settings', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const component = fixture.componentInstance;
+        const saveHead = vi.spyOn(TestBed.inject(WorkspaceService), 'saveServiceDeskHead')
+            .mockReturnValue(of({ userId: 42, login: 'new.head', fullName: 'Новый руководитель' }));
+
+        component.serviceDeskHeadUserId = 42;
+        expect(component.hasUnsavedSettings).toBe(true);
+        component.saveSettings();
+        await fixture.whenStable();
+
+        expect(saveHead).toHaveBeenCalledWith(42);
+        expect(component.hasUnsavedSettings).toBe(false);
     });
 
     it('keeps only one assignable role when editing a legacy multi-role user', () => {

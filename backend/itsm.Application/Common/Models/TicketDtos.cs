@@ -125,7 +125,16 @@ public sealed record TicketResponse(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     DateTimeOffset? SlaReactionDeadline,
-    DateTimeOffset? SlaResolutionDeadline);
+    DateTimeOffset? SlaResolutionDeadline,
+    DateTimeOffset? SlaReactionStartedAt,
+    DateTimeOffset? SlaResolutionStartedAt,
+    DateTimeOffset? ActualReactionTime,
+    DateTimeOffset? ActualResolutionTime,
+    DateTimeOffset? SlaReactionBreachedAt,
+    DateTimeOffset? SlaResolutionBreachedAt,
+    decimal? SlaReactionElapsedMinutes,
+    decimal? SlaResolutionElapsedMinutes,
+    bool IsSlaPaused);
 
 /// <summary>A message and its author returned for a ticket.</summary>
 public sealed record TicketMessageResponse(
@@ -222,11 +231,21 @@ public sealed record AssetTicketHistoryItem(
 
 public sealed record TicketLookupsResponse(
     IReadOnlyList<TicketTypeLookup> Types,
-    IReadOnlyList<TicketStatusLookup> Statuses);
+    IReadOnlyList<TicketStatusLookup> Statuses,
+    IReadOnlyList<TicketStatusTransitionLookup> Transitions,
+    IReadOnlyList<TicketAssigneeLookup> Assignees);
 
 public sealed record TicketTypeLookup(int Id, string Code, string Name);
 
 public sealed record TicketStatusLookup(int Id, string Code, string Name);
+
+public sealed record TicketAssigneeLookup(int Id, string Name);
+
+public sealed record TicketStatusTransitionLookup(
+    int FromStatusId,
+    int ToStatusId,
+    string FromStatusName,
+    string ToStatusName);
 
 /// <summary>Details recorded for a manual ticket escalation.</summary>
 public sealed record TicketEscalationResponse(

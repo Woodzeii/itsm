@@ -22,8 +22,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
     private const string RepairTypeCode = "repair";
     private const string ClosedStatusCode = "closed";
-    private const string PendingStatusCode = "pending";
-    private const string ReviewStatusCode = "review";
     private const string EscalatedStatusCode = "escalated";
     private const string InProgressStatusCode = "in_progress";
     private const long MaxAttachmentSizeBytes = 10 * 1024 * 1024;
@@ -59,7 +57,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     public async Task<IReadOnlyList<PortalTicketTypeResponse>> GetPortalTicketTypesAsync(CancellationToken ct = default) =>
         await db.TicketTypes
             .AsNoTracking()
-            .Where(type => type.IsPortalAvailable && type.Code != RepairTypeCode)
+            .Where(type => type.IsPortalAvailable && !type.IsArchived && type.Code != RepairTypeCode)
             .OrderBy(type => type.Id)
             .Select(type => new PortalTicketTypeResponse(type.Id, type.Name))
             .ToArrayAsync(ct);
@@ -68,6 +66,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     {
         var types = await db.TicketTypes
             .AsNoTracking()
+            .Where(type => !type.IsArchived)
             .OrderBy(type => type.Id)
             .Select(type => new TicketTypeLookup(type.Id, type.Code ?? string.Empty, type.Name))
             .ToArrayAsync(ct);
@@ -77,7 +76,28 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ThenBy(status => status.Id)
             .Select(status => new TicketStatusLookup(status.Id, status.Code ?? string.Empty, status.Name))
             .ToArrayAsync(ct);
-        return new TicketLookupsResponse(types, statuses);
+        var transitions = await (
+            from transition in db.TicketStatusTransitions.AsNoTracking()
+            join source in db.TicketStatuses.AsNoTracking()
+                on transition.FromStatusId equals source.Id
+            join target in db.TicketStatuses.AsNoTracking()
+                on transition.ToStatusId equals target.Id
+            orderby source.SortOrder, target.SortOrder, transition.ToStatusId
+            select new TicketStatusTransitionLookup(
+                transition.FromStatusId,
+                transition.ToStatusId,
+                source.Name,
+                target.Name))
+            .ToArrayAsync(ct);
+        var assignees = await db.Users
+            .AsNoTracking()
+            .Where(user => user.IsActive
+               && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"))
+            .OrderBy(user => user.FullName)
+            .ThenBy(user => user.Id)
+            .Select(user => new TicketAssigneeLookup(user.Id, user.FullName))
+            .ToArrayAsync(ct);
+        return new TicketLookupsResponse(types, statuses, transitions, assignees);
     }
 
     public async Task<IReadOnlyList<RequesterOptionResponse>> GetRequesterOptionsAsync(CancellationToken ct = default) =>
@@ -116,7 +136,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         bool isEngineer,
         CancellationToken ct = default)
     {
-        var type = await db.TicketTypes.FirstOrDefaultAsync(type => type.Id == request.TypeId, ct)
+        var type = await db.TicketTypes.FirstOrDefaultAsync(type => type.Id == request.TypeId && !type.IsArchived, ct)
             ?? throw new ArgumentException("Тип заявки не найден.");
 
         if (!isStaff && (!type.IsPortalAvailable || type.Code == RepairTypeCode))
@@ -356,6 +376,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (request.AssigneeId.ValueKind != JsonValueKind.Undefined)
         {
             await EnsureManualAssignerAsync(actorId, ct);
+            if (ticket.Status.Code == ClosedStatusCode)
+                throw new InvalidOperationException("В закрытой заявке нельзя изменить исполнителя.");
+
             int? assigneeId = request.AssigneeId.ValueKind switch
             {
                 JsonValueKind.Null => null,
@@ -575,10 +598,12 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.Status = targetStatus;
         ticket.IsSlaPaused = targetStatus.IsSlaPausing;
         ticket.SlaTimerPaused = targetStatus.IsSlaPausing;
-        if (ticket.SlaPolicyId is not null && targetStatus.Code == PendingStatusCode)
-            ticket.ActualReactionTime ??= now;
-        if (targetStatus.Code is ReviewStatusCode or ClosedStatusCode)
-            ticket.ActualResolutionTime ??= now;
+        if (ticket.SlaReactionDeadline is not null && targetStatus.Code == InProgressStatusCode)
+            StopReactionTimer(ticket, now);
+        if (targetStatus.Code == InProgressStatusCode)
+            StartResolutionTimer(ticket, now);
+        if (targetStatus.Code == ClosedStatusCode)
+            StopResolutionTimer(ticket, now);
         RecordSlaBreaches(ticket, now);
         ticket.UpdatedAt = now;
         AddAudit(ticket, actorId, "statusId", oldStatusId.ToString(), targetStatus.Id.ToString());
@@ -605,6 +630,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             return null;
 
         await EnsureManualAssignerAsync(actorId, ct);
+        if (ticket.Status.Code == ClosedStatusCode)
+            throw new InvalidOperationException("В закрытой заявке нельзя изменить исполнителя.");
 
         await ValidateActiveAgentAsync(request.AssigneeId, ct);
         var oldAssigneeId = ticket.AssigneeId;
@@ -634,6 +661,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (ticket is null)
             return null;
 
+        await EnsureManualAssignerAsync(actorId, ct);
         if (ticket.Status.Code == ClosedStatusCode)
             throw new InvalidOperationException("Закрытую заявку нельзя перераспределить.");
 
@@ -721,9 +749,17 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
     private async Task EnsureManualAssignerAsync(int actorId, CancellationToken ct)
     {
-        var requiredId = await db.AssignmentSettings.Where(item => item.Id == 1)
-            .Select(item => item.ManualAssignerUserId).FirstOrDefaultAsync(ct);
-        if (requiredId is int id && (actorId != id || !await db.Users.AnyAsync(user => user.Id == id && user.IsActive, ct)))
+        var setting = await db.AssignmentSettings.FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var canAssign = await db.UserRoleMappings.AnyAsync(mapping =>
+            mapping.UserId == actorId
+            && mapping.User.IsActive
+            && (mapping.Role.Code == "admin"
+                || mapping.Role.Code == "tenant_owner"
+                || mapping.Role.Code == "manager"), ct);
+        if (!canAssign)
+            throw new UnauthorizedAccessException("Назначать исполнителя может только активный администратор, владелец тенанта или руководитель.");
+
+        if (setting?.ManualAssignerUserId is int id && actorId != id)
             throw new UnauthorizedAccessException("Ручное назначение разрешено только ответственному руководителю.");
     }
 
@@ -792,9 +828,94 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var query = db.TicketAuditLogs.AsNoTracking().Where(log => log.FieldName == "autoAssigned");
         if (from is DateTimeOffset start) query = query.Where(log => log.ChangedAt >= start);
         if (to is DateTimeOffset end) query = query.Where(log => log.ChangedAt <= end);
-        var logs = await query.Include(log => log.Ticket).ThenInclude(ticket => ticket.Assignee).Include(log => log.User).OrderByDescending(log => log.ChangedAt).ToListAsync(ct);
-        return logs.Where(log => assigneeId == null || log.Ticket.AssigneeId == assigneeId).Select(log => new AssignmentHistoryItem(log.TicketId, log.Ticket.TicketNumber, log.Ticket.Title, null, null, log.Ticket.AssigneeId, log.Ticket.Assignee?.FullName, "least-loaded", 0, log.ChangedAt, log.User.FullName)).ToArray();
+        var logs = await query
+            .Include(log => log.Ticket)
+            .Include(log => log.User)
+            .OrderByDescending(log => log.ChangedAt)
+            .ToListAsync(ct);
+
+        var entries = logs
+            .Select(log => new
+            {
+                Log = log,
+                Payload = ParseAssignmentPayload(log.NewValue),
+                PreviousAssigneeId = ParseAssigneeId(log.OldValue)
+            })
+            .ToArray();
+
+        var userIds = entries
+            .SelectMany(entry => new[] { entry.Payload.AssigneeId, entry.PreviousAssigneeId })
+            .Where(id => id is not null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+        var names = userIds.Length == 0
+            ? new Dictionary<int, string>()
+            : await db.Users
+                .AsNoTracking()
+                .Where(user => userIds.Contains(user.Id))
+                .ToDictionaryAsync(user => user.Id, user => user.FullName, ct);
+
+        return entries
+            .Where(entry => assigneeId is null || entry.Payload.AssigneeId == assigneeId)
+            .Select(entry => new AssignmentHistoryItem(
+                entry.Log.TicketId,
+                entry.Log.Ticket.TicketNumber,
+                entry.Log.Ticket.Title,
+                entry.PreviousAssigneeId,
+                entry.PreviousAssigneeId is int previousId ? names.GetValueOrDefault(previousId) : null,
+                entry.Payload.AssigneeId,
+                entry.Payload.AssigneeId is int newId ? names.GetValueOrDefault(newId) : null,
+                entry.Payload.Strategy,
+                entry.Payload.OpenTickets,
+                entry.Log.ChangedAt,
+                entry.Log.User?.FullName ?? "Система"))
+            .ToArray();
     }
+
+    private static int? ParseAssigneeId(string? value) =>
+        int.TryParse(value, out var parsedId) ? parsedId : null;
+
+    private static AssignmentPayload ParseAssignmentPayload(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return new AssignmentPayload(null, 0, "least-loaded");
+
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = document.RootElement;
+
+            int? assigneeId = root.TryGetProperty("assigneeId", out var assigneeProperty)
+                && assigneeProperty.ValueKind == JsonValueKind.Number
+                && assigneeProperty.TryGetInt32(out var parsedAssigneeId)
+                    ? parsedAssigneeId
+                    : null;
+
+            var openTickets = root.TryGetProperty("openTickets", out var openTicketsProperty)
+                && openTicketsProperty.ValueKind == JsonValueKind.Number
+                && openTicketsProperty.TryGetInt32(out var parsedOpenTickets)
+                    ? parsedOpenTickets
+                    : 0;
+
+            var strategy = root.TryGetProperty("strategy", out var strategyProperty)
+                && strategyProperty.ValueKind == JsonValueKind.String
+                    ? strategyProperty.GetString()
+                    : null;
+            strategy ??= root.TryGetProperty("reason", out var reasonProperty)
+                && reasonProperty.ValueKind == JsonValueKind.String
+                    ? reasonProperty.GetString()
+                    : null;
+
+            return new AssignmentPayload(assigneeId, openTickets, strategy ?? "least-loaded");
+        }
+        catch (JsonException)
+        {
+            return new AssignmentPayload(null, 0, "least-loaded");
+        }
+    }
+
+    private readonly record struct AssignmentPayload(int? AssigneeId, int OpenTickets, string Strategy);
 
     public async Task<IReadOnlyList<AgentGroupOption>> GetAgentGroupsAsync(CancellationToken ct = default) =>
         await db.AgentGroups.AsNoTracking().OrderBy(group => group.Name).Select(group => new AgentGroupOption(group.Id, group.Code ?? "", group.Name, group.Members.Count)).ToArrayAsync(ct);
@@ -819,9 +940,15 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             var groupId = await db.TicketTypes.Where(type => type.Id == ticket.TypeId).Select(type => type.AssignmentGroupId).FirstOrDefaultAsync(ct);
             var candidate = await PickLeastLoadedAgentAsync(groupId, userId, ct);
             ticket.AssigneeId = candidate?.UserId;
-            ticket.AssigneeGroupId = candidate is null ? ticket.AssigneeGroupId : null;
+            ticket.AssigneeGroupId = candidate is null ? ticket.AssigneeGroupId : groupId;
             AddAudit(ticket, actorId, "assigneeId", userId.ToString(), candidate?.UserId.ToString());
-            AddAudit(ticket, actorId, "autoAssigned", null, JsonSerializer.Serialize(new { reason = "assignee-deactivated", assigneeId = candidate?.UserId }));
+            AddAudit(ticket, actorId, "autoAssigned", null, JsonSerializer.Serialize(new
+            {
+                reason = "assignee-deactivated",
+                assigneeId = candidate?.UserId,
+                openTickets = candidate?.OpenTickets ?? 0,
+                strategy = "assignee-deactivated"
+            }));
         }
         await db.SaveChangesAsync(ct);
     }
@@ -859,6 +986,71 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (escalationRule is not null && (!escalationRule.IsActive || !escalationRule.OnManual))
             throw new UnauthorizedAccessException("Ручная эскалация отключена для этого типа заявки.");
 
+        var escalation = await CreateEscalationAsync(ticket, "OnManual", actorId, ct);
+        await db.SaveChangesAsync(ct);
+        return ToEscalationResponse(escalation);
+    }
+
+    public async Task ProcessSlaEscalationsAsync(CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var transaction = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct)
+            : null;
+
+        var tickets = await TicketQuery()
+            .Where(ticket => !ticket.IsSlaPaused
+                && ticket.Status.Code != ClosedStatusCode
+                && ticket.Status.Code != EscalatedStatusCode
+                && !db.EscalationRules.Any(rule =>
+                    rule.TicketTypeId == ticket.TypeId && (!rule.IsActive || !rule.OnSlaBreach))
+                && ((ticket.ActualReactionTime == null
+                        && ticket.SlaReactionDeadline <= now
+                        && !ticket.IsReactionEscalated)
+                    || (ticket.ActualResolutionTime == null
+                        && ticket.SlaResolutionDeadline <= now
+                        && !ticket.IsResolutionEscalated)))
+            .OrderBy(ticket => ticket.Id)
+            .Take(100)
+            .ToListAsync(ct);
+
+        foreach (var ticket in tickets)
+        {
+            var reactionIsDue = ticket.ActualReactionTime is null
+                && ticket.SlaReactionDeadline <= now
+                && !ticket.IsReactionEscalated;
+            var resolutionIsDue = ticket.ActualResolutionTime is null
+                && ticket.SlaResolutionDeadline <= now
+                && !ticket.IsResolutionEscalated;
+            if (!reactionIsDue && !resolutionIsDue)
+                continue;
+
+            RecordSlaBreaches(ticket, now);
+            var timer = reactionIsDue ? "reaction" : "resolution";
+            await CreateEscalationAsync(
+                ticket,
+                $"OnSlaBreach:{timer}",
+                initiatorUserId: null,
+                ct: ct);
+            if (reactionIsDue)
+                ticket.IsReactionEscalated = true;
+            else
+                ticket.IsResolutionEscalated = true;
+            AddAudit(ticket, null, "automaticEscalation", null, timer);
+        }
+
+        if (tickets.Count > 0)
+            await db.SaveChangesAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
+    }
+
+    private async Task<TicketEscalation> CreateEscalationAsync(
+        Ticket ticket,
+        string reason,
+        int? initiatorUserId,
+        CancellationToken ct)
+    {
         var currentCriticality = ticket.CriticalityLevelId is int criticalityId
             ? await db.CriticalityLevels.FirstOrDefaultAsync(level => level.Id == criticalityId, ct)
             : null;
@@ -916,20 +1108,21 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (toCriticalityId != fromCriticalityId)
         {
             ticket.CriticalityLevelId = toCriticalityId;
-            AddAudit(ticket, actorId, "criticalityLevelId", fromCriticalityId?.ToString(), toCriticalityId?.ToString());
+            AddAudit(ticket, initiatorUserId, "criticalityLevelId", fromCriticalityId?.ToString(), toCriticalityId?.ToString());
         }
 
         ticket.StatusId = escalatedStatus.Id;
         ticket.Status = escalatedStatus;
-        AddAudit(ticket, actorId, "statusId", oldStatusId.ToString(), escalatedStatus.Id.ToString());
+        if (initiatorUserId is int actorId)
+            AddAudit(ticket, actorId, "statusId", oldStatusId.ToString(), escalatedStatus.Id.ToString());
 
         ticket.EscalationLevel++;
         ticket.UpdatedAt = now;
         var escalation = new TicketEscalation
         {
             TicketId = ticket.Id,
-            InitiatorUserId = actorId,
-            Reason = "OnManual",
+            InitiatorUserId = initiatorUserId,
+            Reason = reason,
             FromCriticalityLevelId = fromCriticalityId,
             ToCriticalityLevelId = toCriticalityId == fromCriticalityId ? null : toCriticalityId,
             NotifiedUserIds = JsonSerializer.Serialize(notifiedUserIds),
@@ -947,8 +1140,11 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 ct);
         }
 
-        await db.SaveChangesAsync(ct);
-        return new TicketEscalationResponse(
+        return escalation;
+    }
+
+    private static TicketEscalationResponse ToEscalationResponse(TicketEscalation escalation) =>
+        new(
             escalation.Id,
             escalation.TicketId,
             escalation.Ticket.TicketNumber,
@@ -956,12 +1152,11 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             escalation.Reason,
             escalation.FromCriticalityLevelId,
             escalation.ToCriticalityLevelId,
-            notifiedUserIds,
+            ParseNotifiedUserIds(escalation.NotifiedUserIds),
             escalation.EscalatedAt,
             escalation.AcceptedByUserId,
             escalation.AcceptedAt,
             escalation.Comment);
-    }
 
     public async Task<IReadOnlyList<TicketEscalationResponse>?> GetTicketEscalationsAsync(int id, CancellationToken ct = default)
     {
@@ -1052,6 +1247,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         var now = DateTimeOffset.UtcNow;
         var oldStatusId = ticket.StatusId;
+        RecordSlaBreaches(ticket, now);
 
         openEscalation.AcceptedByUserId = actorId;
         openEscalation.AcceptedAt = now;
@@ -1059,6 +1255,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         ticket.StatusId = inProgressStatus.Id;
         ticket.Status = inProgressStatus;
+        if (ticket.SlaReactionDeadline is not null)
+            StopReactionTimer(ticket, now);
+        StartResolutionTimer(ticket, now);
         ticket.AssigneeId = actorId;
         ticket.Assignee = await db.Users.FirstAsync(user => user.Id == actorId, ct);
         ticket.AssigneeGroupId = null;
@@ -1253,7 +1452,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         return auditLogs.Select(log => new TicketHistoryResponse(
             log.Id,
             FormatAuditEvent(log),
-            log.User.FullName,
+            log.User?.FullName ?? "Система",
             log.ChangedAt)).ToArray();
     }
 
@@ -1301,12 +1500,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             SourceType = "web",
             CreatedAt = DateTimeOffset.UtcNow
         };
-        if (isStaff && ticket.SlaPolicyId is not null)
-        {
-            var now = message.CreatedAt;
-            RecordSlaBreaches(ticket, now);
-            ticket.ActualReactionTime ??= now;
-        }
         db.TicketMessages.Add(message);
         foreach (var upload in uploads)
         {
@@ -1528,6 +1721,17 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         DateTimeOffset createdAt,
         CancellationToken ct)
     {
+        var tenant = await db.Tenants.AsNoTracking()
+            .Where(item => item.Id == ticket.TenantId)
+            .Select(item => new { item.SlaEnabled, item.SlaMode })
+            .FirstOrDefaultAsync(ct);
+        var ticketTypeSlaEnabled = await db.TicketTypes.AsNoTracking()
+            .Where(item => item.Id == ticket.TypeId)
+            .Select(item => (bool?)item.IsSlaEnabled)
+            .FirstOrDefaultAsync(ct);
+        if (tenant is null || !tenant.SlaEnabled || ticketTypeSlaEnabled != true)
+            return;
+
         var slaValue = await db.SlaValues.AsNoTracking().FirstOrDefaultAsync(
             value => value.TicketTypeId == ticket.TypeId
                 && value.CriticalityLevelId == criticalityLevelId,
@@ -1541,31 +1745,35 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (slaValue.ReactionTimeMinutes is <= 0 || slaValue.ResolutionTimeMinutes is <= 0)
             throw new InvalidOperationException("В SLA должны быть заданы только положительные длительности.");
 
-        var policies = db.SlaPolicies.AsNoTracking();
+        SlaPolicy? policy = null;
         if (slaValue.SlaPolicyId is int configuredPolicyId)
         {
-            policies = policies.Where(policy => policy.Id == configuredPolicyId);
+            policy = await db.SlaPolicies.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == configuredPolicyId, ct);
         }
-        else
+
+        if (slaValue.ReactionTimeMinutes is null || slaValue.ResolutionTimeMinutes is null)
         {
-            if (slaValue.ReactionTimeMinutes is int reactionMinutes)
-                policies = policies.Where(policy => policy.ReactionTimeMinutes == reactionMinutes);
-            if (slaValue.ResolutionTimeMinutes is int resolutionMinutes)
-                policies = policies.Where(policy => policy.ResolutionTimeMinutes == resolutionMinutes);
+            if (policy is null)
+            {
+                var policies = db.SlaPolicies.AsNoTracking();
+                if (slaValue.ReactionTimeMinutes is int reactionMinutes)
+                    policies = policies.Where(item => item.ReactionTimeMinutes == reactionMinutes);
+                if (slaValue.ResolutionTimeMinutes is int resolutionMinutes)
+                    policies = policies.Where(item => item.ResolutionTimeMinutes == resolutionMinutes);
+                policy = await policies.OrderBy(item => item.Id).FirstOrDefaultAsync(ct);
+            }
+            if (policy is null)
+                throw new InvalidOperationException(
+                    $"Для типа заявки {ticket.TypeId} и критичности {criticalityLevelId} не найдена SLA-политика с заданными сроками.");
         }
 
-        var policy = await policies.OrderBy(item => item.Id).FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException(
-                $"Для типа заявки {ticket.TypeId} и критичности {criticalityLevelId} не найдена SLA-политика с заданными сроками.");
-
-        var reactionDuration = slaValue.ReactionTimeMinutes ?? policy.ReactionTimeMinutes;
-        var resolutionDuration = slaValue.ResolutionTimeMinutes ?? policy.ResolutionTimeMinutes;
+        var reactionDuration = slaValue.ReactionTimeMinutes ?? policy!.ReactionTimeMinutes;
+        var resolutionDuration = slaValue.ResolutionTimeMinutes ?? policy!.ResolutionTimeMinutes;
         if (reactionDuration <= 0 || resolutionDuration <= 0)
             throw new InvalidOperationException("Длительности реакции и решения в SLA должны быть больше нуля.");
 
-        var scheduleType = string.IsNullOrWhiteSpace(policy.ScheduleType)
-            ? "24x7"
-            : policy.ScheduleType;
+        var scheduleType = tenant.SlaMode == "working-hours" ? "work_hours" : "24x7";
         var tenantId = db.GetCurrentTenantId();
         var schedule = await db.WorkingSchedules.AsNoTracking()
             .Where(item => item.IsActive
@@ -1587,18 +1795,78 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ToArray();
         var calendar = SlaCalendarCalculator.CreateSnapshot(schedule, hours, exceptions);
 
-        ticket.SlaPolicyId = policy.Id;
+        ticket.SlaPolicyId = policy?.Id;
+        ticket.SlaReactionTimeMinutes = reactionDuration;
+        ticket.SlaResolutionTimeMinutes = resolutionDuration;
         ticket.SlaCalendarSnapshot = SlaCalendarCalculator.Serialize(calendar);
         ticket.SlaReactionStartedAt = createdAt;
-        ticket.SlaResolutionStartedAt = createdAt;
         ticket.SlaReactionDeadline = SlaCalendarCalculator.AddWorkingMinutes(
             createdAt,
             reactionDuration,
             calendar);
+        ticket.SlaResolutionStartedAt = null;
+        ticket.SlaResolutionDeadline = null;
+    }
+
+    private static void StartResolutionTimer(Ticket ticket, DateTimeOffset startedAt)
+    {
+        if (ticket.SlaResolutionStartedAt is not null
+            || ticket.SlaResolutionTimeMinutes is not int duration
+            || ticket.SlaCalendarSnapshot is null)
+            return;
+
+        var calendar = SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot);
+        ticket.SlaResolutionStartedAt = startedAt;
+        ticket.SlaResolutionAccumulatedPauseMinutes = 0;
         ticket.SlaResolutionDeadline = SlaCalendarCalculator.AddWorkingMinutes(
-            createdAt,
-            resolutionDuration,
+            startedAt,
+            duration,
             calendar);
+    }
+
+    private static void StopReactionTimer(Ticket ticket, DateTimeOffset stoppedAt)
+    {
+        if (ticket.ActualReactionTime is not null || ticket.SlaReactionStartedAt is not { } startedAt)
+            return;
+
+        if (ticket.SlaCalendarSnapshot is { } snapshot)
+            ticket.SlaReactionElapsedMinutes = CalculateElapsedWorkingMinutes(
+                startedAt,
+                stoppedAt,
+                ticket.SlaReactionAccumulatedPauseMinutes,
+                snapshot);
+        ticket.ActualReactionTime = stoppedAt;
+    }
+
+    private static void StopResolutionTimer(Ticket ticket, DateTimeOffset stoppedAt)
+    {
+        if (ticket.ActualResolutionTime is not null || ticket.SlaResolutionStartedAt is not { } startedAt)
+            return;
+
+        if (ticket.SlaCalendarSnapshot is { } snapshot)
+            ticket.SlaResolutionElapsedMinutes = CalculateElapsedWorkingMinutes(
+                startedAt,
+                stoppedAt,
+                ticket.SlaResolutionAccumulatedPauseMinutes,
+                snapshot);
+        ticket.ActualResolutionTime = stoppedAt;
+    }
+
+    private static decimal CalculateElapsedWorkingMinutes(
+        DateTimeOffset startedAt,
+        DateTimeOffset stoppedAt,
+        decimal accumulatedPauseMinutes,
+        string calendarSnapshot)
+    {
+        var calendar = SlaCalendarCalculator.Deserialize(calendarSnapshot);
+        var workingMinutes = (decimal)SlaCalendarCalculator.WorkingTimeBetween(
+            startedAt,
+            stoppedAt,
+            calendar).TotalMinutes;
+        return Math.Max(0, Math.Round(
+            workingMinutes - accumulatedPauseMinutes,
+            2,
+            MidpointRounding.AwayFromZero));
     }
 
     private static void ResumeSlaTimers(Ticket ticket, DateTimeOffset resumedAt)
@@ -1616,6 +1884,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
             if (ticket.ActualReactionTime is null && ticket.SlaReactionDeadline is { } reactionDeadline)
             {
+                ticket.SlaReactionAccumulatedPauseMinutes += (decimal)pausedWorkingTime.TotalMinutes;
                 if (ticket.SlaReactionBreachedAt is null && pauseStartedAt < reactionDeadline)
                     ticket.SlaReactionDeadline = SlaCalendarCalculator.AddWorkingTime(
                         reactionDeadline,
@@ -1627,6 +1896,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
             if (ticket.ActualResolutionTime is null && ticket.SlaResolutionDeadline is { } resolutionDeadline)
             {
+                ticket.SlaResolutionAccumulatedPauseMinutes += (decimal)pausedWorkingTime.TotalMinutes;
                 if (ticket.SlaResolutionBreachedAt is null && pauseStartedAt < resolutionDeadline)
                     ticket.SlaResolutionDeadline = SlaCalendarCalculator.AddWorkingTime(
                         resolutionDeadline,
@@ -1740,7 +2010,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         });
     }
 
-    private static void AddAudit(Ticket ticket, int userId, string field, string? oldValue, string? newValue)
+    private static void AddAudit(Ticket ticket, int? userId, string field, string? oldValue, string? newValue)
     {
         if (oldValue == newValue)
             return;
@@ -1759,6 +2029,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     {
         if (log.FieldName == "created")
             return "Заявка создана";
+        if (log.FieldName == "automaticEscalation")
+            return $"Автоматическая эскалация по SLA: {log.NewValue}";
 
         var fieldName = log.FieldName switch
         {
@@ -1801,7 +2073,16 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.CreatedAt,
         ticket.UpdatedAt,
         ticket.SlaReactionDeadline,
-        ticket.SlaResolutionDeadline);
+        ticket.SlaResolutionDeadline,
+        ticket.SlaReactionStartedAt,
+        ticket.SlaResolutionStartedAt,
+        ticket.ActualReactionTime,
+        ticket.ActualResolutionTime,
+        ticket.SlaReactionBreachedAt,
+        ticket.SlaResolutionBreachedAt,
+        ticket.SlaReactionElapsedMinutes,
+        ticket.SlaResolutionElapsedMinutes,
+        ticket.IsSlaPaused);
 
     private static TicketMessageResponse ToMessageResponse(TicketMessage message) => new(
         message.Id,
@@ -1833,7 +2114,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             ticket.AssigneeId,
             ticket.Assignee?.FullName,
             escalation.InitiatorUserId,
-            escalation.Initiator?.FullName,
+            escalation.Initiator?.FullName ?? "Автоматически (SLA)",
             escalation.EscalatedAt,
             escalation.AcceptedByUserId,
             escalation.AcceptedAt);

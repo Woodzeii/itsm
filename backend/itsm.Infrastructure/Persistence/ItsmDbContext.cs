@@ -177,6 +177,8 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.HasOne(x => x.AssignmentGroup).WithMany().HasForeignKey(x => x.AssignmentGroupId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(x => x.IsBuiltIn).HasDefaultValue(false);
             entity.Property(x => x.IsPortalAvailable).HasDefaultValue(true);
+            entity.Property(x => x.IsSlaEnabled).HasDefaultValue(true);
+            entity.Property(x => x.IsArchived).HasDefaultValue(false);
         });
 
         modelBuilder.Entity<TicketStatus>(entity =>
@@ -407,6 +409,12 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.IsSlaPaused).HasDefaultValue(false);
             entity.Property(x => x.SlaTimerPaused).HasDefaultValue(false);
             entity.Property(x => x.SlaAccumulatedPauseMinutes).HasDefaultValue(0);
+            entity.Property(x => x.SlaReactionAccumulatedPauseMinutes).HasDefaultValue(0);
+            entity.Property(x => x.SlaResolutionAccumulatedPauseMinutes).HasDefaultValue(0);
+            entity.Property(x => x.SlaReactionAccumulatedPauseMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.SlaResolutionAccumulatedPauseMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.SlaReactionElapsedMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.SlaResolutionElapsedMinutes).HasPrecision(10, 2);
             entity.Property(x => x.SlaCalendarSnapshot).HasColumnType("jsonb");
             entity.Property(x => x.EscalationLevel).HasDefaultValue(0);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
@@ -525,6 +533,10 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.HasIndex(x => x.Code).IsUnique();
             entity.Property(x => x.IsActive).HasDefaultValue(true);
             entity.Property(x => x.AllowAdminsCreateAdmins).HasDefaultValue(true);
+            entity.Property(x => x.SlaEnabled).HasDefaultValue(true);
+            entity.Property(x => x.SlaMode).HasDefaultValue("24/7");
+            entity.Property(x => x.PortalSlaReactionVisible).HasDefaultValue(true);
+            entity.Property(x => x.PortalSlaResolutionVisible).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
         });
 
@@ -633,7 +645,6 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             new TicketStatusTransition { Id = 2, FromStatusId = 2, ToStatusId = 3, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 3, FromStatusId = 3, ToStatusId = 4, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 4, FromStatusId = 4, ToStatusId = 5, CreatedAt = seedDate },
-            new TicketStatusTransition { Id = 5, FromStatusId = 4, ToStatusId = 2, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 6, FromStatusId = 1, ToStatusId = 6, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 7, FromStatusId = 2, ToStatusId = 6, CreatedAt = seedDate },
             new TicketStatusTransition { Id = 8, FromStatusId = 3, ToStatusId = 6, CreatedAt = seedDate },

@@ -24,6 +24,10 @@ public class Ticket : IMultiTenant
     public int? AssetId { get; set; }
     public JsonElement? CustomFieldsData { get; set; }
     public int? SlaPolicyId { get; set; }
+    public int? SlaReactionTimeMinutes { get; set; }
+    public int? SlaResolutionTimeMinutes { get; set; }
+    public decimal? SlaReactionElapsedMinutes { get; set; }
+    public decimal? SlaResolutionElapsedMinutes { get; set; }
     public DateTimeOffset? SlaReactionStartedAt { get; set; }
     public DateTimeOffset? SlaResolutionStartedAt { get; set; }
     public DateTimeOffset? SlaReactionDeadline { get; set; }
@@ -33,6 +37,8 @@ public class Ticket : IMultiTenant
     public bool IsReactionEscalated { get; set; } = false;
     public bool IsResolutionEscalated { get; set; } = false;
     public bool IsSlaPaused { get; set; } = false;
+    public decimal SlaReactionAccumulatedPauseMinutes { get; set; } = 0;
+    public decimal SlaResolutionAccumulatedPauseMinutes { get; set; } = 0;
     public DateTimeOffset? ActualReactionTime { get; set; }
     public DateTimeOffset? ActualResolutionTime { get; set; }
     public bool SlaTimerPaused { get; set; } = false;

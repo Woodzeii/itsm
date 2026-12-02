@@ -12,6 +12,7 @@ import {
     BlockTenantRequest,
     UnblockTenantRequest,
     AdminSettings,
+    ServiceDeskHeadSetting,
     EscalationHistoryEntry,
     EscalationPolicy,
     Escalation,
@@ -43,7 +44,7 @@ import {
 
 export abstract class WorkspaceApi {
     abstract readonly supportsTicketTypeConfiguration: boolean;
-    abstract getOverview(): Observable<OverviewData>;
+    abstract getOverview(periodDays?: number, timeZoneId?: string): Observable<OverviewData>;
     abstract getTickets(): Observable<Ticket[]>;
     abstract getAssets(): Observable<AssetRecord[]>;
     abstract getAssetClasses(): Observable<AssetClassOption[]>;
@@ -84,7 +85,9 @@ export abstract class WorkspaceApi {
     abstract saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]>;
     abstract getEscalationHistory(): Observable<EscalationHistoryEntry[]>;
     abstract getAdminSettings(): Observable<AdminSettings>;
-    abstract saveAdminSettings(settings: AdminSettings): Observable<AdminSettings>;
+    abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]): Observable<AdminSettings>;
+    abstract getServiceDeskHead(): Observable<ServiceDeskHeadSetting>;
+    abstract saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting>;
     abstract getReports(from?: string, to?: string): Observable<ReportSummary[]>;
     abstract getReportDetails(reportType: string, from: string | undefined, to: string | undefined, skip: number, take: number): Observable<ReportDetail>;
     abstract downloadReportCsv(reportType: string, from: string | undefined, to: string | undefined): Observable<Blob>;

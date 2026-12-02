@@ -3,6 +3,7 @@ import { WorkspaceApi } from './workspace-api';
 import { AssignmentSettingMode } from './workspace.models';
 import {
     AdminSettings,
+    ServiceDeskHeadSetting,
     AssetMovementRequest,
     AssetClassOption,
     CreateAssetRequest,
@@ -28,7 +29,7 @@ export class WorkspaceService {
     private readonly api = inject(WorkspaceApi);
 
     get supportsTicketTypeConfiguration() { return this.api.supportsTicketTypeConfiguration; }
-    getOverview() { return this.api.getOverview(); }
+    getOverview(periodDays?: number, timeZoneId?: string) { return this.api.getOverview(periodDays, timeZoneId); }
     getTickets() { return this.api.getTickets(); }
     getAssets() { return this.api.getAssets(); }
     getAssetClasses() { return this.api.getAssetClasses(); }
@@ -67,7 +68,9 @@ export class WorkspaceService {
     saveEscalationPolicies(policies: EscalationPolicy[]) { return this.api.saveEscalationPolicies(policies); }
     getEscalationHistory() { return this.api.getEscalationHistory(); }
     getAdminSettings() { return this.api.getAdminSettings(); }
-    saveAdminSettings(settings: AdminSettings) { return this.api.saveAdminSettings(settings); }
+    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) { return this.api.saveAdminSettings(settings, ticketTypes); }
+    getServiceDeskHead() { return this.api.getServiceDeskHead(); }
+    saveServiceDeskHead(userId: number) { return this.api.saveServiceDeskHead(userId); }
     getReports(from?: string, to?: string) { return this.api.getReports(from, to); }
     getReportDetails(reportType: string, from: string | undefined, to: string | undefined, skip: number, take: number) {
         return this.api.getReportDetails(reportType, from, to, skip, take);

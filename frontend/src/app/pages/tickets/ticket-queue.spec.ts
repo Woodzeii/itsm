@@ -19,6 +19,8 @@ describe('TicketQueueComponent real queue', () => {
         slaRemaining: '2 ч',
         type: 'Инцидент',
         statusId: 1,
+        reactionSlaDeadline: '2030-10-31T12:00:00Z',
+        resolutionSlaDeadline: '2030-11-01T10:00:00Z',
     };
     const assignedTicket: Ticket = {
         ...openTicket,
@@ -32,7 +34,9 @@ describe('TicketQueueComponent real queue', () => {
 
     let api: {
         getTickets: ReturnType<typeof vi.fn>;
+        getTicketStatusTransitions: ReturnType<typeof vi.fn>;
         knownAssigneeNames: ReturnType<typeof vi.fn>;
+        knownAssignableAssignees: ReturnType<typeof vi.fn>;
         resolveStatusId: ReturnType<typeof vi.fn>;
         resolveAssigneeId: ReturnType<typeof vi.fn>;
         changeTicketStatus: ReturnType<typeof vi.fn>;
@@ -53,10 +57,21 @@ describe('TicketQueueComponent real queue', () => {
         queryParams = new BehaviorSubject(convertToParamMap({}));
         api = {
             getTickets: vi.fn().mockReturnValue(of([openTicket, assignedTicket])),
+            getTicketStatusTransitions: vi.fn().mockReturnValue(of([
+                { fromStatusId: 1, toStatusId: 2, fromStatusName: 'Открыта', toStatusName: 'Ожидает выполнения' },
+                { fromStatusId: 2, toStatusId: 3, fromStatusName: 'Ожидает выполнения', toStatusName: 'В работе' },
+                { fromStatusId: 3, toStatusId: 4, fromStatusName: 'В работе', toStatusName: 'Проверка' },
+                { fromStatusId: 4, toStatusId: 5, fromStatusName: 'Проверка', toStatusName: 'Закрыта' },
+            ])),
             knownAssigneeNames: vi.fn().mockReturnValue(['Пётр Петров']),
+            knownAssignableAssignees: vi.fn().mockReturnValue([{ id: 5, name: 'Пётр Петров' }]),
             resolveStatusId: vi.fn((name: string) => name === 'В работе' ? 3 : undefined),
             resolveAssigneeId: vi.fn((name: string) => name === 'Пётр Петров' ? 5 : undefined),
-            changeTicketStatus: vi.fn().mockReturnValue(of({ ...openTicket, status: 'В работе', statusId: 3 })),
+            changeTicketStatus: vi.fn().mockImplementation((_id: string, statusId: number) => of({
+                ...openTicket,
+                status: statusId === 2 ? 'Ожидает выполнения' : 'В работе',
+                statusId,
+            })),
             assignTicket: vi.fn().mockReturnValue(of({ ...openTicket, assignee: 'Пётр Петров', assigneeId: 5 })),
             getTicketComments: vi.fn().mockReturnValue(of([])),
             getTicketCommentsPage: vi.fn().mockReturnValue(of([])),
@@ -108,6 +123,12 @@ describe('TicketQueueComponent real queue', () => {
                                 'В работе': [],
                             },
                         }),
+                        getAssignmentSetting: () => of({
+                            mode: 'manual',
+                            manualAssignerUserId: null,
+                            manualAssignerName: null,
+                            activeAgentsCount: 2,
+                        }),
                         getRequesters: () => of([
                             { id: 7, username: 'anna.belova', fullName: 'Анна Белова', department: 'Бухгалтерия', email: 'anna@itsm.local' },
                         ]),
@@ -115,7 +136,13 @@ describe('TicketQueueComponent real queue', () => {
                 },
                 {
                     provide: AuthService,
-                    useValue: { canRead: () => true, getLogin: () => 'agent', getRole: () => 'agent' },
+                    useValue: {
+                        canRead: () => true,
+                        getLogin: () => 'agent',
+                        getRole: () => 'agent',
+                        getActiveRole: () => 'agent',
+                        getUserId: () => 5,
+                    },
                 },
                 {
                     provide: ActivatedRoute,
@@ -142,6 +169,76 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.tickets.map(ticket => ticket.id)).toEqual(['42', '43']);
     });
 
+    it('shows absolute reaction and resolution deadlines in the queue and ticket details', () => {
+        const fixture = createFixture();
+        const rowDeadlines = fixture.nativeElement.querySelectorAll('tbody tr:first-child .sla-deadline time');
+
+        expect(Array.from(rowDeadlines, (time: HTMLTimeElement) => time.getAttribute('datetime'))).toEqual([
+            '2030-10-31T12:00:00Z',
+            '2030-11-01T10:00:00Z',
+        ]);
+
+        fixture.componentInstance.select(openTicket);
+        fixture.detectChanges();
+        const detailDeadlines = fixture.nativeElement.querySelectorAll('.ticket-detail .sla-deadline time');
+        expect(Array.from(detailDeadlines, (time: HTMLTimeElement) => time.getAttribute('datetime'))).toEqual([
+            '2030-10-31T12:00:00Z',
+            '2030-11-01T10:00:00Z',
+        ]);
+    });
+
+    it('updates the visible SLA countdown and marks it breached at the deadline', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2030-10-31T11:57:00Z'));
+        const fixture = createFixture();
+        const ticket = { ...openTicket, reactionSlaDeadline: '2030-10-31T12:00:00Z' };
+        const component = fixture.componentInstance;
+
+        try {
+            expect(component.slaDisplayValue(ticket, 'reaction')).toBe('3 мин');
+            vi.advanceTimersByTime(60_000);
+            expect(component.slaDisplayValue(ticket, 'reaction')).toBe('2 мин');
+            vi.advanceTimersByTime(120_000);
+            expect(component.slaDisplayValue(ticket, 'reaction')).toBe('Просрочено');
+            expect(component.slaState(ticket, 'reaction')).toBe('breached');
+            expect(component.slaState({
+                ...ticket,
+                isSlaPaused: true,
+                reactionSlaBreachedAt: '2030-10-31T11:59:00Z',
+            }, 'reaction')).toBe('breached');
+        } finally {
+            fixture.destroy();
+            vi.useRealTimers();
+        }
+    });
+
+    it('allows only the configured manager to reassign tickets in automatic mode', () => {
+        vi.spyOn(TestBed.inject(WorkspaceService), 'getAssignmentSetting').mockReturnValue(of({
+            mode: 'auto',
+            manualAssignerUserId: 5,
+            manualAssignerName: 'Manager',
+            activeAgentsCount: 2,
+        }));
+        const auth = TestBed.inject(AuthService);
+        vi.spyOn(auth, 'getActiveRole').mockReturnValue('manager');
+        const getUserId = vi.spyOn(auth, 'getUserId').mockReturnValue(6);
+        const fixture = createFixture();
+        const component = fixture.componentInstance;
+
+        component.select(openTicket);
+        fixture.detectChanges();
+        expect(component.canManageAssignment).toBe(false);
+        expect(fixture.nativeElement.querySelector('.assignment')).toBeNull();
+        fixture.destroy();
+
+        getUserId.mockReturnValue(5);
+        const authorizedFixture = createFixture();
+        authorizedFixture.componentInstance.select(openTicket);
+        authorizedFixture.detectChanges();
+        expect(authorizedFixture.componentInstance.canManageAssignment).toBe(true);
+        expect(authorizedFixture.nativeElement.querySelector('.assignment')).not.toBeNull();
+    });
+
     it('filters the real queue by status and assignee', () => {
         const component = createComponent();
 
@@ -153,14 +250,17 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.filteredTickets.map(ticket => ticket.id)).toEqual(['43']);
     });
 
-    it('builds status buttons with real status ids and calls PUT status endpoint helper', () => {
+    it('offers only the next allowed status and advances to the following transition', () => {
         const component = createComponent();
         component.select(openTicket);
 
-        expect(component.nextStatuses).toEqual([{ name: 'В работе', statusId: 3 }]);
+        expect(component.nextStatus).toEqual({ name: 'Ожидает выполнения', statusId: 2 });
+
+        component.changeStatus(2);
+        expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 2);
+        expect(component.nextStatus).toEqual({ name: 'В работе', statusId: 3 });
 
         component.changeStatus(3);
-
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 3);
     });
 
