@@ -1,13 +1,17 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, ElementRef, HostListener, OnInit, ViewChild, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Subscription, interval } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
-import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition } from '../../core/workspace/workspace.models';
+import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption } from '../../core/workspace/workspace.models';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
+
+type SlaTimerKind = 'reaction' | 'resolution';
+type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached';
 
 
 @Component({
@@ -46,7 +50,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
           </div>
           <div class="table-scroll"><table><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
             @for (ticket of filteredTickets; track ticket.id) {
-              <tr [class.active]="selected?.id === ticket.id" (click)="select(ticket)"><td><strong>{{ ticket.ticketNumber || ticket.id }}</strong><span>{{ ticket.title }}</span><small>{{ ticket.requester }} · {{ ticket.createdOn || ticket.createdAt }}</small></td><td>{{ ticket.type }}</td><td><span class="tag" [class.high]="ticket.priority === 'Высокий'">{{ ticket.priority }}</span></td><td>{{ ticket.status }}</td><td>{{ ticket.assignee || 'Не назначен' }}</td><td>{{ ticket.reactionSla || '—' }}</td><td>{{ ticket.resolutionSla || ticket.slaRemaining }}</td></tr>
+              <tr [class.active]="selected?.id === ticket.id" (click)="select(ticket)"><td><strong>{{ ticket.ticketNumber || ticket.id }}</strong><span>{{ ticket.title }}</span><small>{{ ticket.requester }} · {{ ticket.createdOn || ticket.createdAt }}</small></td><td>{{ ticket.type }}</td><td><span class="tag" [class.high]="ticket.priority === 'Высокий'">{{ ticket.priority }}</span></td><td>{{ ticket.status }}</td><td>{{ ticket.assignee || 'Не назначен' }}</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaDisplayValue(ticket, 'reaction') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaStateLabel(ticket, 'reaction') }}</small>@if (ticket.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.reactionSlaDeadline">{{ ticket.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualReactionTime">{{ ticket.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaDisplayValue(ticket, 'resolution') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaStateLabel(ticket, 'resolution') }}</small>@if (ticket.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.resolutionSlaDeadline">{{ ticket.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualResolutionTime">{{ ticket.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td></tr>
             }
             @if (!filteredTickets.length) { <tr><td colspan="7" class="empty">Заявок по заданным фильтрам нет</td></tr> }
           </tbody></table></div>
@@ -56,11 +60,12 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
         <aside class="panel ticket-detail">
           @if (selected) {
             <header class="detail-heading"><div><p class="eyebrow">{{ selected.ticketNumber || selected.id }} · {{ selected.type }}</p><h2>{{ selected.title }}</h2></div><button class="icon-button" type="button" aria-label="Закрыть карточку" (click)="selected = null">×</button></header>
-            <div class="ticket-facts"><div><small>Автор</small><strong>{{ selected.creatorName || selected.requester }}</strong></div>@if (selected.creatorName) { <div><small>Заявитель</small><strong>{{ selected.requester }}</strong></div> }<div><small>Исполнитель</small><strong>{{ selected.assignee || 'Не назначен' }}</strong></div><div><small>Критичность</small><strong>{{ selected.priority }}</strong></div><div><small>Статус</small><strong>{{ selected.status }}</strong></div><div><small>Реакция</small><strong>{{ selected.reactionSla || '—' }}</strong></div><div><small>Решение</small><strong>{{ selected.resolutionSla || selected.slaRemaining }}</strong></div></div>
+            <div class="ticket-facts"><div><small>Автор</small><strong>{{ selected.creatorName || selected.requester }}</strong></div>@if (selected.creatorName) { <div><small>Заявитель</small><strong>{{ selected.requester }}</strong></div> }<div><small>Исполнитель</small><strong>{{ selected.assignee || 'Не назначен' }}</strong></div><div><small>Критичность</small><strong>{{ selected.priority }}</strong></div><div><small>Статус</small><strong>{{ selected.status }}</strong></div><div><small>Реакция</small><strong class="sla-value" [ngClass]="'sla-' + slaState(selected, 'reaction')">{{ slaDisplayValue(selected, 'reaction') }}</strong><small class="sla-state" [ngClass]="'sla-' + slaState(selected, 'reaction')">{{ slaStateLabel(selected, 'reaction') }}</small>@if (selected.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.reactionSlaDeadline">{{ selected.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (selected.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="selected.actualReactionTime">{{ selected.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div><div><small>Решение</small><strong class="sla-value" [ngClass]="'sla-' + slaState(selected, 'resolution')">{{ slaDisplayValue(selected, 'resolution') }}</strong><small class="sla-state" [ngClass]="'sla-' + slaState(selected, 'resolution')">{{ slaStateLabel(selected, 'resolution') }}</small>@if (selected.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.resolutionSlaDeadline">{{ selected.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (selected.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="selected.actualResolutionTime">{{ selected.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div></div>
             @if (selectedFormDefinition && fieldsForTicket(selected).length) { <section class="ticket-form-values"><h3>Поля формы</h3>@for (field of fieldsForTicket(selected); track field.id) { <div><small>{{ field.name }}</small><strong>{{ field.value }}</strong></div> }</section> }
-            @if (settings?.assignmentMode === 'manual') { <div class="assignment"><label>Исполнитель<select name="assignee" [(ngModel)]="assigneeDraft"><option value="">Выбрать инженера</option>@for (engineer of engineerOptions; track engineer) { <option [value]="engineer">{{ engineer }}</option> }</select></label><button class="secondary" type="button" [disabled]="!assigneeDraft || isAssigning" (click)="assign()">Назначить</button><button class="secondary" type="button" [disabled]="isAssigning" (click)="autoAssign()">Распределить автоматически</button></div> }
+            @if (canManageAssignment && selected.status !== 'Закрыта') { <div class="assignment"><label>Исполнитель<select name="assignee" [(ngModel)]="assigneeDraft"><option value="">Выбрать инженера</option>@for (engineer of engineerOptions; track engineer.id) { <option [value]="engineer.id">{{ engineer.name }}</option> }</select></label><button class="secondary" type="button" [disabled]="!assigneeDraft || isAssigning" (click)="assign()">Назначить</button><button class="secondary" type="button" [disabled]="isAssigning" (click)="autoAssign()">Распределить автоматически</button></div> }
+            @if (assignmentSettingLoaded && isEngineer && selected.status !== 'Закрыта' && !canManageAssignment) { <p class="field-note">Исполнителя может менять только ответственный администратор или руководитель.</p> }
             @if (isEngineer && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
-            @for (nextStatus of nextStatuses; track nextStatus) { <button class="primary transition" type="button" (click)="changeStatus(nextStatus.statusId)">Перевести в «{{ nextStatus.name }}»</button> }
+            @if (nextStatus; as next) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
 
             @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" (click)="escalate()">Повысить критичность и эскалировать</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
@@ -178,6 +183,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
       .assignment,.priority-edit { display:flex; align-items:end; gap:8px; margin:8px 0; }
       .assignment label,.priority-edit label { min-width:0; flex:1; display:grid; gap:5px; color:#697586; font-size:9px; }
       .ticket-facts small,.ticket-facts strong { display:block; } .ticket-facts small { margin-bottom:4px; color:#9099a6; font-size:9px; } .ticket-facts strong { color:#45505e; font-size:10px; }
+      .sla-deadline { display:block; margin-top:3px; color:#8e98a5; font-size:8px; white-space:nowrap; } .ticket-facts .sla-deadline { margin:3px 0 0; } .sla-value { display:block; font-size:11px; font-weight:700; } .sla-state { display:block; margin-top:2px; font-size:9px; } .sla-running { color:#526179; } .sla-paused { color:#a66a1f; } .sla-completed { color:#198754; } .sla-breached { color:#c0392b; } .sla-pending { color:#7c8797; }
       .primary,.outline,.secondary { min-height:34px; padding:0 10px; border:0; border-radius:5px; cursor:pointer; font-size:10px; font-weight:650; }
       .primary { background:#2563eb; color:white; } .outline { border:1px solid #e5dada; background:#fff; color:#b04e4e; }
       .transition,.escalation-action { width:100%; margin-bottom:8px; } .secondary { border:1px solid #dfe4ea; background:#fff; color:#566171; }
@@ -220,7 +226,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
       @media(max-width:600px) { .page { padding:20px 12px 28px; } .heading { align-items:flex-start; flex-direction:column; } .heading-actions { flex-wrap:wrap; } .create-form { grid-template-columns:1fr; } .create-heading,.wide,.create-actions { grid-column:auto; } .filters { grid-template-columns:1fr; } .ticket-detail { max-height:calc(100vh - 100px); padding:11px; } .comments { max-height:52vh; min-height:260px; } .history-scroll { max-height:22vh; } .composer-options { align-items:flex-start; } .jump-latest { bottom:140px; } }
     `],
 })
-export class TicketQueueComponent implements OnInit {
+export class TicketQueueComponent implements OnInit, OnDestroy {
     @ViewChild(DynamicTicketFormComponent) createTicketForm?: DynamicTicketFormComponent;
     @ViewChild('commentsScroll') private commentsScroller?: ElementRef<HTMLDivElement>;
     @ViewChild('historyScroll') private historyScroller?: ElementRef<HTMLDivElement>;
@@ -233,9 +239,14 @@ export class TicketQueueComponent implements OnInit {
     private readonly auth = inject(AuthService);
     private readonly changeDetector = inject(ChangeDetectorRef);
     private readonly route = inject(ActivatedRoute);
+    private slaClock = Date.now();
+    private slaClockSubscription?: Subscription;
 
     tickets: Ticket[] = [];
+    statusTransitions: TicketStatusTransitionOption[] = [];
     settings: AdminSettings | null = null;
+    manualAssignerUserId: number | null = null;
+    assignmentSettingLoaded = false;
     selected: Ticket | null = null;
     selectedFormDefinition: TicketFormDefinition | null = null;
     activityPanel: 'history' | 'comments' | null = null;
@@ -289,24 +300,26 @@ export class TicketQueueComponent implements OnInit {
     get assignees(): string[] { return [...new Set(this.tickets.map(ticket => ticket.assignee).filter((value): value is string => !!value))]; }
     get statuses(): string[] { return [...new Set(this.tickets.map(ticket => ticket.status))]; }
     get priorities(): string[] { return [...new Set(this.tickets.map(ticket => ticket.priority))]; }
-    get engineerOptions(): string[] {
-        const known = this.ticketsApi.knownAssigneeNames();
-        return known.length ? known : this.settings?.engineers ?? [];
+    get engineerOptions(): { id: number; name: string }[] {
+        return this.ticketsApi.knownAssignableAssignees();
+    }
+    get canManageAssignment(): boolean {
+        const role = this.auth.getActiveRole() ?? this.auth.getRole();
+        if (role !== 'admin' && role !== 'tenant_owner' && role !== 'manager') return false;
+        if (!this.assignmentSettingLoaded && this.settings?.manualAssignerUserId == null) return false;
+        const requiredAssignerId = this.manualAssignerUserId ?? this.settings?.manualAssignerUserId;
+        return requiredAssignerId == null || this.auth.getUserId() === requiredAssignerId;
     }
     get filteredTickets(): Ticket[] {
         const query = this.query.toLocaleLowerCase();
         return this.tickets.filter(ticket => (!this.typeFilter || ticket.type === this.typeFilter) && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter) && (!this.statusFilter || ticket.status === this.statusFilter) && (!this.priorityFilter || ticket.priority === this.priorityFilter) && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
     }
-    get nextStatuses(): { name: string; statusId: number }[] {
-        return this.selected
-            ? (this.settings?.statusTransitions[this.selected.status] ?? [])
-                .map(name => ({
-                    name,
-                    statusId: this.ticketsApi.resolveStatusId(name)
-                        ?? (this.settings?.statuses.findIndex(status => status.name === name) ?? -1) + 1,
-                }))
-                .filter(item => item.statusId > 0)
-            : [];
+    get nextStatus(): { name: string; statusId: number } | null {
+        if (!this.selected?.statusId) return null;
+        const transition = this.statusTransitions.find(item => item.fromStatusId === this.selected?.statusId);
+        return transition
+            ? { name: transition.toStatusName, statusId: transition.toStatusId }
+            : null;
     }
     get visibleComments() { return (this.selected?.comments ?? []).filter(comment => !comment.internal || this.canUseInternalComments); }
     get canSelectRequester(): boolean {
@@ -314,15 +327,85 @@ export class TicketQueueComponent implements OnInit {
         const activeRole = this.auth.getActiveRole?.();
         return !activeRole || activeRole === 'admin' || activeRole === 'tenant_owner' || activeRole === 'agent' || activeRole === 'manager';
     }
+    slaState(ticket: Ticket, kind: SlaTimerKind): SlaTimerState {
+        const actualAt = kind === 'reaction' ? ticket.actualReactionTime : ticket.actualResolutionTime;
+        const deadline = kind === 'reaction' ? ticket.reactionSlaDeadline : ticket.resolutionSlaDeadline;
+        const breachedAt = kind === 'reaction' ? ticket.reactionSlaBreachedAt : ticket.resolutionSlaBreachedAt;
+        if (actualAt) {
+            return breachedAt || (deadline && Date.parse(actualAt) > Date.parse(deadline))
+                ? 'breached'
+                : 'completed';
+        }
+        if (breachedAt) return 'breached';
+        if (!deadline) return 'pending';
+        if (ticket.isSlaPaused) return 'paused';
+        const deadlineTime = Date.parse(deadline);
+        if (!Number.isFinite(deadlineTime)) return 'pending';
+        return deadlineTime <= this.slaClock ? 'breached' : 'running';
+    }
+    slaStateLabel(ticket: Ticket, kind: SlaTimerKind): string {
+        switch (this.slaState(ticket, kind)) {
+            case 'running': return 'Активен';
+            case 'paused': return 'Приостановлен';
+            case 'completed': return 'Завершён вовремя';
+            case 'breached':
+                return (kind === 'reaction' ? ticket.actualReactionTime : ticket.actualResolutionTime)
+                    ? 'SLA нарушен · остановлен'
+                    : 'SLA нарушен';
+            case 'pending': return kind === 'resolution' ? 'Ожидает запуска' : 'SLA не задан';
+        }
+    }
+    slaDisplayValue(ticket: Ticket, kind: SlaTimerKind): string {
+        const state = this.slaState(ticket, kind);
+        const actualAt = kind === 'reaction' ? ticket.actualReactionTime : ticket.actualResolutionTime;
+        const elapsedMinutes = kind === 'reaction'
+            ? ticket.reactionSlaElapsedMinutes
+            : ticket.resolutionSlaElapsedMinutes;
+        if (actualAt) {
+            return elapsedMinutes == null
+                ? 'Остановлен'
+                : `${elapsedMinutes.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} мин. (факт)`;
+        }
+        if (state === 'paused') return 'Приостановлен';
+        if (state === 'breached') return 'Просрочено';
+        if (state === 'pending') return kind === 'resolution' ? 'Ожидает запуска' : '—';
+        const deadline = kind === 'reaction' ? ticket.reactionSlaDeadline : ticket.resolutionSlaDeadline;
+        return this.formatSlaCountdown(deadline);
+    }
 
     ngOnInit(): void {
+        this.slaClockSubscription = interval(60_000).subscribe(() => {
+            this.slaClock = Date.now();
+            this.changeDetector.markForCheck();
+        });
         this.isEngineer = this.auth.canRead();
         this.canUseInternalComments = this.auth.getRole() === 'admin' || this.auth.getRole() === 'agent';
         this.load();
+        this.ticketsApi.getTicketStatusTransitions().subscribe({
+            next: transitions => {
+                this.statusTransitions = transitions;
+                this.changeDetector.markForCheck();
+            },
+            error: err => {
+                this.error = err.message;
+                this.changeDetector.markForCheck();
+            },
+        });
       this.workspace.getAdminSettings().subscribe({
           next: settings => { this.settings = settings; this.changeDetector.markForCheck(); },
           error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
       });
+        this.workspace.getAssignmentSetting().subscribe({
+            next: assignment => {
+                this.manualAssignerUserId = assignment.manualAssignerUserId ?? null;
+                this.assignmentSettingLoaded = true;
+                this.changeDetector.markForCheck();
+            },
+            error: err => {
+                this.error = err?.error?.detail ?? err.message;
+                this.changeDetector.markForCheck();
+            },
+        });
         this.route.queryParamMap.subscribe(params => {
             this.query = params.get('q') ?? '';
             if (params.get('create') === 'true') this.openCreate();
@@ -334,6 +417,24 @@ export class TicketQueueComponent implements OnInit {
             }
             this.changeDetector.markForCheck();
         });
+    }
+
+    ngOnDestroy(): void {
+          this.slaClockSubscription?.unsubscribe();
+    }
+
+    private formatSlaCountdown(deadline: string | null | undefined): string {
+          if (!deadline) return '—';
+          const deadlineTime = Date.parse(deadline);
+          if (!Number.isFinite(deadlineTime)) return '—';
+          const diffMinutes = Math.floor((deadlineTime - this.slaClock) / 60_000);
+          if (diffMinutes <= 0) return 'Просрочено';
+          const days = Math.floor(diffMinutes / 1440);
+          const hours = Math.floor((diffMinutes % 1440) / 60);
+          const minutes = diffMinutes % 60;
+          if (days > 0) return `${days} д ${hours} ч`;
+          if (hours > 0) return `${hours} ч ${minutes} мин`;
+          return `${minutes} мин`;
     }
 
     openCreate(): void {
@@ -653,7 +754,7 @@ export class TicketQueueComponent implements OnInit {
       this.ticketsApi.changeTicketPriority(this.selected.id, this.priorityDraft).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Критичность изменена на «${ticket.priority}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     changeStatus(statusId: number): void {
-      if (!this.selected || !this.nextStatuses.some(status => status.statusId === statusId)) return;
+      if (!this.selected || this.nextStatus?.statusId !== statusId) return;
       this.ticketsApi.changeTicketStatus(this.selected.id, statusId).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Статус изменен на «${ticket.status}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     addComment(): void {

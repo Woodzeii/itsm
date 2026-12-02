@@ -47,7 +47,10 @@ try
 
     builder.Services.AddInfrastructure(builder.Configuration);
     if (!builder.Environment.IsEnvironment("Testing"))
+    {
         builder.Services.AddHostedService<UserQuotaEnforcementWorker>();
+        builder.Services.AddHostedService<SlaEscalationWorker>();
+    }
 
     var jwtSection = builder.Configuration.GetSection("Jwt");
     var jwtKey = jwtSection["Key"]

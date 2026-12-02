@@ -4,6 +4,7 @@ import { AuthService } from '../auth/auth.service';
 import { WorkspaceApi } from './workspace-api';
 import {
     AdminSettings,
+    ServiceDeskHeadSetting,
     CreateUserRequest,
     CreatePortalAccountRequest,
     AssetDetails,
@@ -158,6 +159,11 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         passwordPolicy: { minLength: 12, requireUppercase: true, requireSpecial: true, expiryDays: 90, maxFailedAttempts: 5, lockoutMinutes: 15 },
         reportAccessRoles: ['admin', 'manager'],
         allowAdminsCreateAdmins: true,
+    };
+    private serviceDeskHead: ServiceDeskHeadSetting = {
+        userId: 1,
+        login: 'ivan.petrov',
+        fullName: 'Иван Петров',
     };
 
     private forms: TicketFormDefinition[] = this.ticketTypes.map(type => ({
@@ -576,7 +582,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> { this.policies = policies.map(policy => ({ ...policy })); return of(this.policies); }
     getEscalationHistory(): Observable<EscalationHistoryEntry[]> { return of(this.escalationHistory.map(entry => ({ ...entry, recipients: [...entry.recipients] }))); }
     getAdminSettings(): Observable<AdminSettings> { return of({ ...this.settings, criticalities: [...this.settings.criticalities], statuses: this.settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(this.settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...this.settings.workingDays], holidays: [...this.settings.holidays],     portalSlaFields: [...this.settings.portalSlaFields], portalAccounts: [...(this.settings.portalAccounts ?? [])], engineers: [...(this.settings.engineers ?? [])], passwordPolicy: this.settings.passwordPolicy ? { ...this.settings.passwordPolicy } : undefined, reportAccessRoles: [...(this.settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: this.settings.allowAdminsCreateAdmins ?? true }); }
-    saveAdminSettings(settings: AdminSettings): Observable<AdminSettings> {
+    getServiceDeskHead(): Observable<ServiceDeskHeadSetting> { return of({ ...this.serviceDeskHead }); }
+    saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting> {
+        const user = this.users.find(candidate => candidate.id === userId && candidate.isActive && candidate.roleIds.includes(3));
+        if (!user) return this.fail('Руководителем службы поддержки может быть только активный инженер.');
+        this.serviceDeskHead = { userId: user.id, login: user.username, fullName: user.fullName };
+        return this.getServiceDeskHead();
+    }
+    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]): Observable<AdminSettings> {
         if (settings.criticalities.length < 3 || settings.criticalities.length > 5) return this.fail('Шкала критичности должна содержать от 3 до 5 уровней.');
         if (settings.slaMode === 'working-hours' && !settings.workingDays.length) return this.fail('Выберите хотя бы один рабочий день.');
         for (const required of ['Открыта', 'Ожидает выполнения', 'В работе', 'Проверка', 'Закрыта']) {
@@ -586,6 +599,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         const statusNames = new Set(settings.statuses.map(status => status.name));
         if (Object.entries(settings.statusTransitions).some(([source, targets]) => !statusNames.has(source) || targets.some(target => !statusNames.has(target) || target === 'Открыта' || target === source))) return this.fail('Переходы должны ссылаться на существующие статусы и не открывать закрытые заявки заново.');
         this.settings = { ...settings, criticalities: [...settings.criticalities], statuses: settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...settings.workingDays], holidays: [...settings.holidays], portalSlaFields: [...settings.portalSlaFields], portalAccounts: [...(settings.portalAccounts ?? [])], engineers: [...(settings.engineers ?? [])], passwordPolicy: settings.passwordPolicy ? { ...settings.passwordPolicy } : undefined, reportAccessRoles: [...(settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: settings.allowAdminsCreateAdmins ?? true };
+        if (ticketTypes) this.ticketTypes.splice(0, this.ticketTypes.length, ...ticketTypes.map(type => ({ ...type, slaByCriticality: type.slaByCriticality ? { ...type.slaByCriticality } : undefined })));
         return this.getAdminSettings();
     }
 

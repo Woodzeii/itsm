@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '../../../environments/environment';
-import { AssetDetails } from './workspace.models';
+import { AdminSettings, AssetDetails } from './workspace.models';
 import { HttpWorkspaceApiService } from './http-workspace-api.service';
 
 describe('HttpWorkspaceApiService backend contract', () => {
@@ -37,6 +37,64 @@ describe('HttpWorkspaceApiService backend contract', () => {
         request.flush({});
     });
 
+    it('saves and reloads the tenant SLA schedule settings', () => {
+        const settings: AdminSettings = {
+            assignmentMode: 'automatic',
+            manager: '',
+            slaEnabled: true,
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+            criticalities: ['Низкий'],
+            statuses: [],
+            statusTransitions: {},
+            portalSlaFields: [],
+        };
+        let saved: AdminSettings | undefined;
+
+        service.saveAdminSettings(settings, []).subscribe(result => saved = result);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/service-desk-settings`);
+        expect(request.request.method).toBe('PUT');
+        expect(request.request.body).toEqual(expect.objectContaining({
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+        }));
+        request.flush({
+            slaEnabled: true,
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+        });
+
+        expect(saved).toEqual(expect.objectContaining({
+            slaMode: 'working-hours',
+            workingHours: '08:30-17:30',
+            workingDays: ['Пн', 'Вт'],
+            holidays: ['2026-01-01'],
+        }));
+    });
+
+    it('loads and saves the tenant Service Desk Head setting', () => {
+        let current: { userId: number | null; login: string | null; fullName: string | null } | undefined;
+        service.getServiceDeskHead().subscribe(result => current = result);
+
+        const getRequest = http.expectOne(`${environment.apiBaseUrl}/ticket-configuration/service-desk-head`);
+        expect(getRequest.request.method).toBe('GET');
+        getRequest.flush({ userId: 7, login: 'test.agent', fullName: 'Тестовый инженер' });
+        expect(current).toEqual({ userId: 7, login: 'test.agent', fullName: 'Тестовый инженер' });
+
+        service.saveServiceDeskHead(8).subscribe();
+        const putRequest = http.expectOne(`${environment.apiBaseUrl}/ticket-configuration/service-desk-head`);
+        expect(putRequest.request.method).toBe('PUT');
+        expect(putRequest.request.body).toEqual({ userId: 8 });
+        putRequest.flush({ userId: 8, login: 'other.agent', fullName: 'Другой инженер' });
+    });
+
     it('changes priority through PUT /tickets/{id}', () => {
         service.changeTicketPriority('42', 'Высокий').subscribe();
 
@@ -55,6 +113,31 @@ describe('HttpWorkspaceApiService backend contract', () => {
         request.flush([{ id: 12, name: 'Инцидент' }]);
 
         expect(types).toEqual([{ id: '12', name: 'Инцидент' }]);
+    });
+
+    it('loads the backend-allowed ticket status transitions', () => {
+        let transitions: unknown;
+        service.getTicketStatusTransitions().subscribe(result => transitions = result);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/tickets/lookups`);
+        expect(request.request.method).toBe('GET');
+        request.flush({
+            types: [],
+            statuses: [{ id: 1, code: 'new', name: 'Открыта' }],
+            transitions: [{
+                fromStatusId: 1,
+                toStatusId: 2,
+                fromStatusName: 'Открыта',
+                toStatusName: 'Ожидает выполнения',
+            }],
+        });
+
+        expect(transitions).toEqual([{
+            fromStatusId: 1,
+            toStatusId: 2,
+            fromStatusName: 'Открыта',
+            toStatusName: 'Ожидает выполнения',
+        }]);
     });
 
     it('loads and maps the selected ticket type form schema', () => {
@@ -373,6 +456,8 @@ describe('HttpWorkspaceApiService backend contract', () => {
             assignee: 'Пётр Петров',
             assetId: '15',
             fields: { office: 'Москва' },
+            reactionSlaDeadline: '2026-10-31T12:00:00+00:00',
+            resolutionSlaDeadline: '2026-11-01T10:00:00+00:00',
         });
     });
 

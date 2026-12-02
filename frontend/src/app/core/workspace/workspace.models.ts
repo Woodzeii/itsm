@@ -23,6 +23,17 @@ export interface Ticket {
     closedOn?: string;
     reactionSla?: string;
     resolutionSla?: string;
+    reactionSlaDeadline?: string | null;
+    resolutionSlaDeadline?: string | null;
+    reactionSlaStartedAt?: string | null;
+    resolutionSlaStartedAt?: string | null;
+    actualReactionTime?: string | null;
+    actualResolutionTime?: string | null;
+    reactionSlaBreachedAt?: string | null;
+    resolutionSlaBreachedAt?: string | null;
+    reactionSlaElapsedMinutes?: number | null;
+    resolutionSlaElapsedMinutes?: number | null;
+    isSlaPaused?: boolean;
     assetId?: string;
     requesterLogin?: string;
     requesterId?: number;
@@ -30,6 +41,13 @@ export interface Ticket {
     comments?: TicketComment[];
     history?: TicketHistory[];
     fields?: Record<string, string | number | boolean | null>;
+}
+
+export interface TicketStatusTransitionOption {
+    fromStatusId: number;
+    toStatusId: number;
+    fromStatusName: string;
+    toStatusName: string;
 }
 
 export interface TicketComment {
@@ -64,6 +82,18 @@ export interface TicketType {
     reactionSla: string;
     resolutionSla: string;
     slaByCriticality?: Record<string, { reaction: string; resolution: string }>;
+    slaValues?: { criticalityLevelId: number | null; criticalityName: string; reactionTimeMinutes: number | null; resolutionTimeMinutes: number | null; isDisabled: boolean }[];
+    activeTicketCount?: number;
+}
+
+export interface CriticalityLevelOption {
+    id: number;
+    code: string;
+    name: string;
+    sortOrder: number;
+    isActive: boolean;
+    assignedTicketCount: number;
+    canDelete: boolean;
 }
 
 export interface PortalTicketType {
@@ -289,6 +319,7 @@ export interface EscalationHistoryEntry {
 
 export interface AdminSettings {
     assignmentMode: 'automatic' | 'manual';
+    manualAssignerUserId?: number | null;
     manager: string;
     slaEnabled: boolean;
     slaMode: '24/7' | 'working-hours';
@@ -296,17 +327,27 @@ export interface AdminSettings {
     workingDays: string[];
     holidays: string[];
     criticalities: string[];
+    criticalityLevels?: CriticalityLevelOption[];
+    maxCriticalityLevels?: number;
+    minCriticalityLevels?: number;
+    canManageAdminCreation?: boolean;
     statuses: { name: string; pausesSla: boolean; immutable: boolean }[];
     statusTransitions: Record<string, string[]>;
     portalSlaFields: string[];
     portalAccounts?: string[];
     engineers?: string[];
     tenantMode?: 'on-premise' | 'saas';
-    passwordPolicy?: { minLength: number; requireUppercase: boolean; requireSpecial: boolean; expiryDays: number; maxFailedAttempts: number; lockoutMinutes: number };
+    passwordPolicy?: { minLength: number; requireDigit?: boolean; requireUppercase: boolean; requireLowercase?: boolean; requireSpecial: boolean; expiryDays: number; maxFailedAttempts: number; lockoutMinutes: number };
     reportAccessRoles?: string[];
     allowAdminsCreateAdmins?: boolean;
     twoFactorMode?: 'all' | 'admins' | 'optional';
     twoFactorGraceDays?: number;
+}
+
+export interface ServiceDeskHeadSetting {
+    userId: number | null;
+    login: string | null;
+    fullName: string | null;
 }
 
 export interface TenantAdminCreationPolicy {

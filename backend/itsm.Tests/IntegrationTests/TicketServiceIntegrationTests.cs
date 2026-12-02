@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
-using System.Security.Claims;
 using itsm.Application.Common.Models;
 using itsm.Domain.Constants;
 using itsm.Domain.Entities;
@@ -19,7 +18,25 @@ namespace itsm.Tests.IntegrationTests;
 public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 {
     [Fact]
-    public async Task MissingTemplateReturnsRequiredBuiltInFields()
+    public async Task TicketLookupsReturnTheBackendStatusTransitionSequence()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var lookups = await CreateService(scope).GetLookupsAsync();
+
+        var standardTransitions = lookups.Transitions
+            .Where(item => item.FromStatusName != "Эскалирована" && item.ToStatusName != "Эскалирована")
+            .Select(item => (item.FromStatusName, item.ToStatusName));
+        Assert.Equal(new[]
+        {
+            ("Открыта", "Ожидает выполнения"),
+            ("Ожидает выполнения", "В работе"),
+            ("В работе", "Проверка"),
+            ("Проверка", "Закрыта")
+        }, standardTransitions);
+    }
+
+    [Fact]
+    public async Task GetFormTemplateWithoutSavedTemplateReturnsBuiltInFields()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var ticketType = await scope.Db.TicketTypes.OrderBy(type => type.Id).FirstAsync();
@@ -259,6 +276,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(creator.Id, ticket.RequesterId);
         Assert.Equal("High", ticket.Priority);
         Assert.Null(ticket.AssigneeId);
+        Assert.Equal(ticket.CreatedAt.AddMinutes(60), ticket.SlaReactionDeadline);
+        var persistedTicket = await scope.Db.Tickets.SingleAsync(item => item.Id == ticket.Id);
+        Assert.Null(persistedTicket.SlaResolutionStartedAt);
+        Assert.Null(persistedTicket.SlaResolutionDeadline);
         Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
             log.TicketId == ticket.Id && log.FieldName == "created"));
     }
@@ -279,14 +300,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             ResolutionTimeMinutes = 600
         };
         db.SlaPolicies.Add(policy);
-        db.SlaValues.Add(new SlaValue
-        {
-            TicketTypeId = 1,
-            CriticalityLevelId = 3,
-            SlaPolicy = policy,
-            ReactionTimeMinutes = 120,
-            ResolutionTimeMinutes = 600
-        });
+        var slaValue = await db.SlaValues.SingleAsync(value =>
+            value.TicketTypeId == 1 && value.CriticalityLevelId == 3);
+        slaValue.SlaPolicy = policy;
+        slaValue.ReactionTimeMinutes = 120;
+        slaValue.ResolutionTimeMinutes = 600;
         await db.SaveChangesAsync();
 
         var response = await service.CreateAsync(
@@ -299,9 +317,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(3, response.CriticalityLevelId);
         Assert.Equal(policy.Id, ticket.SlaPolicyId);
         Assert.Equal(ticket.CreatedAt.AddMinutes(120), ticket.SlaReactionDeadline);
-        Assert.Equal(ticket.CreatedAt.AddMinutes(600), ticket.SlaResolutionDeadline);
+        Assert.Null(ticket.SlaResolutionDeadline);
         Assert.Equal(ticket.CreatedAt, ticket.SlaReactionStartedAt);
-        Assert.Equal(ticket.CreatedAt, ticket.SlaResolutionStartedAt);
+        Assert.Null(ticket.SlaResolutionStartedAt);
+        Assert.Equal(600, ticket.SlaResolutionTimeMinutes);
         Assert.NotNull(ticket.SlaCalendarSnapshot);
 
         await service.ChangeStatusAsync(
@@ -310,9 +329,243 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             creator.Id,
             []);
         ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.Null(ticket.ActualReactionTime);
+        Assert.Null(ticket.SlaResolutionDeadline);
+        await service.CreateMessageAsync(
+            response.Id,
+            new CreateTicketMessageRequest { MessageBody = "Взяли заявку в обработку." },
+            creator.Id,
+            isStaff: true);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.Null(ticket.ActualReactionTime);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 3 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
 
         Assert.NotNull(ticket.ActualReactionTime);
+        Assert.NotNull(ticket.SlaResolutionStartedAt);
+        Assert.Equal(ticket.ActualReactionTime, ticket.SlaResolutionStartedAt);
+        Assert.Equal(
+            SlaCalendarCalculator.AddWorkingMinutes(
+                ticket.SlaResolutionStartedAt.Value,
+                600,
+                SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot!)),
+            ticket.SlaResolutionDeadline);
         Assert.Null(ticket.ActualResolutionTime);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 4 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.Null(ticket.ActualResolutionTime);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 5 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.NotNull(ticket.ActualResolutionTime);
+    }
+
+    [Fact]
+    public async Task CreateTicketUsesExplicitSlaTimesWithoutMatchingPolicy()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
+        var creator = await CreateUserAsync(db);
+        var slaValue = await db.SlaValues.SingleAsync(value =>
+            value.TicketTypeId == 1 && value.CriticalityLevelId == 3);
+        slaValue.SlaPolicyId = null;
+        slaValue.ReactionTimeMinutes = 121;
+        slaValue.ResolutionTimeMinutes = 601;
+        await db.SaveChangesAsync();
+
+        var response = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+
+        Assert.Null(ticket.SlaPolicyId);
+        Assert.Equal(ticket.CreatedAt.AddMinutes(121), ticket.SlaReactionDeadline);
+        Assert.Null(ticket.SlaResolutionDeadline);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 2 },
+            creator.Id,
+            []);
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 3 },
+            creator.Id,
+            []);
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        Assert.NotNull(ticket.ActualReactionTime);
+        Assert.Equal(601, (ticket.SlaResolutionDeadline - ticket.SlaResolutionStartedAt)?.TotalMinutes);
+    }
+
+    [Fact]
+    public async Task ClosingTicketPersistsElapsedReactionAndResolutionMinutes()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
+        var creator = await CreateUserAsync(db);
+        var response = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+
+        await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 2 },
+            creator.Id,
+            []);
+        var ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        var reactionStartedAt = DateTimeOffset.UtcNow.AddMinutes(-60);
+        ticket.SlaReactionStartedAt = reactionStartedAt;
+        ticket.SlaReactionDeadline = DateTimeOffset.UtcNow.AddHours(1);
+        ticket.SlaReactionAccumulatedPauseMinutes = 15;
+        await db.SaveChangesAsync();
+
+        var inProgress = await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 3 },
+            creator.Id,
+            []);
+        Assert.NotNull(inProgress!.ActualReactionTime);
+        Assert.InRange(inProgress.SlaReactionElapsedMinutes!.Value, 44m, 46m);
+
+        ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+        ticket.SlaResolutionStartedAt = DateTimeOffset.UtcNow.AddMinutes(-60);
+        ticket.SlaResolutionDeadline = DateTimeOffset.UtcNow.AddHours(1);
+        ticket.SlaResolutionAccumulatedPauseMinutes = 15;
+        db.TicketStatusTransitions.Add(new TicketStatusTransition
+        {
+            FromStatusId = 3,
+            ToStatusId = 5
+        });
+        await db.SaveChangesAsync();
+
+        var closed = await service.ChangeStatusAsync(
+            response.Id,
+            new ChangeTicketStatusRequest { StatusId = 5 },
+            creator.Id,
+            []);
+
+        Assert.NotNull(closed!.ActualResolutionTime);
+        Assert.InRange(closed.SlaResolutionElapsedMinutes!.Value, 44m, 46m);
+    }
+
+    [Fact]
+    public async Task SlaDeadlineAutomaticallyEscalatesTicketOnlyOnce()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
+        var creator = await CreateUserAsync(db);
+        var head = await CreateUserAsync(db, "agent");
+        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+        var reactionResponse = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var resolutionResponse = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var disabledResponse = await service.CreateAsync(
+            NewTicketRequest(typeId: 2),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        await service.SetEscalationRuleAsync(
+            2,
+            new UpdateEscalationRuleRequest { OnSlaBreach = false, OnManual = true, IsActive = true });
+
+        var tickets = await db.Tickets
+            .Where(item => item.Id == reactionResponse.Id
+                || item.Id == resolutionResponse.Id
+                || item.Id == disabledResponse.Id)
+            .ToDictionaryAsync(item => item.Id);
+        var now = DateTimeOffset.UtcNow;
+        var reactionTicket = tickets[reactionResponse.Id];
+        reactionTicket.SlaReactionDeadline = now.AddMinutes(-1);
+        var resolutionTicket = tickets[resolutionResponse.Id];
+        resolutionTicket.ActualReactionTime = now.AddMinutes(-10);
+        resolutionTicket.SlaResolutionStartedAt = now.AddMinutes(-60);
+        resolutionTicket.SlaResolutionDeadline = now.AddMinutes(-1);
+        var disabledTicket = tickets[disabledResponse.Id];
+        disabledTicket.SlaReactionDeadline = now.AddMinutes(-1);
+        await db.SaveChangesAsync();
+
+        await service.ProcessSlaEscalationsAsync();
+        await service.ProcessSlaEscalationsAsync();
+
+        var escalations = await db.TicketEscalations.ToListAsync();
+        Assert.Equal(2, escalations.Count);
+        Assert.Contains(escalations, item => item.TicketId == reactionTicket.Id && item.Reason == "OnSlaBreach:reaction");
+        Assert.Contains(escalations, item => item.TicketId == resolutionTicket.Id && item.Reason == "OnSlaBreach:resolution");
+        Assert.DoesNotContain(escalations, item => item.TicketId == disabledTicket.Id);
+        Assert.True(reactionTicket.IsReactionEscalated);
+        Assert.True(resolutionTicket.IsResolutionEscalated);
+    }
+
+    [Fact]
+    public async Task CreateTicketUsesTenantWorkingScheduleWhenConfigured()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
+        var tenant = await db.Tenants.SingleAsync(item => item.Id == 1);
+        tenant.SlaMode = "working-hours";
+        var schedule = new WorkingSchedule
+        {
+            TenantId = tenant.Id,
+            Name = "Tenant business hours",
+            ScheduleType = "work_hours",
+            TimeZoneId = "UTC",
+            IsActive = true
+        };
+        db.WorkingSchedules.Add(schedule);
+        await db.SaveChangesAsync();
+        db.WorkingHours.AddRange(Enumerable.Range(1, 5).Select(day => new WorkingHour
+        {
+            WorkingScheduleId = schedule.Id,
+            DayOfWeek = day,
+            StartTime = new TimeOnly(9, 0),
+            EndTime = new TimeOnly(18, 0)
+        }));
+        await db.SaveChangesAsync();
+        var creator = await CreateUserAsync(db);
+
+        var response = await service.CreateAsync(
+            NewTicketRequest(),
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var ticket = await db.Tickets.SingleAsync(item => item.Id == response.Id);
+
+        Assert.Equal("work_hours", SlaCalendarCalculator.Deserialize(ticket.SlaCalendarSnapshot!).ScheduleType);
+        Assert.NotNull(ticket.SlaReactionDeadline);
+        Assert.Null(ticket.SlaResolutionDeadline);
     }
 
 
@@ -613,9 +866,21 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             isStaff: true,
             isEngineer: true);
 
+        var pendingStatus = await scope.Db.TicketStatuses.SingleAsync(status => status.Code == "pending");
+        var inProgressStatus = await scope.Db.TicketStatuses.SingleAsync(status => status.Code == "in_progress");
+        await service.ChangeStatusAsync(
+            ticket.Id,
+            new ChangeTicketStatusRequest { StatusId = pendingStatus.Id },
+            engineer.Id,
+            ["agent"]);
+        await service.ChangeStatusAsync(
+            ticket.Id,
+            new ChangeTicketStatusRequest { StatusId = inProgressStatus.Id },
+            engineer.Id,
+            ["agent"]);
         scope.Db.TicketStatusTransitions.Add(new TicketStatusTransition
         {
-            FromStatusId = ticket.StatusId,
+            FromStatusId = inProgressStatus.Id,
             ToStatusId = 5
         });
         await scope.Db.SaveChangesAsync();
@@ -857,7 +1122,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
-        var creator = await CreateUserAsync(scope.Db);
+        var creator = await CreateUserAsync(scope.Db, "manager");
         var engineer = await CreateUserAsync(scope.Db, "agent");
         var portalUser = await CreateUserAsync(scope.Db);
         var ticket = await CreateTicketAsync(scope.Db, creator.Id);
@@ -881,7 +1146,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
-        var creator = await CreateUserAsync(scope.Db);
+        var creator = await CreateUserAsync(scope.Db, "manager");
         var engineer = await CreateUserAsync(scope.Db, "agent");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id);
         await service.AssignAsync(ticket.Id, new AssignTicketRequest { AssigneeId = engineer.Id }, creator.Id);
@@ -1380,12 +1645,13 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var service = CreateService(scope);
         await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "auto" });
         var creator = await CreateUserAsync(scope.Db);
+        var manager = await CreateUserAsync(scope.Db, "manager");
         var busyAgent = await CreateUserAsync(scope.Db, "agent");
         var freeAgent = await CreateUserAsync(scope.Db, "agent");
         await CreateTicketAsync(scope.Db, creator.Id, assigneeId: busyAgent.Id);
         var target = await CreateTicketAsync(scope.Db, creator.Id, assigneeId: busyAgent.Id);
 
-        var result = await service.AutoAssignAsync(target.Id, busyAgent.Id);
+        var result = await service.AutoAssignAsync(target.Id, manager.Id);
 
         Assert.NotNull(result);
         Assert.Equal(freeAgent.Id, result!.AssigneeId);
@@ -1401,9 +1667,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
+        var manager = await CreateUserAsync(scope.Db, "manager");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AutoAssignAsync(ticket.Id, creator.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AutoAssignAsync(ticket.Id, manager.Id));
     }
 
     [Fact]
@@ -1441,7 +1708,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
-        var creator = await CreateUserAsync(scope.Db);
+        var creator = await CreateUserAsync(scope.Db, "manager");
         var engineer = await CreateUserAsync(scope.Db, "agent");
         var asset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InUse);
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, asset.Id, criticalityLevelId: 2);
