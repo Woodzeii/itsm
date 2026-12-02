@@ -52,15 +52,22 @@ describe('AppLayoutComponent role switch', () => {
         expect(button!.textContent).toContain('Сменить роль');
     });
 
-    it('shows the knowledge base alongside the separate dictionary and asset class links', () => {
+    it('groups workspace links by service desk, assets, and administration', () => {
         const fixture = TestBed.createComponent(AppLayoutComponent);
         fixture.detectChanges();
-        const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('nav a span'))
-            .map(element => element.textContent?.trim());
+        const element = fixture.nativeElement as HTMLElement;
+        const labels = Array.from(element.querySelectorAll('nav a span'))
+            .map(link => link.textContent?.trim());
 
-        expect(labels).toContain('База знаний');
-        expect(labels).toContain('Справочники');
-        expect(labels).toContain('Классы активов');
+        expect(Array.from(element.querySelectorAll('.nav-caption'), caption => caption.textContent?.trim()))
+            .toEqual(['Service Desk', 'Активы', 'Администрирование']);
+        expect(Array.from(element.querySelector('nav[aria-label="Service Desk"]')!.querySelectorAll('a span'), link => link.textContent?.trim()))
+            .toEqual(['Обзор', 'Заявки', 'Эскалации', 'База знаний']);
+        expect(Array.from(element.querySelector('nav[aria-label="Активы"]')!.querySelectorAll('a span'), link => link.textContent?.trim()))
+            .toEqual(['Активы', 'Справочники', 'Классы активов']);
+        expect(Array.from(element.querySelector('nav[aria-label="Администрирование"]')!.querySelectorAll('a span'), link => link.textContent?.trim()))
+            .toEqual(['Администрирование', 'Пользователи', 'Конструктор форм', 'Правила эскалации', 'Отчёты']);
+        expect(labels).toHaveLength(12);
     });
 
     it('opens the role selection screen in switch mode', () => {
