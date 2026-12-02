@@ -15,6 +15,19 @@ import { DictionaryApiService } from '../../core/dictionaries/dictionary.service
 import { DictionaryDto } from '../../core/dictionaries/dictionary.models';
 
 type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
+type SettingsModalKey = 'admin-rights' | 'security' | 'general' | 'criticality'
+    | 'statuses' | 'ticket-types' | 'passwords' | 'portal-sla';
+
+interface SettingsModalSnapshot {
+    settings: AdminSettings;
+    ticketTypes: TicketType[];
+    archivedTicketTypes: TicketType[];
+    allowAdminsCreateAdmins: boolean;
+    twoFactorMode: 'all' | 'admins' | 'optional';
+    twoFactorGraceDays: number;
+    manualAssignerUserId: number | null;
+    serviceDeskHeadUserId: number | null;
+}
 
 @Component({
     selector: 'app-admin-workspace',
@@ -28,110 +41,80 @@ type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
       @if (section === 'settings' && settings) {
-        <form class="settings" (ngSubmit)="saveSettings()">
-          <section class="panel tenant-admin-policy">
-            <header><h2>Права администраторов</h2><p>Управление созданием новых учётных записей администраторами тенанта</p></header>
-            <div class="tenant-admin-policy-content">
-              @if (tenantPolicyLoading) {
-                <p class="field-note" role="status">Загружаем текущее значение настройки…</p>
-              } @else if (tenantPolicyError) {
-                <p class="field-note error" role="alert">{{ tenantPolicyError }}</p>
-              } @else {
-                <label class="tenant-admin-policy-toggle">
-                  <input type="checkbox" name="allowAdminsCreateAdmins" [checked]="allowAdminsCreateAdmins" (change)="onTenantPolicyToggle($event)" [disabled]="!canManageAdminCreationSetting || savingTenantPolicy" />
-                  <span><strong>Разрешить администраторам создавать администраторов</strong><small>Если выключено, создать пользователя с ролью «Администратор» сможет только владелец тенанта.</small></span>
-                </label>
-                @if (!canManageAdminCreationSetting) {
-                  <p class="field-note">Настройку может изменять только владелец тенанта.</p>
-                } @else {
-                  <p class="field-note">Изменение применится после нажатия «Сохранить настройки» внизу страницы.</p>
+        <div class="settings-cards">
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('admin-rights')" (keydown.enter)="openSettingsModal('admin-rights')"><span class="card-icon">🛡️</span><div class="card-body"><h3>Права администраторов</h3><p>{{ adminRightsSummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('security')" (keydown.enter)="openSettingsModal('security')"><span class="card-icon">🔐</span><div class="card-body"><h3>Политики безопасности</h3><p>{{ securitySummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('general')" (keydown.enter)="openSettingsModal('general')"><span class="card-icon">⚙️</span><div class="card-body"><h3>Общие параметры</h3><p>{{ generalSummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('criticality')" (keydown.enter)="openSettingsModal('criticality')"><span class="card-icon">🚦</span><div class="card-body"><h3>Критичность</h3><p>{{ criticalitySummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('statuses')" (keydown.enter)="openSettingsModal('statuses')"><span class="card-icon">🔄</span><div class="card-body"><h3>Статусы и SLA</h3><p>{{ statusesSummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('ticket-types')" (keydown.enter)="openSettingsModal('ticket-types')"><span class="card-icon">🎫</span><div class="card-body"><h3>Типы заявок и SLA</h3><p>{{ ticketTypesSummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('passwords')" (keydown.enter)="openSettingsModal('passwords')"><span class="card-icon">🔑</span><div class="card-body"><h3>Пароли и блокировка</h3><p>{{ passwordsSummary }}</p></div><span class="card-arrow">›</span></article>
+          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('portal-sla')" (keydown.enter)="openSettingsModal('portal-sla')"><span class="card-icon">⏱️</span><div class="card-body"><h3>Сроки SLA на портале</h3><p>{{ portalSlaSummary }}</p></div><span class="card-arrow">›</span></article>
+        </div>
+        @if (settingsModal) {
+          <div class="modal-backdrop" (click)="closeSettingsModal()">
+            <section class="modal" [class.modal-wide]="settingsModal === 'general' || settingsModal === 'statuses' || settingsModal === 'ticket-types'" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+              <header><div><p class="eyebrow">Настройки Service Desk</p><h2>{{ settingsModalTitle }}</h2><p class="modal-subtitle">{{ settingsModalSubtitle }}</p></div><button class="icon-button" type="button" aria-label="Закрыть" (click)="closeSettingsModal()">×</button></header>
+              <div class="modal-content">
+                @switch (settingsModal) {
+                  @case ('admin-rights') {
+                    @if (tenantPolicyLoading) { <p class="field-note" role="status">Загружаем текущее значение настройки…</p> }
+                    @else if (tenantPolicyError) { <p class="field-note error" role="alert">{{ tenantPolicyError }}</p> }
+                    @else {
+                      <label class="policy-toggle"><input type="checkbox" name="allowAdminsCreateAdmins" [checked]="allowAdminsCreateAdmins" (change)="onTenantPolicyToggle($event)" [disabled]="!canManageAdminCreationSetting || savingTenantPolicy" /><span><strong>Разрешить администраторам создавать администраторов</strong><small>Если выключено, создать пользователя с ролью «Администратор» сможет только владелец тенанта.</small></span></label>
+                      @if (!canManageAdminCreationSetting) { <p class="field-note">Настройку может изменять только владелец тенанта.</p> }
+                    }
+                  }
+                  @case ('security') {
+                    @if (tenantPolicyLoading) { <p class="field-note" role="status">Загружаем политики безопасности…</p> }
+                    @else if (tenantPolicyError) { <p class="field-note error" role="alert">{{ tenantPolicyError }}</p> }
+                    @else {
+                      <div class="field-grid"><label>Режим 2FA<select name="twoFactorMode" [(ngModel)]="twoFactorMode" [disabled]="!canManageAdminCreationSetting || savingTenantPolicy"><option value="all">Обязательно для всех сотрудников (рекомендуется)</option><option value="admins">Обязательно только для администраторов</option><option value="optional">Необязательно, по желанию пользователя</option></select></label><label>Льготный период<select name="twoFactorGraceDays" [(ngModel)]="twoFactorGraceDays" [disabled]="twoFactorMode === 'optional' || !canManageAdminCreationSetting || savingTenantPolicy"><option [ngValue]="0">Без отсрочки — мгновенно</option><option [ngValue]="3">3 дня</option><option [ngValue]="7">7 дней</option></select></label></div>
+                      @if (!canManageAdminCreationSetting) { <p class="field-note">Политики безопасности может изменять только владелец тенанта.</p> }
+                    }
+                  }
+                  @case ('general') {
+                    <div class="field-grid">
+                      <label>Назначение исполнителя<select name="assignment" [(ngModel)]="settings.assignmentMode"><option value="automatic">Автоматическое: минимальная открытая очередь</option><option value="manual">Ручное</option></select></label>
+                      @if (settings.assignmentMode === 'manual') { <label>Ответственный за ручное назначение<select name="manualAssigner" [(ngModel)]="manualAssignerUserId"><option [ngValue]="null">Любой администратор или менеджер</option>@for (user of assignerOptions; track user.id) { <option [ngValue]="user.id">{{ user.fullName }}</option> }</select></label> }
+                      <label>Руководитель службы поддержки (эскалации)<select name="serviceDeskHead" [(ngModel)]="serviceDeskHeadUserId">@for (engineer of serviceDeskHeadOptions; track engineer.id) { <option [ngValue]="engineer.id">{{ engineer.fullName }}</option> }</select></label>
+                      <label>Поставка<select name="tenantMode" [(ngModel)]="settings.tenantMode"><option value="on-premise">On-premise</option><option value="saas">SaaS с изоляцией тенантов</option></select></label>
+                      <label>Учёт SLA<select name="slaMode" [(ngModel)]="settings.slaMode"><option value="24/7">Круглосуточно</option><option value="working-hours">По рабочему графику</option></select></label>
+                      @if (settings.slaMode === 'working-hours') { <label>Рабочий график<input name="workingHours" [(ngModel)]="settings.workingHours" /></label><div class="calendar-settings"><strong>Рабочие дни</strong><div class="day-list">@for (day of weekDays; track day) { <label class="check"><input type="checkbox" [name]="'workday-' + day" [checked]="settings.workingDays.includes(day)" (change)="toggleWorkingDay(day,$event)" /> {{ day }}</label> }</div><strong>Праздничные исключения</strong><div class="inline"><input type="date" name="newHoliday" [(ngModel)]="newHoliday" /><button class="quiet" type="button" [disabled]="!newHoliday" (click)="addHoliday()">Добавить дату</button></div><div class="holiday-list">@for (holiday of settings.holidays; track holiday) { <span>{{ holiday }}<button type="button" [attr.aria-label]="'Убрать праздник ' + holiday" (click)="removeHoliday(holiday)">×</button></span> }</div></div> }
+                      <label class="check"><input type="checkbox" name="slaEnabled" [(ngModel)]="settings.slaEnabled" /> SLA включён в системе</label>
+                      <label class="check"><input type="checkbox" name="reportAdmin" [checked]="settings.reportAccessRoles?.includes('admin')" (change)="toggleReportRole('admin',$event)" /> Отчёты доступны администратору</label>
+                      <label class="check"><input type="checkbox" name="reportManager" [checked]="settings.reportAccessRoles?.includes('manager')" (change)="toggleReportRole('manager',$event)" /> Отчёты доступны руководителю</label>
+                    </div>
+                  }
+                  @case ('criticality') {
+                    <div class="list-editor">@for (level of settings.criticalities; track $index; let index = $index) { <label>Уровень {{ index + 1 }}<div class="inline"><input [name]="'priority-' + index" [ngModel]="settings.criticalities[index]" (ngModelChange)="renameCriticality(index,$event)" />@if ((settings.criticalityLevels?.[index]?.assignedTicketCount ?? 0) > 0) { <small class="field-note">Используется в заявках</small> }<button class="icon-action" type="button" [attr.aria-label]="'Удалить уровень ' + settings.criticalities[index]" [title]="criticalityDeleteHint(index)" [disabled]="isCriticalityLocked(index)" (click)="removeCriticality(index)">×</button></div></label> }</div>
+                    <div class="inline add-row"><input name="newCriticality" [(ngModel)]="newCriticality" placeholder="Новый уровень критичности" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)" /><button class="quiet" type="button" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5) || !newCriticality.trim()" (click)="addCriticality()">Добавить уровень</button>@if (settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)) { <small class="field-note">Достигнут лимит {{ settings.maxCriticalityLevels ?? 5 }} уровней</small> }</div>
+                  }
+                  @case ('statuses') {
+                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [(ngModel)]="status.name" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" (click)="removeStatus(index)">×</button> }</div> }</div>
+                    <div class="inline add-row"><input name="newStatus" [(ngModel)]="newStatus" placeholder="Дополнительный статус" /><button class="quiet" type="button" [disabled]="!newStatus.trim()" (click)="addStatus()">Добавить статус</button></div>
+                    <div class="transition-matrix"><h3>Допустимые переходы</h3>@for (source of settings.statuses; track source.name) { <div class="transition-row"><strong>{{ source.name }}</strong><div>@for (target of settings.statuses; track target.name) { <label class="check"><input type="checkbox" [name]="'transition-' + source.name + '-' + target.name" [checked]="settings.statusTransitions[source.name]?.includes(target.name)" [disabled]="source.name === target.name || source.name === 'Закрыта' || target.name === 'Открыта'" (change)="toggleStatusTransition(source.name,target.name,$event)" /> {{ target.name }}</label> }</div></div> }</div>
+                  }
+                  @case ('ticket-types') {
+                    <p class="field-note sla-guidance">Укажите время в минутах отдельно для каждого типа заявки и уровня критичности. Например: 60 — 1 час на реакцию, 240 — 4 часа на решение.</p>
+                    <div class="type-toolbar"><button class="quiet" type="button" (click)="openTicketTypeEditor()">+ Добавить тип заявки</button></div>
+                    <div class="type-list">@for (type of ticketTypes; track type.id) { <article class="type-row"><div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div><div class="sla-grid">@for (level of settings.criticalities; track level) { <div class="sla-level"><strong>{{ level }}</strong><label>Реакция, мин<input [name]="'reaction-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.reaction || type.reactionSla" (ngModelChange)="setTypeSla(type,level,'reaction',$event)" /></label><label>Решение, мин<input [name]="'resolution-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.resolution || type.resolutionSla" (ngModelChange)="setTypeSla(type,level,'resolution',$event)" /></label></div> }</div></article> }</div>
+                    @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок</h3>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button><button class="remove-type" type="button" (click)="deleteArchivedType(type)">Удалить</button></div> }</div> }
+                  }
+                  @case ('passwords') {
+                    @if (settings.passwordPolicy; as passwordPolicy) { <div class="field-grid"><label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label><label>Срок действия, дней<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label><label>Неудачных попыток до блокировки<input type="number" min="1" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label><label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label><label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label><label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label></div>
+                      @if (passwordPolicyError) { <p class="field-note error" role="alert">{{ passwordPolicyError }}</p> }
+                    }
+                  }
+                  @case ('portal-sla') {
+                    <div class="field-grid"><label class="check"><input type="checkbox" [checked]="settings.portalSlaFields.includes('Время реакции')" (change)="togglePortalSla('Время реакции',$event)" /> Время реакции</label><label class="check"><input type="checkbox" [checked]="settings.portalSlaFields.includes('Время решения')" (change)="togglePortalSla('Время решения',$event)" /> Время решения</label></div>
+                  }
                 }
-              }
-            </div>
-          </section>
-          <section class="panel tenant-security-policy">
-            <header><h2>Политики безопасности</h2><p>Двухфакторная аутентификация для сотрудников организации</p></header>
-            <div class="field-grid">
-              <label>Режим 2FA
-                <select name="twoFactorMode" [(ngModel)]="twoFactorMode" [disabled]="!canManageAdminCreationSetting || savingTenantPolicy">
-                  <option value="all">Обязательно для всех сотрудников (рекомендуется)</option>
-                  <option value="admins">Обязательно только для администраторов</option>
-                  <option value="optional">Необязательно, по желанию пользователя</option>
-                </select>
-              </label>
-              <label>Льготный период
-                <select name="twoFactorGraceDays" [(ngModel)]="twoFactorGraceDays" [disabled]="twoFactorMode === 'optional' || !canManageAdminCreationSetting || savingTenantPolicy">
-                  <option [ngValue]="0">Без отсрочки — мгновенно</option>
-                  <option [ngValue]="3">3 дня</option>
-                  <option [ngValue]="7">7 дней</option>
-                </select>
-              </label>
-            </div>
-            @if (canManageAdminCreationSetting) {
-              <button class="primary" type="button" [disabled]="savingTenantPolicy" (click)="saveTenantSecurityPolicy()">
-                {{ savingTenantPolicy ? 'Сохранение…' : 'Сохранить политики безопасности' }}
-              </button>
-            } @else {
-              <p class="field-note">Политики безопасности может изменять только владелец тенанта.</p>
-            }
-          </section>
-
-          <section class="panel"><header><h2>Общие параметры</h2><p>Назначение, режим SLA и доступ портала</p></header><div class="field-grid">
-            <label>Назначение исполнителя<select name="assignment" [(ngModel)]="settings.assignmentMode"><option value="automatic">Автоматическое: минимальная открытая очередь</option><option value="manual">Ручное</option></select></label>
-            @if (settings.assignmentMode === 'manual') {
-              <label>Ответственный за ручное назначение<select name="manualAssigner" [(ngModel)]="manualAssignerUserId"><option [ngValue]="null">Любой администратор или менеджер</option>@for (user of assignerOptions; track user.id) { <option [ngValue]="user.id">{{ user.fullName }}</option> }</select></label>
-            }
-            <label>Руководитель службы поддержки (эскалации)<select name="serviceDeskHead" [(ngModel)]="serviceDeskHeadUserId">@for (engineer of serviceDeskHeadOptions; track engineer.id) { <option [ngValue]="engineer.id">{{ engineer.fullName }}</option> }</select></label>
-            <label>Поставка<select name="tenantMode" [(ngModel)]="settings.tenantMode"><option value="on-premise">On-premise</option><option value="saas">SaaS с изоляцией тенантов</option></select></label>
-            <label>Учёт SLA<select name="slaMode" [(ngModel)]="settings.slaMode"><option value="24/7">Круглосуточно</option><option value="working-hours">По рабочему графику</option></select></label>
-            @if (settings.slaMode === 'working-hours') { <label>Рабочий график<input name="workingHours" [(ngModel)]="settings.workingHours" /></label><div class="calendar-settings"><strong>Рабочие дни</strong><div class="day-list">@for (day of weekDays; track day) { <label class="check"><input type="checkbox" [name]="'workday-' + day" [checked]="settings.workingDays.includes(day)" (change)="toggleWorkingDay(day,$event)" /> {{ day }}</label> }</div><strong>Праздничные исключения</strong><div class="inline"><input type="date" name="newHoliday" [(ngModel)]="newHoliday" /><button class="quiet" type="button" [disabled]="!newHoliday" (click)="addHoliday()">Добавить дату</button></div><div class="holiday-list">@for (holiday of settings.holidays; track holiday) { <span>{{ holiday }}<button type="button" [attr.aria-label]="'Убрать праздник ' + holiday" (click)="removeHoliday(holiday)">×</button></span> }</div></div> }
-            <label class="check"><input type="checkbox" name="slaEnabled" [(ngModel)]="settings.slaEnabled" /> SLA включён в системе</label>
-            <label class="check"><input type="checkbox" name="reportAdmin" [checked]="settings.reportAccessRoles?.includes('admin')" (change)="toggleReportRole('admin',$event)" /> Отчёты доступны администратору</label>
-            <label class="check"><input type="checkbox" name="reportManager" [checked]="settings.reportAccessRoles?.includes('manager')" (change)="toggleReportRole('manager',$event)" /> Отчёты доступны руководителю</label>
-          </div></section>
-
-          <section class="panel"><header><h2>Критичность</h2><p>От 3 до 5 уровней; уровень задаёт автор, инженер может изменить</p></header>
-            <div class="list-editor">@for (level of settings.criticalities; track $index; let index = $index) { <label>Уровень {{ index + 1 }}<div class="inline"><input [name]="'priority-' + index" [ngModel]="settings.criticalities[index]" (ngModelChange)="renameCriticality(index,$event)" />@if ((settings.criticalityLevels?.[index]?.assignedTicketCount ?? 0) > 0) { <small class="field-note">Используется в заявках</small> }<button class="icon-action" type="button" [attr.aria-label]="'Удалить уровень ' + settings.criticalities[index]" [title]="criticalityDeleteHint(index)" [disabled]="isCriticalityLocked(index)" (click)="removeCriticality(index)">×</button></div></label> }</div>
-            <div class="inline add-row"><input name="newCriticality" [(ngModel)]="newCriticality" placeholder="Новый уровень критичности" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)" /><button class="quiet" type="button" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5) || !newCriticality.trim()" (click)="addCriticality()">Добавить уровень</button>@if (settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)) { <small class="field-note">Достигнут лимит {{ settings.maxCriticalityLevels ?? 5 }} уровней</small> }</div>
-          </section>
-
-          <section class="panel"><header><h2>Статусы и SLA</h2><p>Стандартные статусы обязательны; дополнительные статусы могут приостанавливать SLA</p></header>
-            <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [(ngModel)]="status.name" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" (click)="removeStatus(index)">×</button> }</div> }</div>
-            <div class="inline add-row"><input name="newStatus" [(ngModel)]="newStatus" placeholder="Дополнительный статус" /><button class="quiet" type="button" [disabled]="!newStatus.trim()" (click)="addStatus()">Добавить статус</button></div>
-            <div class="transition-matrix"><h3>Допустимые переходы</h3>@for (source of settings.statuses; track source.name) { <div class="transition-row"><strong>{{ source.name }}</strong><div>@for (target of settings.statuses; track target.name) { <label class="check"><input type="checkbox" [name]="'transition-' + source.name + '-' + target.name" [checked]="settings.statusTransitions[source.name]?.includes(target.name)" [disabled]="source.name === target.name || source.name === 'Закрыта' || target.name === 'Открыта'" (change)="toggleStatusTransition(source.name,target.name,$event)" /> {{ target.name }}</label> }</div></div> }</div>
-          </section>
-
-          <section class="panel"><header><h2>Типы заявок и SLA</h2><p>Нормативы времени реакции и решения задаются для сочетания типа и критичности</p></header>
-            <p class="field-note sla-guidance">Укажите время в минутах отдельно для каждого типа заявки и уровня критичности. Например: 60 — 1 час на реакцию, 240 — 4 часа на решение.</p>
-            <div class="type-toolbar"><button class="quiet" type="button" (click)="openTicketTypeEditor()">+ Добавить тип заявки</button></div>
-            <div class="type-list">@for (type of ticketTypes; track type.id) { <article class="type-row">
-              <div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div>
-              <div class="sla-grid">@for (level of settings.criticalities; track level) { <div class="sla-level"><strong>{{ level }}</strong><label>Реакция, мин<input [name]="'reaction-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.reaction || type.reactionSla" (ngModelChange)="setTypeSla(type,level,'reaction',$event)" /></label><label>Решение, мин<input [name]="'resolution-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.resolution || type.resolutionSla" (ngModelChange)="setTypeSla(type,level,'resolution',$event)" /></label></div> }</div>
-            </article> }</div>
-            @if (archivedTicketTypes.length) {
-              <div class="archived-types"><h3>Архив типов заявок</h3>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button><button class="remove-type" type="button" (click)="deleteArchivedType(type)">Удалить</button></div> }</div>
-            }
-            @if (hasUnsavedSettings) { <button class="quiet type-discard" type="button" (click)="discardTicketTypeChanges()">Отменить несохранённые изменения</button> }
-            <p class="field-note">Изменения типов и SLA сохраняются кнопкой «Сохранить настройки» внизу страницы.</p>
-          </section>
-
-          <section class="panel"><header><h2>Портальные учётные записи</h2><p>Учётные записи создаёт администратор; пароль проверяется по настроенной политике</p></header>
-            <div class="account-grid"><label>Новый логин<input name="portalUsername" [(ngModel)]="newUsername" autocomplete="off" [class.invalid]="portalAccountError !== ''" /></label><label>Временный пароль<input name="portalPassword" type="password" [(ngModel)]="newPassword" autocomplete="new-password" /><button class="quiet" type="button" (click)="generateTemporaryPassword()">Сгенерировать</button></label><button class="quiet align-end" type="button" [disabled]="!newUsername.trim() || !newPassword" (click)="createPortalAccount()">Создать учётную запись</button></div>
-            @if (portalAccountError) { <p class="field-note error" role="alert">{{ portalAccountError }}</p> }
-            <p class="account-list">{{ (settings.portalAccounts ?? []).join(' · ') || 'Учётных записей нет' }}</p>
-          </section>
-
-          <section class="panel"><header><h2>Пароли и блокировка</h2><p>Правила применяются при создании пользовательских учётных записей</p></header>
-            @if (settings.passwordPolicy; as passwordPolicy) { <div class="field-grid"><label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label><label>Срок действия, дней<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label><label>Неудачных попыток до блокировки<input type="number" min="1" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label><label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label><label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label><label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label></div>
-              @if (passwordPolicyError) { <p class="field-note error" role="alert">{{ passwordPolicyError }}</p> }
-            }
-          </section>
-          <section class="panel"><header><h2>Сроки SLA на портале</h2><p>Выберите показатели, видимые автору заявки</p></header><div class="field-grid"><label class="check"><input type="checkbox" [checked]="settings.portalSlaFields.includes('Время реакции')" (change)="togglePortalSla('Время реакции',$event)" /> Время реакции</label><label class="check"><input type="checkbox" [checked]="settings.portalSlaFields.includes('Время решения')" (change)="togglePortalSla('Время решения',$event)" /> Время решения</label></div></section>
-          <footer class="settings-footer">
-            <span class="footer-state">{{ (settingsSaving ? 'Сохранение…' : (hasUnsavedSettings ? 'Есть несохранённые изменения' : 'Все изменения сохранены')) }}</span>
-            <button class="primary save-button" type="submit" [disabled]="!hasUnsavedSettings || settingsSaving">Сохранить настройки</button>
-          </footer>
-        </form>
+              </div>
+              <footer><button class="quiet" type="button" (click)="closeSettingsModal()">Отмена</button><button class="primary" type="button" [disabled]="settingsModalSaveDisabled" (click)="saveSettingsFromModal()">{{ settingsSaving || savingTenantPolicy ? 'Сохранение…' : 'Сохранить' }}</button></footer>
+            </section>
+          </div>
+        }
         @if (ticketTypeEditorOpen && ticketTypeDraft; as draft) {
           <div class="type-modal-backdrop" (click)="closeTicketTypeEditor()">
             <section class="type-modal" role="dialog" aria-modal="true" [attr.aria-label]="editingTicketTypeId ? 'Редактировать тип заявки' : 'Добавить тип заявки'" (click)="$event.stopPropagation()">
@@ -345,7 +328,7 @@ type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
       .check { display:flex; align-items:center; gap:6px; min-height:30px; color:#5e6978; font-size:9px; }
       .list-editor,.status-list,.type-list,.policy-list,.fields,.report-list { padding:4px 16px 12px; }
       .list-editor { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; padding-top:13px; }
-      .inline { display:flex; gap:7px; align-items:center; } .inline input { flex:1; }
+      .inline { display:flex; gap:7px; align-items:center; } .inline input { flex:1; } .align-end { align-self:end; }
       .icon-action { width:28px; height:28px; border:0; border-radius:4px; background:#fff2f1; color:#a94343; cursor:pointer; }
       .icon-action:disabled { opacity:.4; cursor:not-allowed; }
       .add-row { margin:0 16px 15px; } .quiet { min-height:32px; padding:0 10px; border:1px solid #dfe4ea; border-radius:4px; background:#f8f9fb; color:#536173; font-size:9px; cursor:pointer; white-space:nowrap; }
@@ -359,10 +342,7 @@ type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
       .sla-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:12px; }
       .sla-level { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:9px; border-radius:5px; background:#f7f9fb; } .sla-level strong { grid-column:1/-1; color:#546173; font-size:10px; }
       .remove-type { margin-top:8px; padding:4px 0; border:0; background:none; color:#ad4a4a; font-size:9px; cursor:pointer; }
-      .account-grid { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; align-items:end; padding:14px 16px 0; } .align-end { align-self:end; }
-      .account-list { padding:0 16px 12px; color:#84909d; font-size:9px; }
       .save-button { min-height:36px; margin:0; padding:0 13px; border:0; border-radius:5px; background:#2563eb; color:#fff; font-size:10px; font-weight:650; cursor:pointer; }
-      .settings-footer{position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;padding:10px;background:#fff;border-top:1px solid #e3e7ed}
       .feedback { padding:9px 12px; border-radius:4px; font-size:10px; } .error { color:#a93232; background:#fff0ef; } .success { color:#176f52; background:#edf8f2; }
       .form-select { max-width:380px; margin:14px 16px; } .fields { padding-top:0; } .field-row { position:relative; padding:14px 0; border-bottom:1px solid #edf0f4; }
       .field-main { display:grid; grid-template-columns:1.5fr 1fr auto auto; align-items:end; gap:10px; }
@@ -405,6 +385,7 @@ type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
       .users-table button:hover { background:#e2e7ed; }
       .mobile-user-toggle { display:none; }
       @media(max-width:950px) { .policy-row { grid-template-columns:repeat(2,minmax(0,1fr)); } .type-top { grid-template-columns:1fr 1fr; } .sla-grid { grid-template-columns:1fr; } .users-table { font-size:8px; } .users-table th, .users-table td { padding:6px 4px; } }
+      @media(max-width:640px) { .page { padding:18px 14px 28px; } }
     `],
 })
 export class AdminWorkspaceComponent implements OnInit {
@@ -420,6 +401,8 @@ export class AdminWorkspaceComponent implements OnInit {
 
     section: AdminSection = 'settings';
     settings: AdminSettings | null = null;
+    settingsModal: SettingsModalKey | null = null;
+    settingsModalSnapshot: SettingsModalSnapshot | null = null;
     settingsSaving = false;
     private savedSettingsSnapshot = '';
     private settingsLoaded = false;
@@ -427,7 +410,6 @@ export class AdminWorkspaceComponent implements OnInit {
     private serviceDeskHeadLoaded = false;
     private assignmentSettingLoaded = false;
     private savedServiceDeskHeadUserId: number | null = null;
-    portalAccountError = '';
     passwordPolicyError = '';
     manualAssignerUserId: number | null = null;
     assignerOptions: { id: number; fullName: string }[] = [];
@@ -489,8 +471,6 @@ export class AdminWorkspaceComponent implements OnInit {
     readonly savingFormIds = new Set<string>();
     newCriticality = '';
     newStatus = '';
-    newUsername = '';
-    newPassword = '';
     newFieldName = '';
     newFieldType: FormFieldDefinition['type'] = 'string';
     reportFrom = '';
@@ -500,6 +480,75 @@ export class AdminWorkspaceComponent implements OnInit {
 
     get assignableRoles(): RoleSummary[] { return this.availableRoles.filter(role => ['admin', 'manager', 'agent', 'portal_user'].includes(role.code)); }
     get canManageAdminCreationSetting(): boolean { return this.settings?.canManageAdminCreation ?? this.auth.isTenantOwner(); }
+    get adminRightsSummary(): string {
+        return this.allowAdminsCreateAdmins
+            ? 'Администраторам разрешено создавать учётные записи администраторов'
+            : 'Создавать администраторов может только владелец тенанта';
+    }
+    get securitySummary(): string {
+        const mode = { all: '2FA для всех', admins: '2FA для администраторов', optional: '2FA по желанию' }[this.twoFactorMode];
+        return this.twoFactorMode === 'optional'
+            ? mode
+            : `${mode} · льготный период ${this.twoFactorGraceDays} дн.`;
+    }
+    get generalSummary(): string {
+        if (!this.settings) return '';
+        const assignment = this.settings.assignmentMode === 'manual' ? 'ручное назначение' : 'автоназначение';
+        const schedule = this.settings.slaMode === 'working-hours' ? 'рабочий график' : '24/7';
+        return `${assignment} · SLA ${schedule} · ${this.plural(this.settings.holidays.length, 'праздник', 'праздника', 'праздников')}`;
+    }
+    get criticalitySummary(): string {
+        return this.settings ? this.plural(this.settings.criticalities.length, 'уровень критичности', 'уровня критичности', 'уровней критичности') : '';
+    }
+    get statusesSummary(): string {
+        return this.settings ? this.plural(this.settings.statuses.length, 'статус', 'статуса', 'статусов') + ' · матрица переходов' : '';
+    }
+    get ticketTypesSummary(): string {
+        return this.plural(this.ticketTypes.length, 'тип заявки', 'типа заявки', 'типов заявок')
+            + (this.archivedTicketTypes.length ? ` · ${this.archivedTicketTypes.length} в архиве` : '');
+    }
+    get passwordsSummary(): string {
+        const policy = this.settings?.passwordPolicy;
+        return policy ? `От ${policy.minLength} символов · блокировка после ${policy.maxFailedAttempts} попыток` : 'Политика паролей не настроена';
+    }
+    get portalSlaSummary(): string {
+        const fields = this.settings?.portalSlaFields ?? [];
+        return fields.length ? fields.join(' · ') : 'Показатели SLA скрыты от автора заявки';
+    }
+    get settingsModalTitle(): string {
+        if (!this.settingsModal) return '';
+        return {
+            'admin-rights': 'Права администраторов',
+            security: 'Политики безопасности',
+            general: 'Общие параметры',
+            criticality: 'Критичность',
+            statuses: 'Статусы и SLA',
+            'ticket-types': 'Типы заявок и SLA',
+            passwords: 'Пароли и блокировка',
+            'portal-sla': 'Сроки SLA на портале',
+        }[this.settingsModal];
+    }
+    get settingsModalSubtitle(): string {
+        if (!this.settingsModal) return '';
+        return {
+            'admin-rights': 'Определите, кто может создавать учётные записи администраторов.',
+            security: 'Настройте требования двухфакторной аутентификации для сотрудников.',
+            general: 'Назначение, рабочее время, SLA и доступ к отчётам.',
+            criticality: 'Управляйте уровнями критичности заявок.',
+            statuses: 'Настройте статусы заявок и допустимые переходы между ними.',
+            'ticket-types': 'Установите доступность типов и нормативы SLA.',
+            passwords: 'Правила сложности пароля и блокировки учётной записи.',
+            'portal-sla': 'Выберите показатели, видимые автору заявки.',
+        }[this.settingsModal];
+    }
+    get settingsModalSaveDisabled(): boolean {
+        if (!this.settings || this.settingsSaving || this.savingTenantPolicy) return true;
+        if (!this.savedSettingsSnapshot) return true;
+        if (this.settingsModal === 'admin-rights' || this.settingsModal === 'security') {
+            return !this.tenantPolicyLoaded || !this.canManageAdminCreationSetting;
+        }
+        return false;
+    }
     get hasUnsavedSettings(): boolean {
         if (!this.settings || !this.savedSettingsSnapshot) return false;
         return this.settingsSnapshot() !== this.savedSettingsSnapshot;
@@ -568,6 +617,12 @@ export class AdminWorkspaceComponent implements OnInit {
     get usersScheduledForDeactivation(): number {
         if (!this.userQuota) return 0;
         return Math.min(this.userQuota.usersOverLimit, this.userQuota.usersEligibleForDeactivation);
+    }
+    private plural(n: number, one: string, few: string, many: string): string {
+        const value = Math.abs(n) % 100;
+        const lastDigit = value % 10;
+        const word = value > 10 && value < 20 ? many : lastDigit === 1 ? one : lastDigit >= 2 && lastDigit <= 4 ? few : many;
+        return `${n} ${word}`;
     }
 
     ngOnInit(): void {
@@ -770,7 +825,73 @@ export class AdminWorkspaceComponent implements OnInit {
         }
     }
 
-    saveSettings(): void {
+    openSettingsModal(key: SettingsModalKey): void {
+        if (!this.settings) return;
+        this.settingsModalSnapshot = {
+            settings: JSON.parse(JSON.stringify(this.settings)) as AdminSettings,
+            ticketTypes: this.cloneTicketTypes(this.ticketTypes),
+            archivedTicketTypes: this.cloneTicketTypes(this.archivedTicketTypes),
+            allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
+            twoFactorMode: this.twoFactorMode,
+            twoFactorGraceDays: this.twoFactorGraceDays,
+            manualAssignerUserId: this.manualAssignerUserId,
+            serviceDeskHeadUserId: this.serviceDeskHeadUserId,
+        };
+        this.settingsModal = key;
+        this.error = '';
+        this.tenantPolicyError = '';
+    }
+
+    closeSettingsModal(revert = true): void {
+        const snapshot = this.settingsModalSnapshot;
+        if (revert && snapshot) {
+            this.settings = JSON.parse(JSON.stringify(snapshot.settings)) as AdminSettings;
+            this.ticketTypes = this.cloneTicketTypes(snapshot.ticketTypes);
+            this.archivedTicketTypes = this.cloneTicketTypes(snapshot.archivedTicketTypes);
+            this.allowAdminsCreateAdmins = snapshot.allowAdminsCreateAdmins;
+            this.twoFactorMode = snapshot.twoFactorMode;
+            this.twoFactorGraceDays = snapshot.twoFactorGraceDays;
+            this.manualAssignerUserId = snapshot.manualAssignerUserId;
+            this.serviceDeskHeadUserId = snapshot.serviceDeskHeadUserId;
+            this.ticketTypeChangesDirty = false;
+            this.newCriticality = '';
+            this.newStatus = '';
+            this.newHoliday = '';
+            this.syncFormTicketTypes();
+        }
+        this.closeTicketTypeEditor();
+        this.settingsModal = null;
+        this.settingsModalSnapshot = null;
+    }
+
+    saveSettingsFromModal(): void {
+        const key = this.settingsModal;
+        if (!key || this.settingsModalSaveDisabled) return;
+        const closeOnSuccess = (): void => this.closeSettingsModal(false);
+        if (key === 'admin-rights') {
+            this.saveAdminRights(closeOnSuccess);
+            return;
+        }
+        if (key === 'security') {
+            this.saveSecurityPolicy(closeOnSuccess);
+            return;
+        }
+        if (!this.hasUnsavedSettings) {
+            this.closeSettingsModal(false);
+            return;
+        }
+        this.saveSettings(closeOnSuccess);
+    }
+
+    saveAdminRights(onSuccess?: () => void): void {
+        this.saveTenantAdminCreationPolicy(onSuccess);
+    }
+
+    saveSecurityPolicy(onSuccess?: () => void): void {
+        this.saveTenantSecurityPolicy(onSuccess);
+    }
+
+    saveSettings(onSuccess?: () => void): void {
         const currentSettings = this.settings;
         if (!currentSettings || this.settingsSaving || !this.hasUnsavedSettings) return;
         if (!this.validateSettings()) return;
@@ -806,6 +927,8 @@ export class AdminWorkspaceComponent implements OnInit {
                 this.reloadTicketTypes();
                 this.markSettingsClean();
                 this.notice = 'Настройки сохранены.';
+                this.changeDetector.markForCheck();
+                onSuccess?.();
             },
             error: err => this.error = this.apiError(err, 'Не удалось сохранить настройки Service Desk.'),
         });
@@ -862,16 +985,19 @@ export class AdminWorkspaceComponent implements OnInit {
         return value?.error?.detail ?? value?.error?.message ?? value?.message ?? fallback;
     }
 
-    saveTenantAdminCreationPolicy(): void {
+    saveTenantAdminCreationPolicy(onSuccess?: () => void): void {
         if (!this.tenantPolicyLoaded || !this.canManageAdminCreationSetting || this.savingTenantPolicy) return;
         this.savingTenantPolicy = true;
         this.tenantPolicyError = '';
         this.tenantSettingsApi.saveTenantAdminCreationPolicy(this.allowAdminsCreateAdmins).subscribe({
             next: policy => {
                 this.allowAdminsCreateAdmins = policy.allowAdminsCreateAdmins;
+                if (this.settings) this.settings.allowAdminsCreateAdmins = policy.allowAdminsCreateAdmins;
                 this.notice = 'Настройка прав администраторов сохранена.';
                 this.savingTenantPolicy = false;
+                this.markSettingsClean();
                 this.changeDetector.markForCheck();
+                onSuccess?.();
             },
             error: err => {
                 this.tenantPolicyError = err.message || 'Не удалось сохранить настройку прав администраторов.';
@@ -885,7 +1011,7 @@ export class AdminWorkspaceComponent implements OnInit {
         this.allowAdminsCreateAdmins = (event.target as HTMLInputElement).checked;
     }
 
-    saveTenantSecurityPolicy(): void {
+    saveTenantSecurityPolicy(onSuccess?: () => void): void {
         if (!this.tenantPolicyLoaded || !this.canManageAdminCreationSetting || this.savingTenantPolicy) return;
         this.savingTenantPolicy = true;
         this.tenantPolicyError = '';
@@ -898,7 +1024,9 @@ export class AdminWorkspaceComponent implements OnInit {
                 this.twoFactorGraceDays = policy.twoFactorGraceDays ?? 0;
                 this.notice = 'Политики безопасности сохранены.';
                 this.savingTenantPolicy = false;
+                this.markSettingsClean();
                 this.changeDetector.markForCheck();
+                onSuccess?.();
             },
             error: err => {
                 this.tenantPolicyError = err.message || 'Не удалось сохранить политики безопасности.';
@@ -1118,72 +1246,6 @@ export class AdminWorkspaceComponent implements OnInit {
     addHoliday(): void { if (!this.settings || !this.newHoliday || this.settings.holidays.includes(this.newHoliday)) return; this.settings.holidays = [...this.settings.holidays, this.newHoliday].sort(); this.newHoliday = ''; }
     removeHoliday(date: string): void { if (this.settings) this.settings.holidays = this.settings.holidays.filter(holiday => holiday !== date); }
     toggleReportRole(role: string, event: Event): void { if (!this.settings) return; this.settings.reportAccessRoles = this.toggleString(this.settings.reportAccessRoles ?? [], role, (event.target as HTMLInputElement).checked); }
-    createPortalAccount(): void {
-        const username = this.newUsername.trim();
-        const password = this.newPassword;
-        this.portalAccountError = '';
-        if (!/^[a-zA-Z0-9._-]{3,64}$/.test(username)) {
-            this.portalAccountError = 'Логин должен содержать от 3 до 64 символов: буквы, цифры, точки, дефисы и подчёркивания.';
-            return;
-        }
-        if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-            this.portalAccountError = 'Пароль должен быть не короче 8 символов и содержать буквы и цифры.';
-            return;
-        }
-        const policy = this.settings?.passwordPolicy;
-        if (policy && password.length < policy.minLength) {
-            this.portalAccountError = `Минимальная длина пароля — ${policy.minLength} символов.`;
-            return;
-        }
-        if (policy?.requireUppercase && !/[A-ZА-Я]/.test(password)) {
-            this.portalAccountError = 'Пароль должен содержать заглавную букву.';
-            return;
-        }
-        if (policy?.requireSpecial && !/[^A-Za-zА-Яа-я0-9]/.test(password)) {
-            this.portalAccountError = 'Пароль должен содержать специальный символ.';
-            return;
-        }
-
-        this.workspace.createPortalAccount({ username, temporaryPassword: password }).subscribe({
-            next: created => {
-                if (this.settings) this.settings.portalAccounts = [...(this.settings.portalAccounts ?? []), created];
-                this.newUsername = '';
-                this.newPassword = '';
-                this.notice = 'Портальная учётная запись создана.';
-                this.changeDetector.markForCheck();
-            },
-            error: err => {
-                this.portalAccountError = this.apiError(err, 'Не удалось создать портальную учётную запись.');
-                this.changeDetector.markForCheck();
-            },
-        });
-    }
-
-    generateTemporaryPassword(): void {
-        const policy = this.settings?.passwordPolicy;
-        const length = Math.max(8, policy?.minLength ?? 8);
-        const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-        const specials = '!@#$%^&*';
-        const characters = [...alphabet];
-        const required = [
-            'Abcdefgh',
-            '12345678',
-            ...(policy?.requireUppercase ? ['ABCDEFGH'] : []),
-            ...(policy?.requireSpecial ? [specials] : []),
-        ];
-        while (characters.length < length - required.length) {
-            characters.push(alphabet[Math.floor(Math.random() * alphabet.length)]);
-        }
-        for (const item of required) {
-            characters.push(item[Math.floor(Math.random() * item.length)]);
-        }
-        this.newPassword = characters
-            .map(character => ({ character, sort: Math.random() }))
-            .sort((left, right) => left.sort - right.sort)
-            .map(item => item.character)
-            .join('');
-        this.portalAccountError = '';
-    }
     savePolicies(): void { this.workspace.saveEscalationPolicies(this.policies).subscribe({ next: policies => { this.policies = policies; this.notice = 'Правила эскалации сохранены.'; }, error: err => this.error = err.message }); }
     addField(form: TicketFormDefinition): void {
         const name = this.newFieldName.trim();
@@ -1459,7 +1521,6 @@ export class AdminWorkspaceComponent implements OnInit {
             maxCriticalityLevels: settings.maxCriticalityLevels ?? 5,
             minCriticalityLevels: settings.minCriticalityLevels ?? 3,
             canManageAdminCreation: settings.canManageAdminCreation ?? this.auth.isTenantOwner(),
-            portalAccounts: [...(settings.portalAccounts ?? [])],
             slaEnabled: settings.slaEnabled,
         };
     }
@@ -1491,6 +1552,8 @@ export class AdminWorkspaceComponent implements OnInit {
             manualAssignerUserId: this.manualAssignerUserId,
             serviceDeskHeadUserId: this.serviceDeskHeadUserId,
             allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
+            twoFactorMode: this.twoFactorMode,
+            twoFactorGraceDays: this.twoFactorGraceDays,
         });
     }
 
@@ -1499,7 +1562,11 @@ export class AdminWorkspaceComponent implements OnInit {
             && this.settingsLoaded
             && this.ticketTypesLoaded
             && (this.section !== 'settings'
-                || (this.serviceDeskHeadLoaded && this.assignmentSettingLoaded))) {
+                || (this.serviceDeskHeadLoaded && this.assignmentSettingLoaded))
+            && (!['settings', 'users'].includes(this.section) || !this.tenantPolicyLoading)) {
+            if (this.section === 'settings' && this.tenantPolicyLoaded && this.settings) {
+                this.settings.allowAdminsCreateAdmins = this.allowAdminsCreateAdmins;
+            }
             this.markSettingsClean();
         }
     }

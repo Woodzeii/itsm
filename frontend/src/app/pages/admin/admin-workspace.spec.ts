@@ -192,11 +192,60 @@ describe('AdminWorkspaceComponent user list', () => {
         await fixture.whenStable();
         fixture.detectChanges();
 
+        const component = fixture.componentInstance;
+        (fixture.nativeElement.querySelectorAll('.settings-card')[5] as HTMLElement).click();
+        expect(component.settingsModal).toBe('ticket-types');
+        fixture.detectChanges();
+
         const pageText = (fixture.nativeElement as HTMLElement).textContent ?? '';
         expect(pageText).toContain('Укажите время в минутах отдельно для каждого типа заявки и уровня критичности.');
         expect(pageText).toContain('60 — 1 час на реакцию, 240 — 4 часа на решение.');
         expect(pageText).toContain('Реакция, мин');
         expect(pageText).toContain('Решение, мин');
+    });
+
+    it('reverts ticket type and archive edits when the settings modal is cancelled', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        const originalName = component.ticketTypes[0]!.name;
+        component.openSettingsModal('ticket-types');
+        component.ticketTypes[0]!.name = 'Изменённый тип';
+        component.archivedTicketTypes.push({ ...component.ticketTypes[0]!, id: 'archived' });
+        component.openTicketTypeEditor(component.ticketTypes[0]);
+
+        component.closeSettingsModal();
+
+        expect(component.settingsModal).toBeNull();
+        expect(component.ticketTypes[0]!.name).toBe(originalName);
+        expect(component.archivedTicketTypes).toEqual([]);
+        expect(component.ticketTypeEditorOpen).toBe(false);
+    });
+
+    it('closes a settings modal after its changes have been saved', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings' } } },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        component.openSettingsModal('portal-sla');
+        component.settings!.portalSlaFields.push('Время реакции');
+
+        component.saveSettingsFromModal();
+
+        expect(saveAdminSettings).toHaveBeenCalledOnce();
+        expect(component.settingsModal).toBeNull();
+        expect(component.hasUnsavedSettings).toBe(false);
     });
 
     it('defaults new ticket types to one-hour reaction and four-hour resolution targets', async () => {
@@ -334,7 +383,7 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(fixture.nativeElement.querySelector('button[aria-label="Редактировать пользователя Тестовый Пользователь"]')?.disabled).toBe(true);
     });
 
-    it('shows the admin creation policy prominently to the tenant owner and saves it', () => {
+    it('shows and saves the admin creation policy in its modal for the tenant owner', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
             useValue: { snapshot: { data: { section: 'settings' } } },
         });
@@ -349,12 +398,16 @@ describe('AdminWorkspaceComponent user list', () => {
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
         fixture.detectChanges();
+        await fixture.whenStable();
 
         expect(tenantSettingsApi.getTenantAdminCreationPolicy).toHaveBeenCalledOnce();
         expect(fixture.componentInstance.allowAdminsCreateAdmins).toBe(true);
-        const section = fixture.nativeElement.querySelector('.tenant-admin-policy') as HTMLElement;
-        expect(section.textContent).toContain('Права администраторов');
+        const component = fixture.componentInstance;
+        (fixture.nativeElement.querySelector('.settings-card') as HTMLElement).click();
+        fixture.detectChanges();
+        const section = fixture.nativeElement.querySelector('.modal-content') as HTMLElement;
         expect(section.textContent).toContain('Разрешить администраторам создавать администраторов');
+        expect(fixture.nativeElement.querySelector('.modal > header')?.textContent).toContain('Права администраторов');
 
         const toggle = section.querySelector('input[type="checkbox"]') as HTMLInputElement;
         expect(toggle.disabled).toBe(false);
@@ -363,13 +416,11 @@ describe('AdminWorkspaceComponent user list', () => {
         toggle.dispatchEvent(new Event('change'));
         fixture.detectChanges();
 
-        const saveButton = fixture.nativeElement.querySelector('.settings-footer button') as HTMLButtonElement;
+        const saveButton = fixture.nativeElement.querySelector('.modal > footer .primary') as HTMLButtonElement;
         saveButton.click();
 
-        expect(saveAdminSettings).toHaveBeenCalled();
-        const savedSettings = saveAdminSettings.mock.calls[0][0] as { allowAdminsCreateAdmins: boolean };
-        expect(savedSettings.allowAdminsCreateAdmins).toBe(false);
-        expect(tenantSettingsApi.saveTenantAdminCreationPolicy).not.toHaveBeenCalled();
+        expect(tenantSettingsApi.saveTenantAdminCreationPolicy).toHaveBeenCalledWith(false);
+        expect(saveAdminSettings).not.toHaveBeenCalled();
     });
 
     it('enforces criticality limits and protects used levels', () => {
@@ -418,17 +469,26 @@ describe('AdminWorkspaceComponent user list', () => {
         const component = fixture.componentInstance;
 
         expect(component.hasUnsavedSettings).toBe(false);
+        (fixture.nativeElement.querySelectorAll('.settings-card')[3] as HTMLElement).click();
         component.settings!.maxCriticalityLevels = 4;
         expect(component.hasUnsavedSettings).toBe(true);
         fixture.detectChanges();
 
-        const saveButton = fixture.nativeElement.querySelector('.settings-footer button') as HTMLButtonElement;
+        const saveButton = fixture.nativeElement.querySelector('.modal > footer .primary') as HTMLButtonElement;
         expect(saveButton.disabled).toBe(false);
-        component.saveSettings();
+        component.saveSettingsFromModal();
         await fixture.whenStable();
         fixture.detectChanges();
 
         expect(saveAdminSettings).toHaveBeenCalled();
+        expect(component.hasUnsavedSettings).toBe(false);
+        expect(component.settingsModal).toBeNull();
+
+        (fixture.nativeElement.querySelectorAll('.settings-card')[1] as HTMLElement).click();
+        component.twoFactorMode = 'admins';
+        expect(component.hasUnsavedSettings).toBe(true);
+        component.closeSettingsModal();
+        expect(component.twoFactorMode).toBe('all');
         expect(component.hasUnsavedSettings).toBe(false);
     });
 
