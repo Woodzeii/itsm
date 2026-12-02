@@ -28,48 +28,62 @@ interface NotificationItem {
         </div>
 
         @if (isAdminOrAgent || isAdmin) {
-        <div class="nav-group">
-          <p class="nav-caption">Рабочее пространство</p>
-          <nav class="nav">
-          <a routerLink="/dashboard" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
-            <span>Обзор</span>
-          </a>
-          <a routerLink="/tickets" routerLinkActive="active">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM8 9h8m-8 4h5"/></svg>
-            <span>Заявки</span>
-          </a>
-          <a routerLink="/assets" routerLinkActive="active">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9L12 3Z"/><path d="m3.8 7.7 8.2 4.5 8.2-4.5M12 12.2V21"/></svg>
-            <span>Активы</span>
-          </a>
-          <a routerLink="/escalations" routerLinkActive="active">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg>
-            <span>Эскалации</span>
-          </a>
-          <a routerLink="/knowledge-base" routerLinkActive="active">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8m-8 4h8"/></svg>
-            <span>База знаний</span>
-          </a>
+        <div class="workspace-nav">
+          <div class="nav-group">
+            <p class="nav-caption">Service Desk</p>
+            <nav class="nav" aria-label="Service Desk">
+              <a routerLink="/dashboard" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+                <span>Обзор</span>
+              </a>
+              <a routerLink="/tickets" routerLinkActive="active">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM8 9h8m-8 4h5"/></svg>
+                <span>Заявки</span>
+              </a>
+              <a routerLink="/escalations" routerLinkActive="active">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg>
+                <span>Эскалации</span>
+              </a>
+              <a routerLink="/knowledge-base" routerLinkActive="active">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8m-8 4h8"/></svg>
+                <span>База знаний</span>
+              </a>
+            </nav>
+          </div>
+          <div class="nav-group">
+            <p class="nav-caption">Активы</p>
+            <nav class="nav" aria-label="Активы">
+              <a routerLink="/assets" routerLinkActive="active">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9L12 3Z"/><path d="m3.8 7.7 8.2 4.5 8.2-4.5M12 12.2V21"/></svg>
+                <span>Активы</span>
+              </a>
+              @if (isAdmin) {
+                <a routerLink="/dictionaries" routerLinkActive="active">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5Z"/><path d="M7.5 8.5h9m-9 4h9m-9 4h5"/></svg>
+                  <span>Справочники</span>
+                </a>
+                <a routerLink="/asset-classes" routerLinkActive="active">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9L12 3Z"/><path d="m3.8 7.7 8.2 4.5 8.2-4.5M12 12.2V21"/></svg>
+                  <span>Классы активов</span>
+                </a>
+              }
+            </nav>
+          </div>
           @if (isAdmin) {
-            <a routerLink="/dictionaries" routerLinkActive="active">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5Z"/><path d="M7.5 8.5h9m-9 4h9m-9 4h5"/></svg>
-              <span>Справочники</span>
-            </a>
-            <a routerLink="/asset-classes" routerLinkActive="active">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9L12 3Z"/><path d="m3.8 7.7 8.2 4.5 8.2-4.5M12 12.2V21"/></svg>
-              <span>Классы активов</span>
-            </a>
-            <a routerLink="/admin" routerLinkActive="active">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 14 5l2.6-.2.9 2.4 2.2 1.3-.7 2.5.7 2.5-2.2 1.3-.9 2.4L14 17l-2 1.5L10 17l-2.6.2-.9-2.4-2.2-1.3.7-2.5-.7-2.5 2.2-1.3.9-2.4L10 5l2-1.5Z"/><circle cx="12" cy="11.5" r="3"/></svg>
-              <span>Администрирование</span>
-            </a>
-            <a routerLink="/admin/users" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M17 8h4m-2-2v4m-2 5h2a3 3 0 0 1 3 3v2"/></svg><span>Пользователи</span></a>
-            <a routerLink="/admin/forms" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Конструктор форм</span></a>
-            <a routerLink="/admin/escalation-policies" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg><span>Правила эскалации</span></a>
-            <a routerLink="/admin/reports" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Отчёты</span></a>
+            <div class="nav-group">
+              <p class="nav-caption">Администрирование</p>
+              <nav class="nav" aria-label="Администрирование">
+                <a routerLink="/admin" routerLinkActive="active">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 14 5l2.6-.2.9 2.4 2.2 1.3-.7 2.5.7 2.5-2.2 1.3-.9 2.4L14 17l-2 1.5L10 17l-2.6.2-.9-2.4-2.2-1.3.7-2.5-.7-2.5 2.2-1.3.9-2.4L10 5l2-1.5Z"/><circle cx="12" cy="11.5" r="3"/></svg>
+                  <span>Администрирование</span>
+                </a>
+                <a routerLink="/admin/users" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M17 8h4m-2-2v4m-2 5h2a3 3 0 0 1 3 3v2"/></svg><span>Пользователи</span></a>
+                <a routerLink="/admin/forms" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Конструктор форм</span></a>
+                <a routerLink="/admin/escalation-policies" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg><span>Правила эскалации</span></a>
+                <a routerLink="/admin/reports" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Отчёты</span></a>
+              </nav>
+            </div>
           }
-          </nav>
         </div>
         } @else if (isTenantAdmin) {
           <nav class="nav"><a routerLink="/admin/tenants" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 20V7l7-4 7 4v13M9 20v-5h6v5M9 9h.01M15 9h.01"/></svg><span>Тенанты</span></a></nav>
@@ -212,12 +226,15 @@ interface NotificationItem {
         text-transform: uppercase;
       }
 
+      .workspace-nav { display: grid; gap: 14px; }
+      .nav-group { min-width: 0; }
       .nav {
         display: flex;
         flex-direction: column;
         gap: 3px;
       }
       .nav { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+      .nav-group .nav { gap: 3px; margin-top: 0; }
       .nav a {
         display: flex;
         align-items: center;
