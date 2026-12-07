@@ -412,11 +412,26 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             ticketTypeId: id,
         }).pipe(map(response => parseTicketFormDefinition(response, String(id))));
     }
-    getEscalationPolicies() { return this.unsupported<EscalationPolicy[]>('escalation policies'); }
-    saveEscalationPolicies(_policies: EscalationPolicy[]) { return this.unsupported<EscalationPolicy[]>('escalation policies'); }
-    getEscalationHistory() {
-        // Отдельного endpoint истории эскалаций в текущем backend нет.
-        return of([] as EscalationHistoryEntry[]);
+    getEscalationPolicies(): Observable<EscalationPolicy[]> {
+        return forkJoin({
+            rules: this.http.get<BackendEscalationRule[]>(`${this.baseUrl}/escalation-rules`),
+            lookups: this.getTicketLookups(),
+        }).pipe(map(({ rules, lookups }) => rules.map(rule => ({
+            ...rule,
+            ticketTypeName: lookups.types.find(type => type.id === rule.ticketTypeId)?.name
+                ?? `Тип заявки ${rule.ticketTypeId}`,
+        }))));
+    }
+    saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> {
+        if (!policies.length) return of([]);
+        return forkJoin(policies.map(policy => this.http.put<BackendEscalationRule>(
+            `${this.baseUrl}/escalation-rules/${policy.ticketTypeId}`,
+            {
+                onSlaBreach: policy.onSlaBreach,
+                onManual: policy.onManual,
+                isActive: policy.isActive,
+            },
+        ).pipe(map(rule => ({ ...rule, ticketTypeName: policy.ticketTypeName })))));
     }
     getAdminSettings() {
         return this.http.get<BackendServiceDeskSettings>(`${this.baseUrl}/service-desk-settings`).pipe(
@@ -1147,6 +1162,13 @@ interface BackendTicketLookups {
     statuses: { id: number; code: string; name: string }[];
     transitions: TicketStatusTransitionOption[];
     assignees: { id: number; name: string }[];
+}
+
+interface BackendEscalationRule {
+    ticketTypeId: number;
+    onSlaBreach: boolean;
+    onManual: boolean;
+    isActive: boolean;
 }
 
 interface BackendTicketMessage {

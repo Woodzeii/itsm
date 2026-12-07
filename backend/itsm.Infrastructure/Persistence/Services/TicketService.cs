@@ -987,6 +987,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new UnauthorizedAccessException("Ручная эскалация отключена для этого типа заявки.");
 
         var escalation = await CreateEscalationAsync(ticket, "OnManual", actorId, ct);
+        AddAudit(ticket, actorId, "escalationStarted", null, escalation.Reason);
         await db.SaveChangesAsync(ct);
         return ToEscalationResponse(escalation);
     }
@@ -2031,6 +2032,10 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             return "Заявка создана";
         if (log.FieldName == "automaticEscalation")
             return $"Автоматическая эскалация по SLA: {log.NewValue}";
+        if (log.FieldName == "escalationStarted")
+            return "Ручная эскалация запущена";
+        if (log.FieldName == "escalationAccepted")
+            return "Эскалация принята в работу";
 
         var fieldName = log.FieldName switch
         {
@@ -2040,7 +2045,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             "requesterId" => "Заявитель",
             "criticalityLevelId" => "Критичность",
             "autoAssigned" => "Автораспределение",
-            "escalationAccepted" => "Эскалация принята",
             _ => log.FieldName
         };
         var change = log.OldValue is null

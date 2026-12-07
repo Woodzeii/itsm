@@ -1307,10 +1307,28 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(2, await scope.Db.Notifications.CountAsync(notification => notification.TicketId == ticket.Id));
         Assert.Equal(2, (await scope.Db.Tickets.FindAsync(ticket.Id))!.CriticalityLevelId);
         Assert.Equal("Эскалирована", (await service.GetByIdAsync(ticket.Id, creator.Id, isStaff: false))!.StatusName);
+        var history = await service.GetHistoryAsync(ticket.Id, creator.Id, isStaff: false);
+        Assert.Contains(history!, item =>
+            item.Event == "Ручная эскалация запущена"
+            && item.Actor == creator.FullName);
     }
 
+    [Fact]
+    public async Task ManualEscalationUsesDefaultsWhenNoRuleExists()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(scope.Db);
+        var head = await CreateUserAsync(scope.Db, "agent");
+        var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
+        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
 
+        var escalation = await service.EscalateAsync(ticket.Id, creator.Id);
 
+        Assert.NotNull(escalation);
+        Assert.Equal("OnManual", escalation!.Reason);
+        Assert.Contains(head.Id, escalation.NotifiedUserIds);
+    }
 
 
 
@@ -1363,6 +1381,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             notification.UserId == creator.Id && notification.Type == "TicketEscalationAccepted"));
         Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
             log.TicketId == ticket.Id && log.FieldName == "escalationAccepted"));
+        var history = await service.GetHistoryAsync(ticket.Id, head.Id, isStaff: true);
+        Assert.Contains(history!, item =>
+            item.Event == "Эскалация принята в работу"
+            && item.Actor == head.FullName);
     }
 
     [Fact]

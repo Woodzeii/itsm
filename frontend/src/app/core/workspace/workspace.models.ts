@@ -329,12 +329,11 @@ export interface TicketFormDefinition {
 }
 
 export interface EscalationPolicy {
-    ticketTypeId: string;
+    ticketTypeId: number;
     ticketTypeName: string;
-    onResolutionBreach: boolean;
-    allowManualByRequester: boolean;
-    allowManualByAgent: boolean;
-    manager: string;
+    onSlaBreach: boolean;
+    onManual: boolean;
+    isActive: boolean;
 }
 
 export interface EscalationHistoryEntry {

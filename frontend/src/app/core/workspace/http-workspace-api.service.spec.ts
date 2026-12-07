@@ -140,6 +140,59 @@ describe('HttpWorkspaceApiService backend contract', () => {
         }]);
     });
 
+    it('loads escalation rules and resolves their ticket type names', () => {
+        let policies: unknown;
+        service.getEscalationPolicies().subscribe(result => policies = result);
+
+        const rules = http.expectOne(`${environment.apiBaseUrl}/escalation-rules`);
+        expect(rules.request.method).toBe('GET');
+        const lookups = http.expectOne(`${environment.apiBaseUrl}/tickets/lookups`);
+        expect(lookups.request.method).toBe('GET');
+        rules.flush([{ ticketTypeId: 7, onSlaBreach: true, onManual: false, isActive: true }]);
+        lookups.flush({
+            types: [{ id: 7, code: 'incident', name: 'Инцидент' }],
+            statuses: [],
+            transitions: [],
+            assignees: [],
+        });
+
+        expect(policies).toEqual([{
+            ticketTypeId: 7,
+            ticketTypeName: 'Инцидент',
+            onSlaBreach: true,
+            onManual: false,
+            isActive: true,
+        }]);
+    });
+
+    it('saves escalation rules using the backend contract', () => {
+        let saved: unknown;
+        service.saveEscalationPolicies([{
+            ticketTypeId: 7,
+            ticketTypeName: 'Инцидент',
+            onSlaBreach: true,
+            onManual: false,
+            isActive: true,
+        }]).subscribe(result => saved = result);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/escalation-rules/7`);
+        expect(request.request.method).toBe('PUT');
+        expect(request.request.body).toEqual({
+            onSlaBreach: true,
+            onManual: false,
+            isActive: true,
+        });
+        request.flush({ ticketTypeId: 7, onSlaBreach: true, onManual: false, isActive: true });
+
+        expect(saved).toEqual([{
+            ticketTypeId: 7,
+            ticketTypeName: 'Инцидент',
+            onSlaBreach: true,
+            onManual: false,
+            isActive: true,
+        }]);
+    });
+
     it('loads and maps the selected ticket type form schema', () => {
         let form: unknown;
         service.getFormTemplate('12').subscribe(result => form = result);

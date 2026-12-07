@@ -321,6 +321,16 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.isEscalating).toBe(false);
     });
 
+    it('shows distinct icons for manual, automatic, and accepted escalation history events', () => {
+        const component = createComponent();
+        expect(component.historyEventKind('Ручная эскалация запущена')).toBe('manual');
+        expect(component.historyEventKind('Автоматическая эскалация по SLA: OnSlaBreach')).toBe('automatic');
+        expect(component.historyEventKind('Эскалация принята в работу')).toBe('accepted');
+        expect(component.historyEventIcon('Ручная эскалация запущена')).toBe('↗');
+        expect(component.historyEventIcon('Автоматическая эскалация по SLA: OnSlaBreach')).toBe('⚙');
+        expect(component.historyEventIcon('Эскалация принята в работу')).toBe('✓');
+    });
+
     it('loads ticket form schemas from the backend API', () => {
         const component = createComponent();
 

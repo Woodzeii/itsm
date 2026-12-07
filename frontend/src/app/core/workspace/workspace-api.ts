@@ -84,7 +84,6 @@ export abstract class WorkspaceApi {
     abstract saveForm(form: TicketFormDefinition): Observable<TicketFormDefinition>;
     abstract getEscalationPolicies(): Observable<EscalationPolicy[]>;
     abstract saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]>;
-    abstract getEscalationHistory(): Observable<EscalationHistoryEntry[]>;
     abstract getAdminSettings(): Observable<AdminSettings>;
     abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]): Observable<AdminSettings>;
     abstract getServiceDeskHead(): Observable<ServiceDeskHeadSetting>;

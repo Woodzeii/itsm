@@ -179,13 +179,12 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         ],
     }));
 
-    private policies: EscalationPolicy[] = this.ticketTypes.map(type => ({
-        ticketTypeId: type.id,
+    private policies: EscalationPolicy[] = this.ticketTypes.map((type, index) => ({
+        ticketTypeId: index + 1,
         ticketTypeName: type.name,
-        onResolutionBreach: !type.repair,
-        allowManualByRequester: type.portalAvailable,
-        allowManualByAgent: true,
-        manager: this.settings.manager,
+        onSlaBreach: !type.repair,
+        onManual: true,
+        isActive: true,
     }));
 
     getOverview(periodDays = 7, _timeZoneId = 'UTC'): Observable<OverviewData> {
@@ -405,17 +404,21 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     escalateTicket(ticketId: string, initiator: string): Observable<EscalationHistoryEntry> {
         const ticket = this.findTicket(ticketId);
+        if (ticket.status === 'Закрыта') return this.fail('Нельзя эскалировать закрытую заявку.');
+        if (this.escalations.some(item => item.ticketNumber === ticket.id)) {
+            return this.fail('Заявка уже эскалирована и ожидает принятия.');
+        }
         const policy = this.policies.find(item => item.ticketTypeName === ticket.type);
-        if (!policy) return this.fail('Для типа заявки не настроена эскалация.');
-        if (initiator === 'Автор заявки' && !policy.allowManualByRequester) return this.fail('Ручная эскалация автором отключена.');
-        if (initiator !== 'Автор заявки' && !policy.allowManualByAgent) return this.fail('Ручная эскалация исполнителем отключена.');
+        if (policy && (!policy.isActive || !policy.onManual)) return this.fail('Ручная эскалация отключена для этого типа заявки.');
         const previousPriority = ticket.priority;
         const current = this.settings.criticalities.indexOf(previousPriority);
         if (current < 0) return this.fail(`Критичность «${previousPriority}» отсутствует в настроенной шкале.`);
         const nextPriority = this.settings.criticalities[Math.min(current + 1, this.settings.criticalities.length - 1)] ?? previousPriority;
         ticket.priority = nextPriority;
-        ticket.status = 'В работе';
-        const recipients = current >= this.settings.criticalities.length - 1 ? [policy.manager, 'Администратор'] : [policy.manager];
+        ticket.status = 'Эскалирована';
+        ticket.statusId = 6;
+        const head = this.settings.manager || 'Руководитель службы поддержки';
+        const recipients = current >= this.settings.criticalities.length - 1 ? [head, 'Администратор'] : [head];
         const entry: EscalationHistoryEntry = { ticketId, initiator, createdAt: this.now(), previousPriority, newPriority: nextPriority, recipients };
         this.escalationHistory.unshift(entry);
         const existingEscalation = this.escalations.findIndex(item => item.ticketNumber === ticket.id);
@@ -623,7 +626,6 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     getEscalationPolicies(): Observable<EscalationPolicy[]> { return of(this.policies.map(policy => ({ ...policy }))); }
     saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> { this.policies = policies.map(policy => ({ ...policy })); return of(this.policies); }
-    getEscalationHistory(): Observable<EscalationHistoryEntry[]> { return of(this.escalationHistory.map(entry => ({ ...entry, recipients: [...entry.recipients] }))); }
     getAdminSettings(): Observable<AdminSettings> { return of({ ...this.settings, criticalities: [...this.settings.criticalities], statuses: this.settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(this.settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...this.settings.workingDays], holidays: [...this.settings.holidays],     portalSlaFields: [...this.settings.portalSlaFields], portalAccounts: [...(this.settings.portalAccounts ?? [])], engineers: [...(this.settings.engineers ?? [])], passwordPolicy: this.settings.passwordPolicy ? { ...this.settings.passwordPolicy } : undefined, reportAccessRoles: [...(this.settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: this.settings.allowAdminsCreateAdmins ?? true }); }
     getServiceDeskHead(): Observable<ServiceDeskHeadSetting> { return of({ ...this.serviceDeskHead }); }
     saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting> {

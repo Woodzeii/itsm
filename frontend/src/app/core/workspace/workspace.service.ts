@@ -67,7 +67,6 @@ export class WorkspaceService {
     saveForm(form: TicketFormDefinition) { return this.api.saveForm(form); }
     getEscalationPolicies() { return this.api.getEscalationPolicies(); }
     saveEscalationPolicies(policies: EscalationPolicy[]) { return this.api.saveEscalationPolicies(policies); }
-    getEscalationHistory() { return this.api.getEscalationHistory(); }
     getAdminSettings() { return this.api.getAdminSettings(); }
     saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) { return this.api.saveAdminSettings(settings, ticketTypes); }
     getServiceDeskHead() { return this.api.getServiceDeskHead(); }
