@@ -321,6 +321,23 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.isEscalating).toBe(false);
     });
 
+    it('shows the OnManual policy rejection returned by the backend', () => {
+        const component = createComponent();
+        component.selected = openTicket;
+        api.escalateTicket.mockReturnValue(throwError(() => new HttpErrorResponse({
+            status: 403,
+            error: {
+                title: 'Ручная эскалация отключена',
+                detail: 'Ручная эскалация отключена для этого типа заявки.',
+            },
+        })));
+
+        component.escalate();
+
+        expect(component.error).toBe('Ручная эскалация отключена для этого типа заявки.');
+        expect(component.isEscalating).toBe(false);
+    });
+
     it('shows distinct icons for manual, automatic, and accepted escalation history events', () => {
         const component = createComponent();
         expect(component.historyEventKind('Ручная эскалация запущена')).toBe('manual');

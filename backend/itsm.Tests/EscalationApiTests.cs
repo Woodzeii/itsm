@@ -59,6 +59,30 @@ public class EscalationApiTests
     }
 
     [Fact]
+    public async Task AgentCanManuallyEscalateTicket()
+    {
+        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        await SetServiceDeskHeadAsync(headId);
+        var (agentId, agentClient) = await CreateAgentClientAsync("m.multi");
+        var creatorClient = await CreatePortalClientAsync("m.maria");
+        var ticketId = await CreateTicketAsync(creatorClient);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
+            var ticket = await db.Tickets.IgnoreQueryFilters().FirstAsync(item => item.Id == ticketId);
+            ticket.AssigneeId = agentId;
+            await db.SaveChangesAsync();
+        }
+
+        var response = await agentClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var escalation = await response.Content.ReadFromJsonAsync<TicketEscalationResponse>();
+        escalation!.TicketId.Should().Be(ticketId);
+        escalation.InitiatorUserId.Should().Be(agentId);
+    }
+
+    [Fact]
     public async Task Accept_Escalation_ReturnsInProgressTicketAssignedToAccepter()
     {
         var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
@@ -85,6 +109,22 @@ public class EscalationApiTests
     }
 
     [Fact]
+    public async Task Accept_EscalationTwice_ReturnsConflict()
+    {
+        var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
+        await SetServiceDeskHeadAsync(headId);
+        var creatorClient = await CreatePortalClientAsync("m.maria");
+        var ticketId = await CreateTicketAsync(creatorClient);
+        await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
+        var first = await headClient.PostAsJsonAsync($"/api/tickets/{ticketId}/escalation/accept", new { });
+        first.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var second = await headClient.PostAsJsonAsync($"/api/tickets/{ticketId}/escalation/accept", new { });
+
+        second.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
     public async Task EscalatingAlreadyEscalatedTicket_IsRejected()
     {
         var (headId, _) = await CreateAgentClientAsync("p.petrov");
@@ -97,6 +137,26 @@ public class EscalationApiTests
         var second = await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
 
         second.StatusCode.Should().BeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task EscalatingClosedTicket_ReturnsConflict()
+    {
+        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        await SetServiceDeskHeadAsync(headId);
+        var creatorClient = await CreatePortalClientAsync("m.maria");
+        var ticketId = await CreateTicketAsync(creatorClient);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
+            var ticket = await db.Tickets.IgnoreQueryFilters().FirstAsync(item => item.Id == ticketId);
+            ticket.StatusId = 5;
+            await db.SaveChangesAsync();
+        }
+
+        var response = await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [Fact]
