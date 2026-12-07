@@ -34,6 +34,7 @@ export class WorkspaceService {
     getAssets() { return this.api.getAssets(); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
+    acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }
     createTicket(request: CreateTicketRequest) { return this.api.createTicket(request); }
     getTicketTypes() { return this.api.getTicketTypes(); }
     saveTicketTypes(types: TicketType[]) { return this.api.saveTicketTypes(types); }

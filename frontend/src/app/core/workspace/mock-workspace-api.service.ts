@@ -78,9 +78,9 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
 
     private readonly escalations: Escalation[] = [
-        { id: 'INC-1044', title: 'Медленная работа CRM', team: 'Приложения', priority: 'Высокий', slaRemaining: '00:34' },
-        { id: 'INC-1039', title: 'Недоступен файловый сервер', team: 'Инфраструктура', priority: 'Высокий', slaRemaining: '00:52' },
-        { id: 'SR-1031', title: 'Подключение нового офиса', team: 'Сетевая команда', priority: 'Средний', slaRemaining: '02:18' },
+        { escalationId: 1, ticketId: 1044, ticketNumber: 'INC-1044', title: 'Медленная работа CRM', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T09:00:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 2, ticketId: 1039, ticketNumber: 'INC-1039', title: 'Недоступен файловый сервер', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:30:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 3, ticketId: 1031, ticketNumber: 'SR-1031', title: 'Подключение нового офиса', ticketTypeId: 2, ticketTypeName: 'Запрос на обслуживание', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 2, criticalityName: 'Средний', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:00:00Z', acceptedByUserId: null, acceptedAt: null },
     ];
 
     private readonly ticketTypes: TicketType[] = [
@@ -230,6 +230,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     getAssets(): Observable<AssetRecord[]> { return of(this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset)); }
     getAssetClasses(): Observable<AssetClassOption[]> { return of(this.assetClasses.filter(assetClass => assetClass.active).map(assetClass => ({ ...assetClass, attributes: assetClass.attributes.map(attribute => ({ ...attribute, options: [...attribute.options] })) }))); }
     getEscalations(): Observable<Escalation[]> { return of([...this.escalations]); }
+    acceptEscalation(ticketRef: string): Observable<void> {
+        const index = this.escalations.findIndex(item =>
+            item.ticketNumber === ticketRef || String(item.ticketId) === ticketRef,
+        );
+        if (index < 0) return this.fail(`Эскалация по заявке «${ticketRef}» не найдена.`);
+        this.escalations.splice(index, 1);
+        return of(undefined);
+    }
 
     createTicket(request: CreateTicketRequest): Observable<Ticket> {
         const requester = this.users.find(user => user.id === request.requesterId);
@@ -410,9 +418,28 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         const recipients = current >= this.settings.criticalities.length - 1 ? [policy.manager, 'Администратор'] : [policy.manager];
         const entry: EscalationHistoryEntry = { ticketId, initiator, createdAt: this.now(), previousPriority, newPriority: nextPriority, recipients };
         this.escalationHistory.unshift(entry);
-        const existingEscalation = this.escalations.findIndex(item => item.id === ticket.id);
+        const existingEscalation = this.escalations.findIndex(item => item.ticketNumber === ticket.id);
         if (existingEscalation >= 0) this.escalations.splice(existingEscalation, 1);
-        this.escalations.unshift({ id: ticket.id, title: ticket.title, team: ticket.team, priority: ticket.priority, slaRemaining: ticket.slaRemaining });
+        this.escalations.unshift({
+            escalationId: Math.max(0, ...this.escalations.map(item => item.escalationId)) + 1,
+            ticketId: Number(ticket.id.replace(/\D/g, '')) || 0,
+            ticketNumber: ticket.id,
+            title: ticket.title,
+            ticketTypeId: Number(ticket.typeId) || 1,
+            ticketTypeName: ticket.type ?? '',
+            statusId: ticket.statusId ?? 6,
+            statusName: ticket.status,
+            criticalityLevelId: null,
+            criticalityName: ticket.priority,
+            escalationLevel: 1,
+            assigneeId: ticket.assigneeId ?? null,
+            assigneeName: ticket.assignee ?? null,
+            initiatorUserId: null,
+            initiatorName: initiator,
+            escalatedAt: new Date().toISOString(),
+            acceptedByUserId: null,
+            acceptedAt: null,
+        });
         this.recordTicketHistory(ticket, `Эскалация: ${previousPriority} → ${nextPriority}; уведомлены ${recipients.join(', ')}`, initiator);
         return of(entry);
     }

@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '../../../environments/environment';
-import { AdminSettings, AssetDetails } from './workspace.models';
+import { AdminSettings, AssetDetails, Escalation } from './workspace.models';
 import { HttpWorkspaceApiService } from './http-workspace-api.service';
 
 describe('HttpWorkspaceApiService backend contract', () => {
@@ -548,27 +548,48 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(overview?.metrics[0]).toEqual({ key: 'openTickets', label: 'Открытые заявки', value: 1 });
     });
 
-    it('builds escalations from the ticket queue instead of a missing endpoint', () => {
-        let escalations: unknown;
+    it('loads pending escalations from the escalations endpoint', () => {
+        let escalations: Escalation[] | undefined;
         service.getEscalations().subscribe(result => escalations = result);
 
-        http.expectOne(`${environment.apiBaseUrl}/tickets`).flush([{
-            id: 42,
+        const request = http.expectOne(`${environment.apiBaseUrl}/escalations`);
+        expect(request.request.method).toBe('GET');
+        request.flush([{
+            escalationId: 7,
+            ticketId: 42,
+            ticketNumber: 'INC-042',
             title: 'VPN',
-            typeName: 'Инцидент',
-            statusName: 'Открыта',
-            priority: 'Критический',
-            creatorName: 'Иван',
-            createdAt: new Date().toISOString(),
+            ticketTypeId: 1,
+            ticketTypeName: 'Инцидент',
+            statusId: 6,
+            statusName: 'Эскалирована',
+            criticalityLevelId: 3,
+            criticalityName: 'Критический',
+            escalationLevel: 1,
+            assigneeId: null,
+            assigneeName: null,
+            initiatorUserId: null,
+            initiatorName: 'Автоматически (SLA)',
+            escalatedAt: '2026-12-01T10:00:00Z',
+            acceptedByUserId: null,
+            acceptedAt: null,
         }]);
 
-        expect(escalations).toEqual([{
-            id: '42',
-            title: 'VPN',
-            team: 'Инцидент',
-            priority: 'Критический',
-            slaRemaining: '',
-        }]);
+        expect(escalations).toEqual([expect.objectContaining({
+            escalationId: 7,
+            ticketNumber: 'INC-042',
+            criticalityName: 'Критический',
+            initiatorName: 'Автоматически (SLA)',
+        })]);
+    });
+
+    it('accepts an escalation using its ticket reference', () => {
+        service.acceptEscalation('INC-042').subscribe();
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/tickets/INC-042/escalation/accept`);
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toEqual({});
+        request.flush({});
     });
 
     it('resolves real status and assignee ids from the loaded queue', () => {

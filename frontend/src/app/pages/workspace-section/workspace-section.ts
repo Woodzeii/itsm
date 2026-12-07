@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -16,12 +17,12 @@ import { Escalation } from '../../core/workspace/workspace.models';
         <div><p class="eyebrow">Service Desk / SLA</p><h1>Эскалации</h1></div>
       </header>
 
-      @if (error) { <p class="notice error">{{ error }}</p> }
-      @if (success) { <p class="notice success">{{ success }}</p> }
+      @if (error) { <p class="toast error" role="alert">{{ error }}</p> }
+      @if (success) { <p class="toast success" role="status">{{ success }}</p> }
       <section class="panel"><header class="panel-header"><div><h2>Активные эскалации</h2><p>Заявки, требующие внимания руководителя</p></div><span class="count">{{ escalations.length }}</span></header>
-          <div class="tools"><label class="search">⌕<input type="search" [(ngModel)]="query" placeholder="Номер, тема или команда" /></label><select aria-label="Фильтр по приоритету" [(ngModel)]="selectedPriority"><option value="">Все приоритеты</option>@for (priority of escalationPriorities; track priority) { <option [value]="priority">{{ priority }}</option> }</select></div>
-          <div class="escalation-list">@for (item of filteredEscalations; track item.id) {
-            <article class="escalation"><span class="alert-icon" aria-hidden="true">!</span><div class="escalation-copy"><strong>{{ item.ticketNumber || item.id }} <span>{{ item.title }}</span></strong><small>{{ item.team }} · SLA осталось {{ item.slaRemaining }}</small></div><span class="tag" [class.critical]="item.priority === 'Критический'" [class.high]="item.priority === 'Высокий'">{{ item.priority }}</span><button class="escalate-button" type="button" (click)="triggerEscalation(item,$event)">Эскалировать</button><a routerLink="/tickets" [queryParams]="{ q: item.ticketNumber || item.id }">Заявка <span aria-hidden="true">→</span></a></article>
+          <div class="tools"><label class="search">⌕<input type="search" [(ngModel)]="query" placeholder="Номер, тема или тип заявки" /></label><select aria-label="Фильтр по критичности" [(ngModel)]="selectedPriority"><option value="">Все уровни критичности</option>@for (priority of escalationPriorities; track priority) { <option [value]="priority">{{ priority }}</option> }</select></div>
+          <div class="escalation-list">@for (item of filteredEscalations; track item.escalationId) {
+            <article class="escalation"><span class="alert-icon" aria-hidden="true">!</span><div class="escalation-copy"><strong>{{ item.ticketNumber }} <span>{{ item.title }}</span></strong><small>{{ item.ticketTypeName }} · {{ item.initiatorName || 'Инициатор не указан' }} · {{ item.escalatedAt | date:'short' }}</small></div><span class="tag" [class.critical]="item.criticalityName === 'Критический'" [class.high]="item.criticalityName === 'Высокий'">{{ item.criticalityName || 'Не указана' }}</span>@if (canAcceptEscalations) { <button class="accept-button" type="button" [disabled]="acceptingEscalationId === item.escalationId" (click)="acceptEscalation(item,$event)">{{ acceptingEscalationId === item.escalationId ? 'Принятие...' : 'Принять в работу' }}</button> }<a routerLink="/tickets" [queryParams]="{ q: item.ticketNumber }">Заявка <span aria-hidden="true">→</span></a></article>
           } @if (!filteredEscalations.length) { <p class="empty">Эскалации не найдены</p> }</div>
         </section>
 
@@ -46,6 +47,7 @@ import { Escalation } from '../../core/workspace/workspace.models';
       .tag { display:inline-flex; padding:4px 7px; border-radius:4px; background:#f1f3f6; color:#687385; font-size:10px; white-space:nowrap; }
       .tag.critical { background:#fff0f0; color:#c84c4c; } .tag.high { background:#fff2e8; color:#c66c30; } .tag.attention { background:#fff7e8; color:#a97a18; }
       .empty,.notice { padding:16px; color:#778291; font-size:12px; } .error { color:#a93232; background:#fff2f1; } .success { color:#176f52; background:#edf8f2; }
+      .toast { position:fixed; z-index:1000; top:20px; right:24px; max-width:min(420px,calc(100vw - 48px)); margin:0; padding:12px 16px; border:1px solid #e3e7ed; border-radius:7px; box-shadow:0 6px 24px #20273424; font-size:12px; }
       .escalation > a { color:#3475d1; font-size:10px; font-weight:600; text-decoration:none; white-space:nowrap; }
       .count { display:grid; min-width:27px; height:27px; place-items:center; border-radius:5px; background:#fff0f0; color:#be4545; font-size:11px; font-weight:700; }
       .escalation-list { padding:4px 16px; }
@@ -55,13 +57,15 @@ import { Escalation } from '../../core/workspace/workspace.models';
       .escalation-copy { min-width:0; flex:1; } .escalation-copy strong { color:#3270cb; font-size:10px; }
       .escalation-copy strong span { margin-left:7px; color:#394252; font-weight:600; }
       .escalation-copy small { display:block; margin-top:5px; color:#939dab; font-size:10px; }
-      .escalate-button { padding:5px 7px; border:1px solid #f0d7d7; border-radius:4px; background:#fff; color:#b34a4a; font-size:9px; cursor:pointer; white-space:nowrap; }
+      .accept-button { padding:6px 9px; border:1px solid #cfe5dc; border-radius:4px; background:#f3fbf7; color:#247755; font-size:10px; cursor:pointer; white-space:nowrap; }
+      .accept-button:disabled { opacity:.6; cursor:wait; }
       @media(max-width:560px) { .page-heading { align-items:flex-start; flex-direction:column; } .tools { flex-direction:column; } .tools select { width:100%; } .escalation { align-items:flex-start; flex-wrap:wrap; padding:12px 0; } .escalation-copy { flex-basis:calc(100% - 50px); } .escalation > a { margin-left:auto; } }
     `],
 })
-export class WorkspaceSectionComponent implements OnInit {
+export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     private readonly workspace = inject(WorkspaceService);
     private readonly auth = inject(AuthService);
+    private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
     escalations: Escalation[] = [];
     query = '';
@@ -69,29 +73,92 @@ export class WorkspaceSectionComponent implements OnInit {
     loading = true;
     error = '';
     success = '';
-    isEngineer = false;
+    canAcceptEscalations = false;
+    acceptingEscalationId: number | null = null;
 
-    get escalationPriorities(): string[] { return [...new Set(this.escalations.map(item => item.priority))]; }
+    get escalationPriorities(): string[] {
+      return [...new Set(this.escalations
+        .map(item => item.criticalityName)
+        .filter((priority): priority is string => !!priority))];
+    }
     get filteredEscalations(): Escalation[] {
-        const query = this.query.toLocaleLowerCase();
-        return this.escalations.filter(item => (!this.selectedPriority || item.priority === this.selectedPriority) && `${item.id} ${item.title} ${item.team}`.toLocaleLowerCase().includes(query));
+        const query = this.query.trim().toLocaleLowerCase();
+        return this.escalations.filter(item => {
+          const matchesPriority = !this.selectedPriority || item.criticalityName === this.selectedPriority;
+          const searchable = `${item.ticketNumber} ${item.ticketId} ${item.title} ${item.ticketTypeName} ${item.assigneeName ?? ''} ${item.initiatorName ?? ''}`.toLocaleLowerCase();
+          return matchesPriority && (!query || searchable.includes(query));
+        });
     }
 
     ngOnInit(): void {
-      this.isEngineer = this.auth.canRead();
-      this.workspace.getEscalations().subscribe({ next: value => { this.escalations = value; this.loading = false; }, error: () => this.loadError() });
+      this.canAcceptEscalations = this.auth.isAdmin() || this.auth.getRole() === 'agent';
+      this.loadEscalations();
     }
 
-    triggerEscalation(item: Escalation, event: Event): void {
+    ngOnDestroy(): void {
+      if (this.toastTimer !== null) clearTimeout(this.toastTimer);
+    }
+
+    acceptEscalation(item: Escalation, event: Event): void {
       event.stopPropagation();
-      this.workspace.escalateTicket(item.id, this.isEngineer ? 'Инженер ТП' : 'Автор заявки').subscribe({
-        next: entry => { this.success = `Эскалация ${item.id}: ${entry.previousPriority} → ${entry.newPriority}. Уведомлены ${entry.recipients.join(', ')}.`; this.workspace.getEscalations().subscribe({ next: items => this.escalations = items }); },
-        error: err => this.error = err.message,
+      if (this.acceptingEscalationId !== null) return;
+
+      this.clearFeedback();
+      this.acceptingEscalationId = item.escalationId;
+      this.workspace.acceptEscalation(item.ticketNumber).subscribe({
+        next: () => {
+          this.escalations = this.escalations.filter(escalation => escalation.escalationId !== item.escalationId);
+          this.showFeedback('success', `Заявка ${item.ticketNumber} принята в работу.`);
+          this.acceptingEscalationId = null;
+          this.loadEscalations(false);
+        },
+        error: error => {
+          this.showFeedback('error', escalationErrorMessage(error));
+          this.acceptingEscalationId = null;
+        },
       });
     }
 
-    private loadError(): void {
-        this.error = 'Не удалось загрузить данные раздела.';
-        this.loading = false;
+    private loadEscalations(showLoading = true): void {
+      if (showLoading) this.loading = true;
+      this.workspace.getEscalations().subscribe({
+        next: value => {
+          this.escalations = value;
+          this.loading = false;
+        },
+        error: error => {
+          this.showFeedback('error', escalationErrorMessage(error));
+          this.loading = false;
+        },
+      });
     }
+
+    private showFeedback(type: 'error' | 'success', message: string): void {
+      this.clearFeedback();
+      if (type === 'error') this.error = message;
+      else this.success = message;
+      this.toastTimer = setTimeout(() => this.clearFeedback(), 5000);
+    }
+
+    private clearFeedback(): void {
+      if (this.toastTimer !== null) {
+        clearTimeout(this.toastTimer);
+        this.toastTimer = null;
+      }
+      this.error = '';
+      this.success = '';
+    }
+}
+
+function escalationErrorMessage(error: unknown): string {
+  if (error instanceof HttpErrorResponse) {
+    const body: unknown = error.error;
+    if (typeof body === 'object' && body !== null) {
+      if ('detail' in body && typeof body.detail === 'string') return body.detail;
+      if ('title' in body && typeof body.title === 'string') return body.title;
+    }
+    return error.message || 'Не удалось выполнить действие с эскалацией.';
+  }
+  if (error instanceof Error) return error.message;
+  return 'Не удалось выполнить действие с эскалацией.';
 }

@@ -209,12 +209,24 @@ export interface AssetMovementRequest {
 }
 
 export interface Escalation {
-    id: string;
-    ticketNumber?: string;
+    escalationId: number;
+    ticketId: number;
+    ticketNumber: string;
     title: string;
-    team: string;
-    priority: string;
-    slaRemaining: string;
+    ticketTypeId: number;
+    ticketTypeName: string;
+    statusId: number;
+    statusName: string;
+    criticalityLevelId: number | null;
+    criticalityName: string | null;
+    escalationLevel: number;
+    assigneeId: number | null;
+    assigneeName: string | null;
+    initiatorUserId: number | null;
+    initiatorName: string | null;
+    escalatedAt: string;
+    acceptedByUserId: number | null;
+    acceptedAt: string | null;
 }
 
 export interface AssignmentHistoryItem {

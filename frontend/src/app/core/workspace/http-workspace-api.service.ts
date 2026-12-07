@@ -112,19 +112,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
     getEscalations() {
-        return this.getTickets().pipe(map(tickets => tickets
-            .filter(ticket => !isClosedStatus(ticket.status))
-            .filter(ticket => {
-                const priority = ticket.priority.toLocaleLowerCase();
-                return priority.includes('крит') || priority.includes('высок');
-            })
-            .map(ticket => ({
-                id: ticket.id,
-                title: ticket.title,
-                team: ticket.type ?? '',
-                priority: ticket.priority,
-                slaRemaining: ticket.slaRemaining,
-            } satisfies Escalation))));
+        return this.http.get<Escalation[]>(`${this.baseUrl}/escalations`);
+    }
+    acceptEscalation(ticketRef: string) {
+        return this.http
+            .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, {})
+            .pipe(map((): void => undefined));
     }
     createTicket(request: CreateTicketRequest) {
         const typeId = request.typeId
