@@ -14,6 +14,8 @@ import {
     AdminSettings,
     ServiceDeskHeadSetting,
     EscalationHistoryEntry,
+    EscalationHistoryRecord,
+    EscalationManagerOption,
     EscalationPolicy,
     Escalation,
     AssignmentSetting,
@@ -84,6 +86,8 @@ export abstract class WorkspaceApi {
     abstract saveForm(form: TicketFormDefinition): Observable<TicketFormDefinition>;
     abstract getEscalationPolicies(): Observable<EscalationPolicy[]>;
     abstract saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]>;
+    abstract getEscalationManagerOptions(): Observable<EscalationManagerOption[]>;
+    abstract getEscalationHistory(): Observable<EscalationHistoryRecord[]>;
     abstract getAdminSettings(): Observable<AdminSettings>;
     abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]): Observable<AdminSettings>;
     abstract getServiceDeskHead(): Observable<ServiceDeskHeadSetting>;

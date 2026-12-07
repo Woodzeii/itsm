@@ -148,7 +148,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(rules.request.method).toBe('GET');
         const lookups = http.expectOne(`${environment.apiBaseUrl}/tickets/lookups`);
         expect(lookups.request.method).toBe('GET');
-        rules.flush([{ ticketTypeId: 7, onSlaBreach: true, onManual: false, isActive: true }]);
+        rules.flush([{ ticketTypeId: 7, onSlaBreach: true, onManual: false, isActive: true, managerUserId: null }]);
         lookups.flush({
             types: [{ id: 7, code: 'incident', name: 'Инцидент' }],
             statuses: [],
@@ -162,6 +162,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
             onSlaBreach: true,
             onManual: false,
             isActive: true,
+            managerUserId: null,
         }]);
     });
 
@@ -173,6 +174,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
             onSlaBreach: true,
             onManual: false,
             isActive: true,
+            managerUserId: 8,
         }]).subscribe(result => saved = result);
 
         const request = http.expectOne(`${environment.apiBaseUrl}/escalation-rules/7`);
@@ -181,8 +183,9 @@ describe('HttpWorkspaceApiService backend contract', () => {
             onSlaBreach: true,
             onManual: false,
             isActive: true,
+            managerUserId: 8,
         });
-        request.flush({ ticketTypeId: 7, onSlaBreach: true, onManual: false, isActive: true });
+        request.flush({ ticketTypeId: 7, onSlaBreach: true, onManual: false, isActive: true, managerUserId: 8 });
 
         expect(saved).toEqual([{
             ticketTypeId: 7,
@@ -190,7 +193,38 @@ describe('HttpWorkspaceApiService backend contract', () => {
             onSlaBreach: true,
             onManual: false,
             isActive: true,
+            managerUserId: 8,
         }]);
+    });
+
+    it('loads eligible escalation managers and the escalation history from their endpoints', () => {
+        let managers: unknown;
+        let history: unknown;
+        service.getEscalationManagerOptions().subscribe(result => managers = result);
+        service.getEscalationHistory().subscribe(result => history = result);
+
+        const managersRequest = http.expectOne(`${environment.apiBaseUrl}/escalation-rules/eligible-managers`);
+        expect(managersRequest.request.method).toBe('GET');
+        managersRequest.flush([{ id: 8, fullName: 'Инженер ТП', roleName: 'Инженер ТП' }]);
+
+        const historyRequest = http.expectOne(`${environment.apiBaseUrl}/escalations/history`);
+        expect(historyRequest.request.method).toBe('GET');
+        historyRequest.flush([{
+            id: 5,
+            ticketNumber: 'INC-5',
+            ticketTitle: 'Недоступность сервиса',
+            initiator: 'Система',
+            reason: 'OnSlaBreach',
+            previousCriticality: 'Низкая',
+            newCriticality: 'Средняя',
+            recipients: ['Инженер ТП'],
+            createdAt: '2026-03-01T10:00:00Z',
+            acceptedBy: null,
+            acceptedAt: null,
+        }]);
+
+        expect(managers).toEqual([{ id: 8, fullName: 'Инженер ТП', roleName: 'Инженер ТП' }]);
+        expect(history).toEqual([expect.objectContaining({ ticketNumber: 'INC-5', reason: 'OnSlaBreach' })]);
     });
 
     it('loads and maps the selected ticket type form schema', () => {

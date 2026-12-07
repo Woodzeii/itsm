@@ -21,6 +21,8 @@ import {
     UnblockTenantRequest,
     CreateTicketRequest,
     EscalationHistoryEntry,
+    EscalationHistoryRecord,
+    EscalationManagerOption,
     EscalationPolicy,
     Escalation,
     AssignmentSetting,
@@ -185,6 +187,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         onSlaBreach: !type.repair,
         onManual: true,
         isActive: true,
+        managerUserId: 1,
     }));
 
     getOverview(periodDays = 7, _timeZoneId = 'UTC'): Observable<OverviewData> {
@@ -626,6 +629,34 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     getEscalationPolicies(): Observable<EscalationPolicy[]> { return of(this.policies.map(policy => ({ ...policy }))); }
     saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> { this.policies = policies.map(policy => ({ ...policy })); return of(this.policies); }
+    getEscalationManagerOptions(): Observable<EscalationManagerOption[]> {
+        const roleIds = new Set(this.systemRoles.filter(role => role.code === 'agent' || role.code === 'manager').map(role => role.id));
+        return of(this.users
+            .filter(user => user.isActive && user.roleIds.some(roleId => roleIds.has(roleId)))
+            .map(user => {
+                const managerRole = this.systemRoles.find(role => role.code === 'manager' && user.roleIds.includes(role.id));
+                return {
+                    id: user.id,
+                    fullName: user.fullName,
+                    roleName: managerRole ? 'Менеджер' : 'Инженер ТП',
+                };
+            }));
+    }
+    getEscalationHistory(): Observable<EscalationHistoryRecord[]> {
+        return of(this.escalationHistory.map((entry, index) => ({
+            id: index + 1,
+            ticketNumber: entry.ticketId,
+            ticketTitle: this.tickets.find(ticket => ticket.id === entry.ticketId)?.title ?? '',
+            initiator: entry.initiator,
+            reason: 'OnManual',
+            previousCriticality: entry.previousPriority,
+            newCriticality: entry.newPriority,
+            recipients: [...entry.recipients],
+            createdAt: entry.createdAt,
+            acceptedBy: null,
+            acceptedAt: null,
+        })));
+    }
     getAdminSettings(): Observable<AdminSettings> { return of({ ...this.settings, criticalities: [...this.settings.criticalities], statuses: this.settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(this.settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...this.settings.workingDays], holidays: [...this.settings.holidays],     portalSlaFields: [...this.settings.portalSlaFields], portalAccounts: [...(this.settings.portalAccounts ?? [])], engineers: [...(this.settings.engineers ?? [])], passwordPolicy: this.settings.passwordPolicy ? { ...this.settings.passwordPolicy } : undefined, reportAccessRoles: [...(this.settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: this.settings.allowAdminsCreateAdmins ?? true }); }
     getServiceDeskHead(): Observable<ServiceDeskHeadSetting> { return of({ ...this.serviceDeskHead }); }
     saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting> {

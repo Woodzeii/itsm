@@ -481,12 +481,20 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var head = await CreateUserAsync(db, "agent");
         var admin = await CreateUserAsync(db, "admin");
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+        await service.SetEscalationRuleAsync(
+            1,
+            new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true, ManagerUserId = head.Id });
         var reactionResponse = await service.CreateAsync(
             NewTicketRequest(),
             creator.Id,
             isStaff: false,
             isEngineer: false);
         var resolutionResponse = await service.CreateAsync(
+            NewTicketRequest() with { Priority = "Low" },
+            creator.Id,
+            isStaff: false,
+            isEngineer: false);
+        var maxResolutionResponse = await service.CreateAsync(
             NewTicketRequest(),
             creator.Id,
             isStaff: false,
@@ -503,6 +511,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var tickets = await db.Tickets
             .Where(item => item.Id == reactionResponse.Id
                 || item.Id == resolutionResponse.Id
+                || item.Id == maxResolutionResponse.Id
                 || item.Id == disabledResponse.Id)
             .ToDictionaryAsync(item => item.Id);
         var now = DateTimeOffset.UtcNow;
@@ -512,6 +521,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         resolutionTicket.ActualReactionTime = now.AddMinutes(-10);
         resolutionTicket.SlaResolutionStartedAt = now.AddMinutes(-60);
         resolutionTicket.SlaResolutionDeadline = now.AddMinutes(-1);
+        var maxResolutionTicket = tickets[maxResolutionResponse.Id];
+        maxResolutionTicket.ActualReactionTime = now.AddMinutes(-10);
+        maxResolutionTicket.SlaResolutionStartedAt = now.AddMinutes(-60);
+        maxResolutionTicket.SlaResolutionDeadline = now.AddMinutes(-1);
         var disabledTicket = tickets[disabledResponse.Id];
         disabledTicket.SlaReactionDeadline = now.AddMinutes(-1);
         await db.SaveChangesAsync();
@@ -521,27 +534,34 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
         var escalations = await db.TicketEscalations.ToListAsync();
         Assert.Equal(2, escalations.Count);
-        Assert.Contains(escalations, item => item.TicketId == reactionTicket.Id && item.Reason == "OnSlaBreach:reaction");
         Assert.Contains(escalations, item => item.TicketId == resolutionTicket.Id && item.Reason == "OnSlaBreach:resolution");
+        Assert.Contains(escalations, item => item.TicketId == maxResolutionTicket.Id && item.Reason == "OnSlaBreach:resolution");
         Assert.All(escalations, item => Assert.Null(item.InitiatorUserId));
+        Assert.DoesNotContain(escalations, item => item.TicketId == reactionTicket.Id);
         Assert.DoesNotContain(escalations, item => item.TicketId == disabledTicket.Id);
-        Assert.True(reactionTicket.IsReactionEscalated);
+        Assert.False(reactionTicket.IsReactionEscalated);
         Assert.True(resolutionTicket.IsResolutionEscalated);
+        Assert.True(maxResolutionTicket.IsResolutionEscalated);
 
         var notifications = await db.Notifications
-            .Where(item => item.TicketId == reactionTicket.Id || item.TicketId == resolutionTicket.Id)
+            .Where(item => item.TicketId == resolutionTicket.Id || item.TicketId == maxResolutionTicket.Id)
             .ToListAsync();
-        Assert.Equal(4, notifications.Count);
+        Assert.Equal(3, notifications.Count);
         Assert.All(notifications, notification => Assert.Equal("TicketEscalated", notification.Type));
-        foreach (var ticketId in new[] { reactionTicket.Id, resolutionTicket.Id })
-        {
-            Assert.Contains(notifications, notification => notification.TicketId == ticketId && notification.UserId == head.Id);
-            Assert.Contains(notifications, notification => notification.TicketId == ticketId && notification.UserId == admin.Id);
-        }
+        Assert.Single(notifications, item => item.TicketId == resolutionTicket.Id && item.UserId == head.Id);
+        Assert.DoesNotContain(notifications, item => item.TicketId == resolutionTicket.Id && item.UserId == admin.Id);
+        Assert.Contains(notifications, item => item.TicketId == maxResolutionTicket.Id && item.UserId == head.Id);
+        Assert.Contains(notifications, item => item.TicketId == maxResolutionTicket.Id && item.UserId == admin.Id);
 
         var history = await service.GetHistoryAsync(reactionTicket.Id, creator.Id, isStaff: false);
-        Assert.Contains(history!, item =>
-            item.Event == "Автоматическая эскалация по SLA: reaction"
+        Assert.DoesNotContain(history!, item => item.Event.Contains("эскалацию", StringComparison.OrdinalIgnoreCase));
+        var resolutionHistory = await service.GetHistoryAsync(resolutionTicket.Id, creator.Id, isStaff: false);
+        Assert.Contains(resolutionHistory!, item =>
+            item.Event == "Система запустила эскалацию из-за нарушения SLA. Критичность повышена до Средний"
+            && item.Actor == "Система");
+        var maxResolutionHistory = await service.GetHistoryAsync(maxResolutionTicket.Id, creator.Id, isStaff: false);
+        Assert.Contains(maxResolutionHistory!, item =>
+            item.Event == "Система запустила эскалацию из-за нарушения SLA. Критичность осталась максимальной: Высокий"
             && item.Actor == "Система");
     }
 
@@ -1295,7 +1315,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
         await service.SetEscalationRuleAsync(
             ticket.TypeId,
-            new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true });
+            new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true, ManagerUserId = head.Id });
 
         var escalation = await service.EscalateAsync(ticket.Id, creator.Id);
 
@@ -1737,7 +1757,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var ticket = await CreateTicketAsync(scope.Db, creator.Id);
         await service.SetEscalationRuleAsync(
             ticket.TypeId,
-            new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = false, IsActive = true });
+            new UpdateEscalationRuleRequest { OnSlaBreach = false, OnManual = false, IsActive = true });
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.EscalateAsync(ticket.Id, creator.Id));
         Assert.Empty(await scope.Db.TicketEscalations.ToListAsync());
@@ -1747,16 +1767,23 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     public async Task EscalationRulesAndAssetHistoryReturnFilteredResults()
     {
         await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
         var service = CreateService(scope);
-        var creator = await CreateUserAsync(scope.Db, "manager");
-        var engineer = await CreateUserAsync(scope.Db, "agent");
-        var asset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InUse);
-        var ticket = await CreateTicketAsync(scope.Db, creator.Id, asset.Id, criticalityLevelId: 2);
+        var creator = await CreateUserAsync(db, "manager");
+        var engineer = await CreateUserAsync(db, "agent");
+        var asset = await CreateAssetAsync(db, AssetLifecycleStages.InUse);
+        var ticket = await CreateTicketAsync(db, creator.Id, asset.Id, criticalityLevelId: 2);
         await service.AssignAsync(ticket.Id, new AssignTicketRequest { AssigneeId = engineer.Id }, creator.Id);
 
         var defaults = await service.GetEscalationRulesAsync();
         Assert.Equal(5, defaults.Count);
         Assert.Contains(defaults, rule => rule.TicketTypeId == ticket.TypeId && rule.OnManual && rule.IsActive);
+        var eligibleManagers = await service.GetEscalationManagerOptionsAsync();
+        Assert.Contains(eligibleManagers, manager => manager.Id == creator.Id && manager.RoleName == "Менеджер");
+        Assert.Contains(eligibleManagers, manager => manager.Id == engineer.Id && manager.RoleName == "Инженер ТП");
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SetEscalationRuleAsync(
+            ticket.TypeId,
+            new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true }));
 
         await service.SetEscalationRuleAsync(
             ticket.TypeId,
@@ -1779,6 +1806,27 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(ticket.Id, item.Id);
         Assert.Equal(engineer.FullName, item.AssigneeName);
         Assert.Equal(2, item.CriticalityLevelId);
+
+        db.TicketEscalations.Add(new TicketEscalation
+        {
+            TicketId = ticket.Id,
+            InitiatorUserId = creator.Id,
+            Reason = "OnManual",
+            FromCriticalityLevelId = 2,
+            ToCriticalityLevelId = 3,
+            NotifiedUserIds = JsonSerializer.Serialize(new[] { engineer.Id }),
+            EscalatedAt = DateTimeOffset.UtcNow,
+            AcceptedByUserId = engineer.Id,
+            AcceptedAt = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync();
+
+        var escalation = Assert.Single(await service.GetEscalationHistoryAsync());
+        Assert.Equal(ticket.TicketNumber, escalation.TicketNumber);
+        Assert.Equal(creator.FullName, escalation.Initiator);
+        Assert.Equal("OnManual", escalation.Reason);
+        Assert.Equal(new[] { engineer.FullName }, escalation.Recipients);
+        Assert.Equal(engineer.FullName, escalation.AcceptedBy);
     }
 
     [Fact]

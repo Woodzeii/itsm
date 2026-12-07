@@ -19,6 +19,8 @@ import {
     CreatePortalAccountRequest,
     CreateTicketRequest,
     EscalationHistoryEntry,
+    EscalationHistoryRecord,
+    EscalationManagerOption,
     EscalationPolicy,
     Escalation,
     AssignmentSetting,
@@ -422,6 +424,9 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
                 ?? `Тип заявки ${rule.ticketTypeId}`,
         }))));
     }
+    getEscalationManagerOptions(): Observable<EscalationManagerOption[]> {
+        return this.http.get<EscalationManagerOption[]>(`${this.baseUrl}/escalation-rules/eligible-managers`);
+    }
     saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> {
         if (!policies.length) return of([]);
         return forkJoin(policies.map(policy => this.http.put<BackendEscalationRule>(
@@ -430,8 +435,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
                 onSlaBreach: policy.onSlaBreach,
                 onManual: policy.onManual,
                 isActive: policy.isActive,
+                managerUserId: policy.managerUserId,
             },
         ).pipe(map(rule => ({ ...rule, ticketTypeName: policy.ticketTypeName })))));
+    }
+    getEscalationHistory(): Observable<EscalationHistoryRecord[]> {
+        return this.http.get<EscalationHistoryRecord[]>(`${this.baseUrl}/escalations/history`);
     }
     getAdminSettings() {
         return this.http.get<BackendServiceDeskSettings>(`${this.baseUrl}/service-desk-settings`).pipe(
@@ -1169,6 +1178,7 @@ interface BackendEscalationRule {
     onSlaBreach: boolean;
     onManual: boolean;
     isActive: boolean;
+    managerUserId: number | null;
 }
 
 interface BackendTicketMessage {

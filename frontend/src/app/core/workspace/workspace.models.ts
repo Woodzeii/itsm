@@ -334,6 +334,27 @@ export interface EscalationPolicy {
     onSlaBreach: boolean;
     onManual: boolean;
     isActive: boolean;
+    managerUserId: number | null;
+}
+
+export interface EscalationManagerOption {
+    id: number;
+    fullName: string;
+    roleName: string;
+}
+
+export interface EscalationHistoryRecord {
+    id: number;
+    ticketNumber: string;
+    ticketTitle: string;
+    initiator: string;
+    reason: string;
+    previousCriticality: string | null;
+    newCriticality: string | null;
+    recipients: string[];
+    createdAt: string;
+    acceptedBy: string | null;
+    acceptedAt: string | null;
 }
 
 export interface EscalationHistoryEntry {
