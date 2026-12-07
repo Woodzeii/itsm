@@ -1,11 +1,13 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { Escalation } from '../../core/workspace/workspace.models';
+
+const ESCALATION_REFRESH_INTERVAL_MS = 10_000;
 
 @Component({
     selector: 'app-workspace-section',
@@ -65,7 +67,11 @@ import { Escalation } from '../../core/workspace/workspace.models';
 export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     private readonly workspace = inject(WorkspaceService);
     private readonly auth = inject(AuthService);
+    private readonly changeDetector = inject(ChangeDetectorRef);
     private toastTimer: ReturnType<typeof setTimeout> | null = null;
+    private refreshTimer: ReturnType<typeof setInterval> | null = null;
+    private loadingEscalations = false;
+    private readonly acceptedEscalationIds = new Set<number>();
 
     escalations: Escalation[] = [];
     query = '';
@@ -93,10 +99,15 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     ngOnInit(): void {
       this.canAcceptEscalations = this.auth.isAdmin() || this.auth.getRole() === 'agent';
       this.loadEscalations();
+      this.refreshTimer = setInterval(
+        () => this.loadEscalations(false),
+        ESCALATION_REFRESH_INTERVAL_MS,
+      );
     }
 
     ngOnDestroy(): void {
       if (this.toastTimer !== null) clearTimeout(this.toastTimer);
+      if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
     }
 
     acceptEscalation(item: Escalation, event: Event): void {
@@ -107,28 +118,41 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
       this.acceptingEscalationId = item.escalationId;
       this.workspace.acceptEscalation(item.ticketNumber).subscribe({
         next: () => {
+          this.acceptedEscalationIds.add(item.escalationId);
           this.escalations = this.escalations.filter(escalation => escalation.escalationId !== item.escalationId);
           this.showFeedback('success', `Заявка ${item.ticketNumber} принята в работу.`);
           this.acceptingEscalationId = null;
+          this.changeDetector.markForCheck();
           this.loadEscalations(false);
         },
         error: error => {
           this.showFeedback('error', escalationErrorMessage(error));
           this.acceptingEscalationId = null;
+          this.changeDetector.markForCheck();
         },
       });
     }
 
     private loadEscalations(showLoading = true): void {
+      if (this.loadingEscalations) return;
+      this.loadingEscalations = true;
       if (showLoading) this.loading = true;
       this.workspace.getEscalations().subscribe({
         next: value => {
-          this.escalations = value;
+          this.loadingEscalations = false;
+          const currentIds = new Set(value.map(item => item.escalationId));
+          for (const id of this.acceptedEscalationIds) {
+            if (!currentIds.has(id)) this.acceptedEscalationIds.delete(id);
+          }
+          this.escalations = value.filter(item => !this.acceptedEscalationIds.has(item.escalationId));
           this.loading = false;
+          this.changeDetector.markForCheck();
         },
         error: error => {
+          this.loadingEscalations = false;
           this.showFeedback('error', escalationErrorMessage(error));
           this.loading = false;
+          this.changeDetector.markForCheck();
         },
       });
     }
@@ -137,7 +161,10 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
       this.clearFeedback();
       if (type === 'error') this.error = message;
       else this.success = message;
-      this.toastTimer = setTimeout(() => this.clearFeedback(), 5000);
+      this.toastTimer = setTimeout(() => {
+        this.clearFeedback();
+        this.changeDetector.markForCheck();
+      }, 5000);
     }
 
     private clearFeedback(): void {

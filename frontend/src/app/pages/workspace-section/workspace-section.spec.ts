@@ -74,6 +74,37 @@ describe('WorkspaceSectionComponent escalations', () => {
         expect(component.filteredEscalations).toEqual([]);
     });
 
+    it('refreshes the queue periodically without a page interaction', () => {
+        fixture.destroy();
+        workspace.getEscalations.mockClear();
+        workspace.getEscalations
+            .mockReturnValueOnce(of([escalation]))
+            .mockReturnValueOnce(of([
+                escalation,
+                {
+                    ...escalation,
+                    escalationId: 8,
+                    ticketId: 43,
+                    ticketNumber: 'INC-043',
+                    title: 'Восстановить VPN',
+                },
+            ]));
+
+        const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+        fixture = TestBed.createComponent(WorkspaceSectionComponent);
+        fixture.detectChanges();
+
+        const pollCallback = setIntervalSpy.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+        expect(typeof pollCallback).toBe('function');
+        if (typeof pollCallback === 'function') pollCallback();
+        fixture.detectChanges();
+
+        expect(workspace.getEscalations).toHaveBeenCalledTimes(2);
+        expect(fixture.componentInstance.escalations.map(item => item.ticketNumber))
+            .toEqual(['INC-042', 'INC-043']);
+        setIntervalSpy.mockRestore();
+    });
+
     it('accepts the escalation, refreshes the queue, and displays success feedback', () => {
         workspace.getEscalations.mockClear();
         workspace.acceptEscalation.mockClear();
