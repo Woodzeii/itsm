@@ -54,7 +54,7 @@
 | SD-03, 08–09 Типы заявок | **Частично** | Типы и seed в БД; встроенный `repair`. **Нет API** администрирования типов (`/api/ticket-types` только в OpenAPI). |
 | SD-04, 11–12 Критичность | **Частично** | Поле `Priority` / `CriticalityLevelId`; эскалация меняет уровень. **Нет API** настройки шкалы критичности. |
 | SD-06, 15–17 Статусы и переходы | **Частично** | `ChangeStatusAsync` проверяет `TicketStatusTransitions` и роли; закрытие ремонта с исходом. **Нет API** настройки статусов/переходов; портальная «проверка» (SD-17) — **нет** backend для `/portal/.../review`. |
-| SD-05, 18–23 SLA | **Нет / Частично** | Поля SLA на `Ticket`, seed графиков в БД; **нет расчёта дедлайнов**, таймеров, pausing по статусу в бизнес-логике, **нет** API `sla-settings`, `working-schedules`, `calendar-exceptions`. `SlaBreachNotifier` — заголовок-комментарий. |
+| SD-05, 18–23 SLA | **Частично** | Backend рассчитывает дедлайны реакции/решения, учитывает паузу SLA и сохраняет факт нарушения; фоновый воркер проверяет сроки и запускает авто-эскалацию по настройке типа заявки. API администрирования SLA и рабочих графиков (`sla-settings`, `working-schedules`, `calendar-exceptions`) отсутствуют. |
 | SD-13–14 Очередь и назначение | **Частично** | Фильтры в UI (mock); назначение `POST .../assign` на backend. Автораспределение — **нет**. |
 | SD-24 Отчёты | **Нет** (API) / **Частично** (UI) | Экран отчётов в admin-workspace на mock; `/api/reports` не реализован. |
 
@@ -62,8 +62,9 @@
 
 | Требование | Статус | Комментарий |
 |---|---|---|
-| ESC-01 Настройка | **Частично** | `GET/PUT /api/escalation-rules/{ticketTypeId}`; UI политик — mock. |
-| ESC-02, 04–08 Выполнение | **Частично** | Ручная эскалация: повышение критичности, уведомления в `Notifications`, запись `TicketEscalation`. **Нет** автоматической эскалации по нарушению SLA (ESC-03). |
+| ESC-01 Настройка | **Да** | UI использует `GET /api/escalation-rules`, `GET /api/escalation-rules/eligible-managers`, `PUT /api/escalation-rules/{ticketTypeId}` и `GET /api/escalations/history`; выбор руководителя для SLA валидируется. |
+| ESC-02, 04–08 Выполнение | **Частично** | Ручная эскалация: повышение критичности, уведомления в `Notifications`, запись `TicketEscalation`. |
+| ESC-03 Автоматическая эскалация по SLA | **Да** | `SlaEscalationWorker` раз в минуту проверяет активные тенанты и запускает общую логику при просрочке только `ResolutionDeadline` и включённом `OnSlaBreach`; история указывает систему, уведомления идут выбранному руководителю, а при максимальной критичности — также администраторам. |
 | ESC-05 Руководитель | **Частично** | `GET/PUT /api/ticket-configuration/service-desk-head`. |
 
 ### 5. Конструктор форм (FORM-*)
@@ -249,7 +250,7 @@ dotnet test backend\itsm.sln
 #### Пробелы тестового покрытия (относительно кода и ТЗ)
 
 - **Нет** HTTP-тестов контроллеров `Dictionaries`, `AssetClasses`, `Tickets`, `EscalationRules`, `TicketConfiguration` (кроме register/auth через WebApplicationFactory).
-- **Нет** тестов SLA (расчёт дедлайнов, pausing, breach), assets API, форм, portal API, TOTP (`/api/auth/2fa/*`).
+- Есть интеграционное покрытие автоэскалации по просрочке времени решения, уведомлений и истории; тесты расчёта SLA-дедлайнов и pausing остаются неполными. Также отсутствуют тесты assets API, форм, portal API и TOTP (`/api/auth/2fa/*`).
 - **`UnitTest1`** — заглушка без assertions; можно удалить или заменить осмысленным unit-тестом.
 
 #### Запуск без Docker
@@ -258,7 +259,7 @@ dotnet test backend\itsm.sln
 
 ### Frontend
 
-- Один файл **`src/app/app.spec.ts`** (smoke Angular). E2E (Cypress/Playwright) и тесты workspace/mock HTTP **отсутствуют**.
+- Есть компонентные тесты и проверки HTTP-контрактов workspace API; E2E (Cypress/Playwright) отсутствуют.
 
 ---
 
@@ -267,7 +268,7 @@ dotnet test backend\itsm.sln
 1. **Согласовать frontend с backend:** переключить dev на HTTP или единый клиент; привести `HttpWorkspaceApiService` к реальным маршрутам и DTO (`TicketResponse`, numeric id, `statusId`, `messages` и т.д.).
 2. **Учёт активов (раздел 2):** `AssetsController` + сервис (карточка, движения, история, все триггеры жизненного цикла).
 3. **Администрирование SD (раздел 3):** типы, статусы, переходы, критичность, SLA, графики, назначение (auto/manual), отчёты.
-4. **SLA и эскалация по SLA (SD-18–23, ESC-03):** расчёт дедлайнов, pausing, фоновый мониторинг (`SlaBreachNotifier` / hosted service).
+4. **SLA (SD-18–23):** завершить проверку расчёта дедлайнов и pausing; автоэскалация по просрочке `ResolutionDeadline` (ESC-03) реализована.
 5. **Конструктор форм (раздел 5):** API + применение схемы при создании/редактировании заявки.
 6. **Портал (раздел 7):** API «только свои заявки», переписка, review, вложения, in-app уведомления.
 7. **Идентичность и SaaS (разделы 7, 9–10):** users API, политики паролей, audit log, обязательный TOTP для admin/agent, мультитенантность.

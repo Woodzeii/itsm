@@ -7,7 +7,7 @@ namespace itsm.WebApi.Controllers;
 
 [ApiController]
 [Route("api/escalations")]
-[Authorize(Roles = "admin,tenant_owner,agent")]
+[Authorize(Roles = "admin,tenant_owner,agent,manager")]
 public sealed class EscalationsController(ITicketService service) : ControllerBase
 {
     [HttpGet]
@@ -15,4 +15,11 @@ public sealed class EscalationsController(ITicketService service) : ControllerBa
     [ProducesResponseType(typeof(IReadOnlyList<PendingEscalationResponse>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<PendingEscalationResponse>>> GetPending(CancellationToken ct)
         => Ok(await service.GetPendingEscalationsAsync(ct) ?? []);
+
+    [HttpGet("history")]
+    [Authorize(Roles = "admin,tenant_owner")]
+    [EndpointSummary("Получить историю эскалаций тенанта")]
+    [ProducesResponseType(typeof(IReadOnlyList<EscalationHistoryResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<EscalationHistoryResponse>>> GetHistory(CancellationToken ct)
+        => Ok(await service.GetEscalationHistoryAsync(ct));
 }

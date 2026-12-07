@@ -15,6 +15,8 @@ import {
     CreateUserRequest,
     CreateTicketRequest,
     EscalationPolicy,
+    EscalationManagerOption,
+    EscalationHistoryRecord,
     PortalTicketRequest,
     RepairCloseRequest,
     TicketFormDefinition,
@@ -34,6 +36,7 @@ export class WorkspaceService {
     getAssets() { return this.api.getAssets(); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
+    acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }
     createTicket(request: CreateTicketRequest) { return this.api.createTicket(request); }
     getTicketTypes() { return this.api.getTicketTypes(); }
     saveTicketTypes(types: TicketType[]) { return this.api.saveTicketTypes(types); }
@@ -66,6 +69,7 @@ export class WorkspaceService {
     saveForm(form: TicketFormDefinition) { return this.api.saveForm(form); }
     getEscalationPolicies() { return this.api.getEscalationPolicies(); }
     saveEscalationPolicies(policies: EscalationPolicy[]) { return this.api.saveEscalationPolicies(policies); }
+    getEscalationManagerOptions() { return this.api.getEscalationManagerOptions(); }
     getEscalationHistory() { return this.api.getEscalationHistory(); }
     getAdminSettings() { return this.api.getAdminSettings(); }
     saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) { return this.api.saveAdminSettings(settings, ticketTypes); }

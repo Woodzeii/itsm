@@ -19,6 +19,8 @@ import {
     CreatePortalAccountRequest,
     CreateTicketRequest,
     EscalationHistoryEntry,
+    EscalationHistoryRecord,
+    EscalationManagerOption,
     EscalationPolicy,
     Escalation,
     AssignmentSetting,
@@ -112,19 +114,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
     getEscalations() {
-        return this.getTickets().pipe(map(tickets => tickets
-            .filter(ticket => !isClosedStatus(ticket.status))
-            .filter(ticket => {
-                const priority = ticket.priority.toLocaleLowerCase();
-                return priority.includes('крит') || priority.includes('высок');
-            })
-            .map(ticket => ({
-                id: ticket.id,
-                title: ticket.title,
-                team: ticket.type ?? '',
-                priority: ticket.priority,
-                slaRemaining: ticket.slaRemaining,
-            } satisfies Escalation))));
+        return this.http.get<Escalation[]>(`${this.baseUrl}/escalations`);
+    }
+    acceptEscalation(ticketRef: string) {
+        return this.http
+            .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, {})
+            .pipe(map((): void => undefined));
     }
     createTicket(request: CreateTicketRequest) {
         const typeId = request.typeId
@@ -266,7 +261,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     }
     escalateTicket(ticketId: string, initiator: string) {
         return this.http
-            .post<BackendTicketEscalation>(`${this.baseUrl}/tickets/${ticketId}/escalate`, null)
+            .post<BackendTicketEscalation>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketId)}/escalate`, null)
             .pipe(map(escalation => toEscalationHistory(escalation, initiator)));
     }
     getAssetDetails(assetId: string) {
@@ -419,11 +414,33 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             ticketTypeId: id,
         }).pipe(map(response => parseTicketFormDefinition(response, String(id))));
     }
-    getEscalationPolicies() { return this.unsupported<EscalationPolicy[]>('escalation policies'); }
-    saveEscalationPolicies(_policies: EscalationPolicy[]) { return this.unsupported<EscalationPolicy[]>('escalation policies'); }
-    getEscalationHistory() {
-        // Отдельного endpoint истории эскалаций в текущем backend нет.
-        return of([] as EscalationHistoryEntry[]);
+    getEscalationPolicies(): Observable<EscalationPolicy[]> {
+        return forkJoin({
+            rules: this.http.get<BackendEscalationRule[]>(`${this.baseUrl}/escalation-rules`),
+            lookups: this.getTicketLookups(),
+        }).pipe(map(({ rules, lookups }) => rules.map(rule => ({
+            ...rule,
+            ticketTypeName: lookups.types.find(type => type.id === rule.ticketTypeId)?.name
+                ?? `Тип заявки ${rule.ticketTypeId}`,
+        }))));
+    }
+    getEscalationManagerOptions(): Observable<EscalationManagerOption[]> {
+        return this.http.get<EscalationManagerOption[]>(`${this.baseUrl}/escalation-rules/eligible-managers`);
+    }
+    saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> {
+        if (!policies.length) return of([]);
+        return forkJoin(policies.map(policy => this.http.put<BackendEscalationRule>(
+            `${this.baseUrl}/escalation-rules/${policy.ticketTypeId}`,
+            {
+                onSlaBreach: policy.onSlaBreach,
+                onManual: policy.onManual,
+                isActive: policy.isActive,
+                managerUserId: policy.managerUserId,
+            },
+        ).pipe(map(rule => ({ ...rule, ticketTypeName: policy.ticketTypeName })))));
+    }
+    getEscalationHistory(): Observable<EscalationHistoryRecord[]> {
+        return this.http.get<EscalationHistoryRecord[]>(`${this.baseUrl}/escalations/history`);
     }
     getAdminSettings() {
         return this.http.get<BackendServiceDeskSettings>(`${this.baseUrl}/service-desk-settings`).pipe(
@@ -1154,6 +1171,14 @@ interface BackendTicketLookups {
     statuses: { id: number; code: string; name: string }[];
     transitions: TicketStatusTransitionOption[];
     assignees: { id: number; name: string }[];
+}
+
+interface BackendEscalationRule {
+    ticketTypeId: number;
+    onSlaBreach: boolean;
+    onManual: boolean;
+    isActive: boolean;
+    managerUserId: number | null;
 }
 
 interface BackendTicketMessage {

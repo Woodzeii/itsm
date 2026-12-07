@@ -209,12 +209,24 @@ export interface AssetMovementRequest {
 }
 
 export interface Escalation {
-    id: string;
-    ticketNumber?: string;
+    escalationId: number;
+    ticketId: number;
+    ticketNumber: string;
     title: string;
-    team: string;
-    priority: string;
-    slaRemaining: string;
+    ticketTypeId: number;
+    ticketTypeName: string;
+    statusId: number;
+    statusName: string;
+    criticalityLevelId: number | null;
+    criticalityName: string | null;
+    escalationLevel: number;
+    assigneeId: number | null;
+    assigneeName: string | null;
+    initiatorUserId: number | null;
+    initiatorName: string | null;
+    escalatedAt: string;
+    acceptedByUserId: number | null;
+    acceptedAt: string | null;
 }
 
 export interface AssignmentHistoryItem {
@@ -317,12 +329,32 @@ export interface TicketFormDefinition {
 }
 
 export interface EscalationPolicy {
-    ticketTypeId: string;
+    ticketTypeId: number;
     ticketTypeName: string;
-    onResolutionBreach: boolean;
-    allowManualByRequester: boolean;
-    allowManualByAgent: boolean;
-    manager: string;
+    onSlaBreach: boolean;
+    onManual: boolean;
+    isActive: boolean;
+    managerUserId: number | null;
+}
+
+export interface EscalationManagerOption {
+    id: number;
+    fullName: string;
+    roleName: string;
+}
+
+export interface EscalationHistoryRecord {
+    id: number;
+    ticketNumber: string;
+    ticketTitle: string;
+    initiator: string;
+    reason: string;
+    previousCriticality: string | null;
+    newCriticality: string | null;
+    recipients: string[];
+    createdAt: string;
+    acceptedBy: string | null;
+    acceptedAt: string | null;
 }
 
 export interface EscalationHistoryEntry {
