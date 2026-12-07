@@ -259,7 +259,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     }
     escalateTicket(ticketId: string, initiator: string) {
         return this.http
-            .post<BackendTicketEscalation>(`${this.baseUrl}/tickets/${ticketId}/escalate`, null)
+            .post<BackendTicketEscalation>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketId)}/escalate`, null)
             .pipe(map(escalation => toEscalationHistory(escalation, initiator)));
     }
     getAssetDetails(assetId: string) {

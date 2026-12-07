@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
@@ -40,6 +41,7 @@ describe('TicketQueueComponent real queue', () => {
         resolveStatusId: ReturnType<typeof vi.fn>;
         resolveAssigneeId: ReturnType<typeof vi.fn>;
         changeTicketStatus: ReturnType<typeof vi.fn>;
+        escalateTicket: ReturnType<typeof vi.fn>;
         assignTicket: ReturnType<typeof vi.fn>;
         getTicketComments: ReturnType<typeof vi.fn>;
         getTicketCommentsPage: ReturnType<typeof vi.fn>;
@@ -71,6 +73,14 @@ describe('TicketQueueComponent real queue', () => {
                 ...openTicket,
                 status: statusId === 2 ? 'Ожидает выполнения' : 'В работе',
                 statusId,
+            })),
+            escalateTicket: vi.fn().mockReturnValue(of({
+                ticketId: '42',
+                initiator: 'Инженер ТП',
+                createdAt: '2026-11-07T08:00:00Z',
+                previousPriority: '2',
+                newPriority: '3',
+                recipients: ['7'],
             })),
             assignTicket: vi.fn().mockReturnValue(of({ ...openTicket, assignee: 'Пётр Петров', assigneeId: 5 })),
             getTicketComments: vi.fn().mockReturnValue(of([])),
@@ -262,6 +272,53 @@ describe('TicketQueueComponent real queue', () => {
 
         component.changeStatus(3);
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 3);
+    });
+
+    it('sends a manual escalation and reloads the ticket and its history from the API', () => {
+        const fixture = createFixture();
+        const component = fixture.componentInstance;
+        const escalatedTicket: Ticket = {
+            ...openTicket,
+            priority: 'Критический',
+            status: 'Эскалирована',
+            statusId: 6,
+        };
+        const escalationHistory = [{
+            id: 'h7',
+            event: 'Эскалация: критичность повышена',
+            actor: 'Инженер ТП',
+            createdAt: '2026-11-07T08:00:00Z',
+        }];
+        component.selected = openTicket;
+        api.getTickets.mockClear();
+        api.getTickets.mockReturnValueOnce(of([escalatedTicket, assignedTicket]));
+        api.getTicketHistoryPage.mockReturnValue(of(escalationHistory));
+
+        component.escalate();
+
+        expect(api.escalateTicket).toHaveBeenCalledWith('42', 'Инженер ТП');
+        expect(component.selected?.status).toBe('Эскалирована');
+        expect(component.selected?.priority).toBe('Критический');
+        expect(component.selected?.history).toEqual(escalationHistory);
+        expect(component.notice).toBe('Заявка успешно эскалирована.');
+        expect(component.isEscalating).toBe(false);
+    });
+
+    it('shows the backend detail when manual escalation is rejected', () => {
+        const component = createComponent();
+        component.selected = openTicket;
+        api.escalateTicket.mockReturnValue(throwError(() => new HttpErrorResponse({
+            status: 409,
+            error: {
+                title: 'Эскалация невозможна',
+                detail: 'Заявка уже эскалирована и ожидает принятия.',
+            },
+        })));
+
+        component.escalate();
+
+        expect(component.error).toBe('Заявка уже эскалирована и ожидает принятия.');
+        expect(component.isEscalating).toBe(false);
     });
 
     it('loads ticket form schemas from the backend API', () => {

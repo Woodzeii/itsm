@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -67,7 +68,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
             @if (isEngineer && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
             @if (nextStatus; as next) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
 
-            @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" (click)="escalate()">Повысить критичность и эскалировать</button> }
+            @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Эскалация...' : 'Повысить критичность и эскалировать' }}</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
               <form class="repair-close" (ngSubmit)="closeRepair()"><label>Результат ремонта<select name="result" [(ngModel)]="repairResult"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label><label>ID сотрудника для возврата в эксплуатацию (если не назначен)<input type="number" min="1" name="repairToUserId" [(ngModel)]="repairToUserId" /></label><label>Код склада для возврата (если не задан)<input name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" /></label><label>Что ремонтировалось и что менялось<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!repairDescription.trim()">Закрыть ремонт</button></form>
             }
@@ -252,6 +253,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     activityPanel: 'history' | 'comments' | null = null;
     isEngineer = false;
     isAssigning = false;
+    isEscalating = false;
     canUseInternalComments = false;
     loadingComments = false;
     loadingHistory = false;
@@ -795,8 +797,25 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         });
     }
     escalate(): void {
-        if (!this.selected) return;
-        this.ticketsApi.escalateTicket(this.selected.id, 'Инженер ТП').subscribe({ next: entry => { this.selected!.priority = entry.newPriority; this.selected!.status = 'В работе'; this.selected!.history = [...(this.selected!.history ?? []), { id: entry.createdAt, event: `Эскалация ${entry.previousPriority} → ${entry.newPriority}; уведомлены ${entry.recipients.join(', ')}`, actor: entry.initiator, createdAt: entry.createdAt }]; this.notice = `Эскалация создана. Уведомление: ${entry.recipients.join(', ')}.`; this.changeDetector.markForCheck(); this.load(false); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
+        if (!this.selected || this.isEscalating) return;
+
+        const ticketRef = this.selected.ticketNumber || this.selected.id;
+        this.isEscalating = true;
+        this.error = '';
+        this.notice = '';
+        this.ticketsApi.escalateTicket(ticketRef, 'Инженер ТП').subscribe({
+            next: () => {
+                this.isEscalating = false;
+                this.notice = 'Заявка успешно эскалирована.';
+                this.load(false);
+                this.changeDetector.markForCheck();
+            },
+            error: error => {
+                this.isEscalating = false;
+                this.error = escalationErrorMessage(error);
+                this.changeDetector.markForCheck();
+            },
+        });
     }
     autoAssign(): void {
         if (!this.selected || this.isAssigning) return;
@@ -838,6 +857,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     private load(resetSelection = true): void { this.ticketsApi.getTickets().subscribe({ next: tickets => {
         this.tickets = tickets;
         if (resetSelection) this.selected = null;
+        else if (this.selected) {
+            const refreshedTicket = tickets.find(ticket => ticket.id === this.selected?.id);
+            if (refreshedTicket) this.updateTicket(refreshedTicket);
+        }
         if (this.pendingTicketId !== null) {
             const ticket = tickets.find(item => item.id === String(this.pendingTicketId));
             if (ticket) {
@@ -845,6 +868,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.select(ticket);
             }
         }
+
         this.changeDetector.markForCheck();
     }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } }); }
     private loadHistory(ticketId: string): void {
@@ -878,4 +902,17 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
             },
         });
     }
+}
+
+function escalationErrorMessage(error: unknown): string {
+    if (error instanceof HttpErrorResponse) {
+        const body: unknown = error.error;
+        if (typeof body === 'object' && body !== null) {
+            if ('detail' in body && typeof body.detail === 'string') return body.detail;
+            if ('title' in body && typeof body.title === 'string') return body.title;
+        }
+        if (typeof body === 'string' && body.trim()) return body;
+    }
+    if (error instanceof Error && error.message) return error.message;
+    return 'Не удалось повысить критичность и эскалировать заявку.';
 }
