@@ -479,6 +479,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
         var creator = await CreateUserAsync(db);
         var head = await CreateUserAsync(db, "agent");
+        var admin = await CreateUserAsync(db, "admin");
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
         var reactionResponse = await service.CreateAsync(
             NewTicketRequest(),
@@ -522,9 +523,26 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(2, escalations.Count);
         Assert.Contains(escalations, item => item.TicketId == reactionTicket.Id && item.Reason == "OnSlaBreach:reaction");
         Assert.Contains(escalations, item => item.TicketId == resolutionTicket.Id && item.Reason == "OnSlaBreach:resolution");
+        Assert.All(escalations, item => Assert.Null(item.InitiatorUserId));
         Assert.DoesNotContain(escalations, item => item.TicketId == disabledTicket.Id);
         Assert.True(reactionTicket.IsReactionEscalated);
         Assert.True(resolutionTicket.IsResolutionEscalated);
+
+        var notifications = await db.Notifications
+            .Where(item => item.TicketId == reactionTicket.Id || item.TicketId == resolutionTicket.Id)
+            .ToListAsync();
+        Assert.Equal(4, notifications.Count);
+        Assert.All(notifications, notification => Assert.Equal("TicketEscalated", notification.Type));
+        foreach (var ticketId in new[] { reactionTicket.Id, resolutionTicket.Id })
+        {
+            Assert.Contains(notifications, notification => notification.TicketId == ticketId && notification.UserId == head.Id);
+            Assert.Contains(notifications, notification => notification.TicketId == ticketId && notification.UserId == admin.Id);
+        }
+
+        var history = await service.GetHistoryAsync(reactionTicket.Id, creator.Id, isStaff: false);
+        Assert.Contains(history!, item =>
+            item.Event == "Автоматическая эскалация по SLA: reaction"
+            && item.Actor == "Система");
     }
 
     [Fact]
