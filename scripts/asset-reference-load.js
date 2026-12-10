@@ -10,7 +10,7 @@ const duration = __ENV.DURATION || '2m';
 const responseLimitMs = Number(__ENV.RESPONSE_LIMIT_MS || 2000);
 
 if (!token) {
-    throw new Error('Set LOAD_TEST_JWT_TOKEN in backend/.env or JWT_TOKEN in the environment.');
+    throw new Error('Set LOAD_TEST_JWT_TOKEN in .env or JWT_TOKEN in the environment.');
 }
 
 if (!Number.isInteger(vus) || vus < 1) {
@@ -63,7 +63,7 @@ const requestParams = {
 
 function readDotEnvValue(key) {
     let contents = '';
-    for (const path of ['./backend/.env', '../backend/.env']) {
+    for (const path of ['./.env', '../.env']) {
         try {
             contents = open(path);
             break;

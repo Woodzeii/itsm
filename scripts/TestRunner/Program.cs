@@ -154,6 +154,7 @@ internal static class Program
             ["run", selectedScript],
             repositoryRoot,
             environment);
+        }
     }
 
     private static Dictionary<string, string> ReadTenantIsolationSettings()
@@ -298,7 +299,7 @@ internal static class Program
             settings["DICTIONARY_ID"] = dictionaryId;
         }
 
-        Console.Write("JWT-токен (Enter — взять LOAD_TEST_JWT_TOKEN из backend/.env): ");
+        Console.Write("JWT-токен (Enter — взять LOAD_TEST_JWT_TOKEN из .env): ");
         var token = ReadSecret();
         if (!string.IsNullOrWhiteSpace(token))
         {

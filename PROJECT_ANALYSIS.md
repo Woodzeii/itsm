@@ -436,7 +436,7 @@ docker compose up --build
 - backend: `127.0.0.1:5062`;
 - frontend: `127.0.0.1:4200`.
 
-Backend читает переменные из `backend/.env`. Не коммитить секреты и ключ JWT.
+Backend читает переменные из корневого `.env`. Не коммитить секреты и ключ JWT.
 
 Production-конфигурация использует готовые images из GHCR через `docker-compose.prod.yml`.
 
