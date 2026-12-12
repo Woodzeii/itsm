@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -67,13 +68,13 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
             @if (isEngineer && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
             @if (nextStatus; as next) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
 
-            @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" (click)="escalate()">Повысить критичность и эскалировать</button> }
+            @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Эскалация...' : 'Повысить критичность и эскалировать' }}</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
               <form class="repair-close" (ngSubmit)="closeRepair()"><label>Результат ремонта<select name="result" [(ngModel)]="repairResult"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label><label>ID сотрудника для возврата в эксплуатацию (если не назначен)<input type="number" min="1" name="repairToUserId" [(ngModel)]="repairToUserId" /></label><label>Код склада для возврата (если не задан)<input name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" /></label><label>Что ремонтировалось и что менялось<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!repairDescription.trim()">Закрыть ремонт</button></form>
             }
             <section class="history"><button type="button" class="activity-open" (click)="openActivityPanel('history')"><span>История заявки</span><span class="activity-open-action">Открыть полностью <span aria-hidden="true">↗</span></span></button><div class="history-scroll" #historyScroll (scroll)="onHistoryScroll($event)">
               @if (loadingHistory) { <p class="empty" aria-live="polite">Загрузка истории...</p> }
-              @else if (selected.history?.length) { @for (item of selected.history; track item.id) { <article><strong class="history-event">{{ item.event }}</strong><small class="timeline-meta"><time [attr.datetime]="item.createdAt">{{ item.createdAt | date:'dd.MM.yyyy, HH:mm' }}</time><span aria-hidden="true">·</span><span>{{ item.actor }}</span></small></article> } }
+              @else if (selected.history?.length) { @for (item of selected.history; track item.id) { <article><span class="history-event-icon" [ngClass]="historyEventKind(item.event)" aria-hidden="true">{{ historyEventIcon(item.event) }}</span><div><strong class="history-event">{{ item.event }}</strong><small class="timeline-meta"><time [attr.datetime]="item.createdAt">{{ item.createdAt | date:'dd.MM.yyyy, HH:mm' }}</time><span aria-hidden="true">·</span><span>{{ item.actor }}</span></small></div></article> } }
               @else { <p class="empty">История изменений пока пуста.</p> }
               @if (loadingOlderHistory) { <p class="timeline-loading" aria-live="polite">Загружаем более ранние события...</p> }
             </div></section>
@@ -111,7 +112,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
                 @if (loadingHistory) { <p class="empty" aria-live="polite">Загрузка истории...</p> }
                 @else if (selected?.history?.length) {
                   @for (item of selected?.history; track item.id) {
-                    <article class="history-entry"><span class="history-entry-marker" aria-hidden="true"></span><div><strong class="history-event">{{ item.event }}</strong><small class="timeline-meta"><time [attr.datetime]="item.createdAt">{{ item.createdAt | date:'dd.MM.yyyy, HH:mm' }}</time><span aria-hidden="true">·</span><span>{{ item.actor }}</span></small></div></article>
+                    <article class="history-entry"><span class="history-event-icon history-entry-marker" [ngClass]="historyEventKind(item.event)" aria-hidden="true">{{ historyEventIcon(item.event) }}</span><div><strong class="history-event">{{ item.event }}</strong><small class="timeline-meta"><time [attr.datetime]="item.createdAt">{{ item.createdAt | date:'dd.MM.yyyy, HH:mm' }}</time><span aria-hidden="true">·</span><span>{{ item.actor }}</span></small></div></article>
                   }
                 } @else { <p class="empty">История изменений пока пуста.</p> }
                 @if (loadingOlderHistory) { <p class="timeline-loading" aria-live="polite">Загружаем более ранние события...</p> }
@@ -191,9 +192,15 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       label { display:grid; gap:4px; color:#6c7785; font-size:9px; } textarea,select { min-height:34px; padding:7px; border:1px solid #dfe4ea; border-radius:5px; font-size:10px; }
       textarea { resize:vertical; } .repair-close textarea { min-height:58px; }
       .history,.comments { margin-top:14px; padding-top:13px; border-top:1px solid #edf0f4; }
-      .history article { display:grid; gap:3px; padding:7px 0; } .history article strong,.comments article strong { color:#4b5664; font-size:10px; }
+      .history article { display:grid; grid-template-columns:20px minmax(0,1fr); align-items:start; gap:8px; padding:7px 0; } .history article strong,.comments article strong { color:#4b5664; font-size:10px; }
       .history article small { color:#98a1ae; font-size:9px; }
       .history article .history-event { color:#202b3a; font-size:13px; font-weight:650; line-height:1.5; }
+      .history-event-icon { width:20px; height:20px; display:grid; place-items:center; box-sizing:border-box; border-radius:50%; background:#f0f3f7; color:#718096; font-size:12px; font-weight:700; }
+      .history-event-icon.manual { background:#edf4ff; color:#2868c7; }
+      .history-event-icon.automatic { background:#fff5e8; color:#a66a14; }
+      .history-event-icon.accepted { background:#eaf7f1; color:#21815e; }
+      .history-entry { display:grid; grid-template-columns:24px minmax(0,1fr); gap:10px; align-items:start; padding:10px 0; border-bottom:1px solid #edf0f4; }
+      .history-entry-marker { width:22px; height:22px; }
       .comments article { margin:8px 0; padding:9px; border-radius:6px; background:#f5f8fc; }
       .comments article.internal { background:#fff8eb; } .comments article strong span { margin-left:5px; color:#a77a27; font-weight:500; }
       .comments article p { margin:5px 0 0; color:#596474; font-size:10px; line-height:1.5; white-space:pre-wrap; }
@@ -252,6 +259,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     activityPanel: 'history' | 'comments' | null = null;
     isEngineer = false;
     isAssigning = false;
+    isEscalating = false;
     canUseInternalComments = false;
     loadingComments = false;
     loadingHistory = false;
@@ -322,6 +330,21 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
             : null;
     }
     get visibleComments() { return (this.selected?.comments ?? []).filter(comment => !comment.internal || this.canUseInternalComments); }
+    historyEventKind(event: string): 'manual' | 'automatic' | 'accepted' | 'ordinary' {
+        const normalized = event.toLocaleLowerCase();
+        if (normalized.includes('эскалац') && normalized.includes('принят')) return 'accepted';
+        if (normalized.includes('автоматическая эскалация по sla')) return 'automatic';
+        if (normalized.includes('эскалац')) return 'manual';
+        return 'ordinary';
+    }
+    historyEventIcon(event: string): string {
+        switch (this.historyEventKind(event)) {
+            case 'manual': return '↗';
+            case 'automatic': return '⚙';
+            case 'accepted': return '✓';
+            case 'ordinary': return '•';
+        }
+    }
     get canSelectRequester(): boolean {
         if (!this.isEngineer) return false;
         const activeRole = this.auth.getActiveRole?.();
@@ -795,8 +818,25 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         });
     }
     escalate(): void {
-        if (!this.selected) return;
-        this.ticketsApi.escalateTicket(this.selected.id, 'Инженер ТП').subscribe({ next: entry => { this.selected!.priority = entry.newPriority; this.selected!.status = 'В работе'; this.selected!.history = [...(this.selected!.history ?? []), { id: entry.createdAt, event: `Эскалация ${entry.previousPriority} → ${entry.newPriority}; уведомлены ${entry.recipients.join(', ')}`, actor: entry.initiator, createdAt: entry.createdAt }]; this.notice = `Эскалация создана. Уведомление: ${entry.recipients.join(', ')}.`; this.changeDetector.markForCheck(); this.load(false); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
+        if (!this.selected || this.isEscalating) return;
+
+        const ticketRef = this.selected.ticketNumber || this.selected.id;
+        this.isEscalating = true;
+        this.error = '';
+        this.notice = '';
+        this.ticketsApi.escalateTicket(ticketRef, 'Инженер ТП').subscribe({
+            next: () => {
+                this.isEscalating = false;
+                this.notice = 'Заявка успешно эскалирована.';
+                this.load(false);
+                this.changeDetector.markForCheck();
+            },
+            error: error => {
+                this.isEscalating = false;
+                this.error = escalationErrorMessage(error);
+                this.changeDetector.markForCheck();
+            },
+        });
     }
     autoAssign(): void {
         if (!this.selected || this.isAssigning) return;
@@ -838,6 +878,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     private load(resetSelection = true): void { this.ticketsApi.getTickets().subscribe({ next: tickets => {
         this.tickets = tickets;
         if (resetSelection) this.selected = null;
+        else if (this.selected) {
+            const refreshedTicket = tickets.find(ticket => ticket.id === this.selected?.id);
+            if (refreshedTicket) this.updateTicket(refreshedTicket);
+        }
         if (this.pendingTicketId !== null) {
             const ticket = tickets.find(item => item.id === String(this.pendingTicketId));
             if (ticket) {
@@ -845,6 +889,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.select(ticket);
             }
         }
+
         this.changeDetector.markForCheck();
     }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } }); }
     private loadHistory(ticketId: string): void {
@@ -878,4 +923,17 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
             },
         });
     }
+}
+
+function escalationErrorMessage(error: unknown): string {
+    if (error instanceof HttpErrorResponse) {
+        const body: unknown = error.error;
+        if (typeof body === 'object' && body !== null) {
+            if ('detail' in body && typeof body.detail === 'string') return body.detail;
+            if ('title' in body && typeof body.title === 'string') return body.title;
+        }
+        if (typeof body === 'string' && body.trim()) return body;
+    }
+    if (error instanceof Error && error.message) return error.message;
+    return 'Не удалось повысить критичность и эскалировать заявку.';
 }

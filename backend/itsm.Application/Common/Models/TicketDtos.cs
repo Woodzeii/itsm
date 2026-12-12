@@ -199,7 +199,8 @@ public sealed record EscalationRuleResponse(
     int TicketTypeId,
     bool OnSlaBreach,
     bool OnManual,
-    bool IsActive);
+    bool IsActive,
+    int? ManagerUserId);
 
 /// <summary>Request payload for changing a ticket type's escalation policy.</summary>
 public sealed record UpdateEscalationRuleRequest
@@ -207,7 +208,23 @@ public sealed record UpdateEscalationRuleRequest
     public required bool OnSlaBreach { get; init; }
     public required bool OnManual { get; init; }
     public required bool IsActive { get; init; }
+    public int? ManagerUserId { get; init; }
 }
+
+public sealed record EscalationManagerOption(int Id, string FullName, string RoleName);
+
+public sealed record EscalationHistoryResponse(
+    int Id,
+    string TicketNumber,
+    string TicketTitle,
+    string Initiator,
+    string Reason,
+    string? PreviousCriticality,
+    string? NewCriticality,
+    IReadOnlyList<string> Recipients,
+    DateTimeOffset CreatedAt,
+    string? AcceptedBy,
+    DateTimeOffset? AcceptedAt);
 
 /// <summary>Ticket summary returned in an asset's ticket history.</summary>
 public sealed record AssetTicketHistoryItem(

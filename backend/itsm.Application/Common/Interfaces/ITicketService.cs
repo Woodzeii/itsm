@@ -50,4 +50,6 @@ public interface ITicketService
     Task<ServiceDeskHeadSettingResponse?> SetServiceDeskHeadAsync(SetServiceDeskHeadRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<EscalationRuleResponse>> GetEscalationRulesAsync(CancellationToken ct = default);
     Task<EscalationRuleResponse?> SetEscalationRuleAsync(int ticketTypeId, UpdateEscalationRuleRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<EscalationManagerOption>> GetEscalationManagerOptionsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<EscalationHistoryResponse>> GetEscalationHistoryAsync(CancellationToken ct = default);
 }

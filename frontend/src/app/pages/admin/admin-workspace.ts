@@ -5,7 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
 import { finalize, map, of, switchMap } from 'rxjs';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { AdminSettings, CriticalityLevelOption, EscalationHistoryEntry, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
+import { AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
 import { AdminService } from '../../core/admin/admin.service';
 import { RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
@@ -153,11 +153,17 @@ interface SettingsModalSnapshot {
       }
 
       @if (section === 'escalations') {
-        <section class="panel"><header><h2>Правила эскалации по типам</h2><p>Запуск по нарушению времени решения или вручную; угроза SLA и время реакции эскалацию не запускают</p></header>
-          <div class="policy-list">@for (policy of policies; track policy.ticketTypeId) { <article class="policy-row"><div><h3>{{ policy.ticketTypeName }}</h3><small>Руководитель: {{ policy.manager }}</small></div><label class="check"><input type="checkbox" [name]="'breach-' + policy.ticketTypeId" [(ngModel)]="policy.onResolutionBreach" /> Нарушение времени решения</label><label class="check"><input type="checkbox" [name]="'requester-' + policy.ticketTypeId" [(ngModel)]="policy.allowManualByRequester" /> Вручную автором</label><label class="check"><input type="checkbox" [name]="'agent-' + policy.ticketTypeId" [(ngModel)]="policy.allowManualByAgent" /> Вручную инженером</label><label>Руководитель<select [name]="'manager-' + policy.ticketTypeId" [(ngModel)]="policy.manager">@for (engineer of settings?.engineers ?? []; track engineer) { <option [value]="engineer">{{ engineer }}</option> }</select></label></article> }</div>
-          <button class="primary save-button" type="button" (click)="savePolicies()">Сохранить правила</button>
+        <section class="panel"><header><h2>Правила эскалации по типам</h2><p>Автоматический запуск при нарушении срока решения. Для каждого типа укажите активного инженера ТП или менеджера.</p></header>
+          @if (policyLoading) { <p class="empty" role="status">Загрузка правил эскалации…</p> }
+          @else if (!policies.length) { <p class="empty">Типы заявок для настройки эскалации не найдены.</p> }
+          @else { <div class="policy-list">@for (policy of policies; track policy.ticketTypeId) { <article class="policy-row"><div><h3>{{ policy.ticketTypeName }}</h3></div><label class="check"><input type="checkbox" [name]="'sla-' + policy.ticketTypeId" [(ngModel)]="policy.onSlaBreach" /> Нарушение времени решения</label><label class="check"><input type="checkbox" [name]="'manual-' + policy.ticketTypeId" [(ngModel)]="policy.onManual" /> Разрешить ручную эскалацию</label><label class="check"><input type="checkbox" [name]="'active-' + policy.ticketTypeId" [(ngModel)]="policy.isActive" /> Правило активно</label><label>Руководитель<select [name]="'manager-' + policy.ticketTypeId" [(ngModel)]="policy.managerUserId"><option [ngValue]="null">Выберите руководителя</option>@for (manager of escalationManagers; track manager.id) { <option [ngValue]="manager.id">{{ manager.fullName }} · {{ manager.roleName }}</option> }</select></label></article> }</div>
+          <button class="primary save-button" type="button" [disabled]="savingPolicies" (click)="savePolicies()">{{ savingPolicies ? 'Сохранение…' : 'Сохранить правила' }}</button> }
         </section>
-        <section class="panel history-panel"><header><h2>История эскалаций</h2><p>Инициатор, время, повышение критичности и получатели внутреннего уведомления</p></header>@for (entry of escalationHistory; track $index) { <article><strong>{{ entry.ticketId }} · {{ entry.previousPriority }} → {{ entry.newPriority }}</strong><small>{{ entry.createdAt }} · {{ entry.initiator }} · {{ entry.recipients.join(', ') }}</small></article> } @if (!escalationHistory.length) { <p class="empty">Эскалаций пока нет</p> }</section>
+        <section class="panel history-panel"><header><h2>История эскалаций</h2><p>Реальные события по заявкам этого тенанта</p></header>
+          @if (historyLoading) { <p class="empty" role="status">Загрузка истории…</p> }
+          @else if (!escalationHistory.length) { <p class="empty">Эскалаций пока нет</p> }
+          @else { @for (entry of escalationHistory; track entry.id) { <article><strong>{{ entry.ticketNumber }} · {{ entry.ticketTitle }}</strong><small>{{ entry.createdAt | date:'dd.MM.yyyy, HH:mm' }} · {{ entry.initiator }} · {{ entry.previousCriticality || '—' }} → {{ entry.newCriticality || entry.previousCriticality || '—' }}</small><small>{{ entry.reason === 'OnManual' ? 'Ручная эскалация' : 'Нарушение SLA' }} · Уведомлены: {{ entry.recipients.join(', ') || '—' }}</small>@if (entry.acceptedBy) { <small>Принял: {{ entry.acceptedBy }} · {{ entry.acceptedAt | date:'dd.MM.yyyy, HH:mm' }}</small> }</article> } }
+        </section>
       }
 
       @if (section === 'reports') {
@@ -433,7 +439,11 @@ export class AdminWorkspaceComponent implements OnInit {
     private savedArchivedTicketTypes: TicketType[] = [];
     private localIdSequence = 0;
     policies: EscalationPolicy[] = [];
-    escalationHistory: EscalationHistoryEntry[] = [];
+    escalationManagers: EscalationManagerOption[] = [];
+    escalationHistory: EscalationHistoryRecord[] = [];
+    policyLoading = false;
+    historyLoading = false;
+    savingPolicies = false;
     reports: ReportSummary[] = [];
     reportDetail: ReportDetail | null = null;
     activeReport: ReportSummary | null = null;
@@ -800,8 +810,21 @@ export class AdminWorkspaceComponent implements OnInit {
             });
         }
         if (this.section === 'escalations') {
-            this.workspace.getEscalationPolicies().subscribe({ next: policies => this.policies = policies, error: err => this.error = err.message });
-            this.workspace.getEscalationHistory().subscribe({ next: history => this.escalationHistory = history, error: err => this.error = err.message });
+            this.policyLoading = true;
+            this.historyLoading = true;
+            this.error = '';
+            this.workspace.getEscalationPolicies().subscribe({
+                next: policies => { this.policies = policies; this.policyLoading = false; this.changeDetector.markForCheck(); },
+                error: err => { this.error = this.apiError(err, 'Не удалось загрузить правила эскалации.'); this.policyLoading = false; this.changeDetector.markForCheck(); },
+            });
+            this.workspace.getEscalationManagerOptions().subscribe({
+                next: managers => { this.escalationManagers = managers; this.changeDetector.markForCheck(); },
+                error: err => { this.error = this.apiError(err, 'Не удалось загрузить руководителей для правил эскалации.'); this.changeDetector.markForCheck(); },
+            });
+            this.workspace.getEscalationHistory().subscribe({
+                next: history => { this.escalationHistory = history; this.historyLoading = false; this.changeDetector.markForCheck(); },
+                error: err => { this.error = this.apiError(err, 'Не удалось загрузить историю эскалаций.'); this.historyLoading = false; this.changeDetector.markForCheck(); },
+            });
         }
         if (this.section === 'reports') this.loadReports();
         if (this.section === 'users') {
@@ -1246,7 +1269,30 @@ export class AdminWorkspaceComponent implements OnInit {
     addHoliday(): void { if (!this.settings || !this.newHoliday || this.settings.holidays.includes(this.newHoliday)) return; this.settings.holidays = [...this.settings.holidays, this.newHoliday].sort(); this.newHoliday = ''; }
     removeHoliday(date: string): void { if (this.settings) this.settings.holidays = this.settings.holidays.filter(holiday => holiday !== date); }
     toggleReportRole(role: string, event: Event): void { if (!this.settings) return; this.settings.reportAccessRoles = this.toggleString(this.settings.reportAccessRoles ?? [], role, (event.target as HTMLInputElement).checked); }
-    savePolicies(): void { this.workspace.saveEscalationPolicies(this.policies).subscribe({ next: policies => { this.policies = policies; this.notice = 'Правила эскалации сохранены.'; }, error: err => this.error = err.message }); }
+    savePolicies(): void {
+        if (this.savingPolicies || !this.policies.length) return;
+        const missingManager = this.policies.find(policy => policy.onSlaBreach && policy.managerUserId === null);
+        if (missingManager) {
+            this.error = `Выберите руководителя для автоматической эскалации по типу «${missingManager.ticketTypeName}».`;
+            this.changeDetector.markForCheck();
+            return;
+        }
+        this.savingPolicies = true;
+        this.error = '';
+        this.workspace.saveEscalationPolicies(this.policies).subscribe({
+            next: policies => {
+                this.policies = policies;
+                this.notice = 'Правила эскалации сохранены.';
+                this.savingPolicies = false;
+                this.changeDetector.markForCheck();
+            },
+            error: err => {
+                this.error = this.apiError(err, 'Не удалось сохранить правила эскалации.');
+                this.savingPolicies = false;
+                this.changeDetector.markForCheck();
+            },
+        });
+    }
     addField(form: TicketFormDefinition): void {
         const name = this.newFieldName.trim();
         if (!name) return;

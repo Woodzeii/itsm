@@ -970,6 +970,10 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("is_active");
 
+                    b.Property<int?>("ManagerUserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("manager_user_id");
+
                     b.Property<bool>("OnManual")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -988,6 +992,9 @@ namespace itsm.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_escalation_rules");
+
+                    b.HasIndex("ManagerUserId")
+                        .HasDatabaseName("ix_escalation_rules_manager_user_id");
 
                     b.HasIndex("TicketTypeId")
                         .IsUnique()
@@ -3193,12 +3200,20 @@ namespace itsm.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("itsm.Domain.Entities.EscalationRule", b =>
                 {
+                    b.HasOne("itsm.Domain.Entities.User", "ManagerUser")
+                        .WithMany()
+                        .HasForeignKey("ManagerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_escalation_rules_users_manager_user_id");
+
                     b.HasOne("itsm.Domain.Entities.TicketType", "TicketType")
                         .WithMany()
                         .HasForeignKey("TicketTypeId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_escalation_rules_ticket_types_ticket_type_id");
+
+                    b.Navigation("ManagerUser");
 
                     b.Navigation("TicketType");
                 });
@@ -3247,7 +3262,6 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ServiceId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
                         .HasConstraintName("fk_form_templates_service_catalog_service_id");
 
                     b.HasOne("itsm.Domain.Entities.TicketType", "TicketType")

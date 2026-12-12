@@ -58,7 +58,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
           </article>
           <aside class="actions-panel"><h3>Действия</h3>
             @if (active.status === 'Проверка') { <p>Исполнитель завершил работу. Проверьте результат.</p><button class="primary full" type="button" (click)="review(true)">Закрыть заявку</button><button class="outline full" type="button" (click)="review(false)">Вернуть на доработку</button> }
-            @if (active.status !== 'Закрыта' && canEscalate) { <button class="outline full" type="button" (click)="escalate()">Эскалировать заявку</button> }
+            @if (active.status !== 'Закрыта' && active.status !== 'Эскалирована') { <button class="outline full" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Отправка…' : 'Повысить критичность и эскалировать' }}</button> }
             @if (active.status === 'Закрыта') { <p>Заявка закрыта. Повторное открытие не предусмотрено.</p> }
           </aside></div>
         </section>
@@ -118,8 +118,6 @@ export class SelfServicePortalComponent implements OnInit {
     activeFormDefinition: TicketFormDefinition | null = null;
     ticketTypes: PortalTicketType[] = [];
     settings: AdminSettings | null = null;
-    policies = this.workspace.getEscalationPolicies();
-    policyList = [] as import('../../core/workspace/workspace.models').EscalationPolicy[];
     typeId = '';
     priority = '';
     selectedForm: TicketFormDefinition | null = null;
@@ -133,6 +131,7 @@ export class SelfServicePortalComponent implements OnInit {
     isLoadingTypes = true;
     loadingComments = false;
     isSendingComment = false;
+    isEscalating = false;
     private commentFileInput?: HTMLInputElement;
     private formRequestVersion = 0;
 
@@ -140,8 +139,6 @@ export class SelfServicePortalComponent implements OnInit {
     get loginInitial(): string { return this.login.charAt(0).toLocaleUpperCase(); }
     get portalTypes(): PortalTicketType[] { return this.ticketTypes; }
     get publicComments() { return (this.active?.comments ?? []).filter(comment => !comment.internal); }
-    get canEscalate(): boolean { return !!this.policyList.find(policy => policy.ticketTypeName === this.active?.type)?.allowManualByRequester; }
-
     ngOnInit(): void {
         this.portalApi.getPortalTickets().subscribe({
             next: tickets => { this.tickets = tickets; this.changeDetector.markForCheck(); },
@@ -164,10 +161,6 @@ export class SelfServicePortalComponent implements OnInit {
         this.priority = 'Средний';
         this.workspace.getAdminSettings().subscribe({
             next: settings => { this.settings = settings; this.changeDetector.markForCheck(); },
-            error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
-        });
-        this.workspace.getEscalationPolicies().subscribe({
-            next: policies => { this.policyList = policies; this.changeDetector.markForCheck(); },
             error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
         });
     }
@@ -351,15 +344,39 @@ export class SelfServicePortalComponent implements OnInit {
     }
 
     escalate(): void {
-        if (!this.active) return;
-        this.workspace.escalateTicket(this.active.id, 'Автор заявки').subscribe({
-            next: result => {
-                this.active!.priority = result.newPriority;
-                this.active!.history = [{ id: result.createdAt, event: `Эскалация ${result.previousPriority} → ${result.newPriority}`, actor: result.initiator, createdAt: result.createdAt }, ...(this.active!.history ?? [])];
-                this.notice = `Руководитель уведомлен: ${result.recipients.join(', ')}.`;
+        if (!this.active || this.isEscalating || this.active.status === 'Закрыта' || this.active.status === 'Эскалирована') return;
+        const ticketRef = this.active.ticketNumber || this.active.id;
+        this.isEscalating = true;
+        this.error = '';
+        this.notice = '';
+        this.workspace.escalateTicket(ticketRef, 'Автор заявки').subscribe({
+            next: () => {
+                this.notice = 'Эскалация успешно запущена.';
+                this.portalApi.getPortalTickets().subscribe({
+                    next: tickets => {
+                        this.tickets = tickets;
+                        const updated = tickets.find(ticket => ticket.id === this.active?.id);
+                        if (updated) this.active = { ...updated, comments: this.active?.comments ?? [] };
+                        this.isEscalating = false;
+                        this.changeDetector.markForCheck();
+                    },
+                    error: err => {
+                        this.error = this.apiError(err, 'Эскалация запущена, но не удалось обновить данные заявки.');
+                        this.isEscalating = false;
+                        this.changeDetector.markForCheck();
+                    },
+                });
+            },
+            error: err => {
+                this.error = this.apiError(err, 'Не удалось эскалировать заявку.');
+                this.isEscalating = false;
                 this.changeDetector.markForCheck();
             },
-            error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
         });
+    }
+
+    private apiError(error: unknown, fallback: string): string {
+        const value = error as { error?: { detail?: string; title?: string; message?: string }; message?: string } | null;
+        return value?.error?.detail ?? value?.error?.title ?? value?.error?.message ?? value?.message ?? fallback;
     }
 }

@@ -164,6 +164,82 @@ describe('AdminWorkspaceComponent user list', () => {
         }).compileComponents();
     });
 
+    it('loads escalation policies, managers and history, and validates manager selection before saving', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'escalations' } } },
+        });
+        const policies = [{
+            ticketTypeId: 1,
+            ticketTypeName: 'Инцидент',
+            onSlaBreach: true,
+            onManual: true,
+            isActive: true,
+            managerUserId: null,
+        }];
+        const getEscalationPolicies = vi.fn().mockReturnValue(of(policies));
+        const getEscalationManagerOptions = vi.fn().mockReturnValue(of([
+            { id: 9, fullName: 'Ирина Смирнова', roleName: 'Инженер ТП' },
+        ]));
+        const getEscalationHistory = vi.fn().mockReturnValue(of([{
+            id: 12,
+            ticketNumber: 'INC-12',
+            ticketTitle: 'Недоступность сервиса',
+            initiator: 'Система',
+            reason: 'OnSlaBreach',
+            previousCriticality: 'Низкая',
+            newCriticality: 'Средняя',
+            recipients: ['Ирина Смирнова'],
+            createdAt: '2026-03-01T10:00:00Z',
+            acceptedBy: 'Ирина Смирнова',
+            acceptedAt: '2026-03-01T10:05:00Z',
+        }]));
+        const saveEscalationPolicies = vi.fn().mockImplementation((value: unknown) => of(value));
+        TestBed.overrideProvider(WorkspaceService, {
+            useValue: {
+                getAdminSettings: () => of({
+                    assignmentMode: 'automatic',
+                    manager: '',
+                    slaEnabled: true,
+                    slaMode: '24/7',
+                    workingHours: '',
+                    workingDays: [],
+                    holidays: [],
+                    criticalities: ['Низкий', 'Средний', 'Высокий'],
+                    statuses: [],
+                    statusTransitions: {},
+                    portalSlaFields: [],
+                    reportAccessRoles: [],
+                }),
+                getEscalationPolicies,
+                getEscalationManagerOptions,
+                getEscalationHistory,
+                saveEscalationPolicies,
+            },
+        });
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(getEscalationPolicies).toHaveBeenCalledOnce();
+        expect(getEscalationManagerOptions).toHaveBeenCalledOnce();
+        expect(getEscalationHistory).toHaveBeenCalledOnce();
+        expect(fixture.nativeElement.textContent).toContain('INC-12');
+        expect(fixture.nativeElement.textContent).toContain('Принял: Ирина Смирнова');
+        expect(fixture.nativeElement.textContent).toContain('Ирина Смирнова · Инженер ТП');
+
+        const component = fixture.componentInstance;
+        component.savePolicies();
+        expect(component.error).toContain('Выберите руководителя');
+        expect(saveEscalationPolicies).not.toHaveBeenCalled();
+
+        component.policies[0].managerUserId = 9;
+        component.savePolicies();
+        expect(saveEscalationPolicies).toHaveBeenCalledWith(component.policies);
+        expect(component.notice).toBe('Правила эскалации сохранены.');
+    });
+
     it('renders users returned by the admin API', async () => {
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
         fixture.detectChanges();
