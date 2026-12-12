@@ -3,8 +3,10 @@ services:
     image: postgres:16-alpine
     container_name: itsm_postgres
     restart: unless-stopped
-    env_file:
-      - ./backend/.env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
@@ -20,13 +22,15 @@ services:
     container_name: itsm_backend
     restart: unless-stopped
     env_file:
-      - ./backend/.env
+      - ./.env
     depends_on:
       postgres:
         condition: service_healthy
     environment:
+      ASPNETCORE_ENVIRONMENT: Production
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
+      ConnectionStrings__DefaultConnection: ""
     volumes:
       - ./logs:/app/logs
     ports:
