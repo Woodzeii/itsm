@@ -40,3 +40,25 @@ public class CreateTenantRequestValidator : AbstractValidator<CreateTenantReques
         RuleFor(request => request.MaxTickets).GreaterThan(0).When(request => request.MaxTickets.HasValue);
     }
 }
+
+public class UpdateTenantRequestValidator : AbstractValidator<UpdateTenantRequest>
+{
+    public UpdateTenantRequestValidator()
+    {
+        RuleFor(request => request)
+            .Must(request => request.MaxUsers.HasValue
+                || request.MaxAssets.HasValue
+                || request.MaxTickets.HasValue)
+            .WithMessage("Укажите хотя бы один лимит для изменения.");
+
+        RuleFor(request => request.MaxUsers)
+            .GreaterThan(0)
+            .When(request => request.MaxUsers.HasValue);
+        RuleFor(request => request.MaxAssets)
+            .GreaterThan(0)
+            .When(request => request.MaxAssets.HasValue);
+        RuleFor(request => request.MaxTickets)
+            .GreaterThan(0)
+            .When(request => request.MaxTickets.HasValue);
+    }
+}

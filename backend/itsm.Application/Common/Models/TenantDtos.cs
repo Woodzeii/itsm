@@ -12,7 +12,6 @@ public class TenantDto
     public int MaxUsers { get; set; }
     public int MaxAssets { get; set; }
     public int MaxTickets { get; set; }
-    public int MaxEngineers { get; set; } = 5;
 
     // Блокировки
     public bool IsBlocked { get; set; }
@@ -22,7 +21,6 @@ public class TenantDto
 
     // Статистика использования
     public int CurrentUserCount { get; set; }
-    public int CurrentEngineerCount { get; set; }
     public int CurrentAssetCount { get; set; }
     public int CurrentTicketCount { get; set; }
     public TenantAdminContactDto? FirstAdmin { get; set; }
@@ -74,7 +72,6 @@ public class CreateTenantRequest
 
 public class UpdateTenantRequest
 {
-    public string? Name { get; set; }
     public int? MaxUsers { get; set; }
     public int? MaxAssets { get; set; }
     public int? MaxTickets { get; set; }

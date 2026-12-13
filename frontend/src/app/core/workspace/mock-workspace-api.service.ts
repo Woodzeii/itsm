@@ -104,15 +104,15 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     private tenants: TenantRecord[] = [
         {
             id: 1, code: 'nocode', name: 'Nocode', isActive: true, createdAt: '2026-01-15T10:00:00Z',
-            maxUsers: 50, maxEngineers: 5, maxAssets: 500, maxTickets: 5000,
-            isBlocked: false, currentUserCount: 12, currentEngineerCount: 2, currentAssetCount: 120, currentTicketCount: 1250,
+            maxUsers: 50, maxAssets: 500, maxTickets: 5000,
+            isBlocked: false, currentUserCount: 12, currentAssetCount: 120, currentTicketCount: 1250,
             firstAdmin: { userId: 1, login: 'owner.nocode', fullName: 'Владелец Nocode', email: 'owner@nocode.local', role: 'tenant_owner', isActive: true, isBlocked: false, isMfaEnabled: true },
             usersPercentage: 24, assetsPercentage: 24, ticketsPercentage: 25
         },
         {
             id: 2, code: 'demo', name: 'Демонстрационный тенант', isActive: true, createdAt: '2026-02-01T14:30:00Z',
-            maxUsers: 100, maxEngineers: 5, maxAssets: 1000, maxTickets: 10000,
-            isBlocked: false, currentUserCount: 25, currentEngineerCount: 3, currentAssetCount: 300, currentTicketCount: 2500,
+            maxUsers: 100, maxAssets: 1000, maxTickets: 10000,
+            isBlocked: false, currentUserCount: 25, currentAssetCount: 300, currentTicketCount: 2500,
             firstAdmin: { userId: 2, login: 'owner.demo', fullName: 'Владелец Demo', email: 'owner@demo.local', role: 'tenant_owner', isActive: true, isBlocked: false, isMfaEnabled: false },
             usersPercentage: 25, assetsPercentage: 30, ticketsPercentage: 25
         },
@@ -810,12 +810,10 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             isActive: true,
             createdAt: new Date().toISOString(),
             maxUsers: request.maxUsers ?? 100,
-            maxEngineers: 5,
             maxAssets: request.maxAssets ?? 1000,
             maxTickets: request.maxTickets ?? 10000,
             isBlocked: false,
             currentUserCount: 0,
-            currentEngineerCount: 0,
             currentAssetCount: 0,
             currentTicketCount: 0,
             usersPercentage: 0,
@@ -841,7 +839,6 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         const tenant = this.tenants.find(t => t.id === tenantId);
         if (!tenant) return this.fail('Тенант не найден.');
         
-        if (request.name) tenant.name = request.name;
         if (request.maxUsers) tenant.maxUsers = request.maxUsers;
         if (request.maxAssets) tenant.maxAssets = request.maxAssets;
         if (request.maxTickets) tenant.maxTickets = request.maxTickets;

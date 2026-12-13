@@ -34,7 +34,6 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
             <p><strong>Создан</strong>{{ selectedTenant.createdAt | date:'dd.MM.yyyy, HH:mm' }}</p>
             <p><strong>Первый администратор / владелец</strong>{{ selectedTenant.firstAdmin?.fullName || '—' }}<small>{{ selectedTenant.firstAdmin?.login }} · {{ selectedTenant.firstAdmin?.email }}</small><small>Учётная запись: {{ selectedTenant.firstAdmin?.isBlocked ? 'заблокирована' : (selectedTenant.firstAdmin?.isActive ? 'активна' : 'неактивна') }}</small><small>MFA: {{ selectedTenant.firstAdmin?.isMfaEnabled ? 'включена' : 'не настроена' }}</small></p>
             <p><strong>Пользователи</strong>{{ selectedTenant.currentUserCount }} / {{ selectedTenant.maxUsers }}</p>
-            <p><strong>Инженеры ТП</strong>{{ selectedTenant.currentEngineerCount }} / {{ selectedTenant.maxEngineers }}</p>
             <p><strong>Активы</strong>{{ selectedTenant.currentAssetCount }} / {{ selectedTenant.maxAssets }}</p>
             <p><strong>Заявки</strong>{{ selectedTenant.currentTicketCount }} / {{ selectedTenant.maxTickets }}</p>
           </div>
@@ -71,10 +70,23 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
         </button>
       </form>
 
+      @if (editingTenant) {
+        <form class="edit" (ngSubmit)="saveLimits()">
+          <h2>Изменение лимитов: {{ editingTenant.name }}</h2>
+          <label>Лимит пользователей<input name="editMaxUsers" [(ngModel)]="editMaxUsers" type="number" min="1" step="1" required /></label>
+          <label>Лимит активов<input name="editMaxAssets" [(ngModel)]="editMaxAssets" type="number" min="1" step="1" required /></label>
+          <label>Лимит заявок<input name="editMaxTickets" [(ngModel)]="editMaxTickets" type="number" min="1" step="1" required /></label>
+          <div class="actions">
+            <button class="primary" type="submit" [disabled]="saving || !editLimitsValid">{{ saving ? 'Сохранение…' : 'Сохранить лимиты' }}</button>
+            <button class="quiet" type="button" (click)="cancelEdit()" [disabled]="saving">Отмена</button>
+          </div>
+        </form>
+      }
+
       <section class="panel">
         <header><div><h2>Организации</h2><p>{{ tenants.length }} тенантов</p></div></header>
         <div class="table-scroll"><table>
-          <thead><tr><th>Организация</th><th>Статус</th><th>Первый администратор / владелец</th><th>Активные пользователи</th><th>Инженеры ТП</th><th>Активы</th><th>Управление</th></tr></thead>
+          <thead><tr><th>Организация</th><th>Статус</th><th>Первый администратор / владелец</th><th>Активные пользователи</th><th>Активы</th><th>Управление</th></tr></thead>
           <tbody>
             @for (tenant of tenants; track tenant.id) {
               <tr>
@@ -82,10 +94,10 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
                 <td><span class="status" [class.blocked]="tenant.isBlocked || !tenant.isActive">{{ tenant.isBlocked ? 'Заблокирован' : (tenant.isActive ? 'Активен' : 'Неактивен') }}</span></td>
                 <td>{{ tenant.firstAdmin?.fullName || '—' }}<small>{{ tenant.firstAdmin?.login }} · {{ tenant.firstAdmin?.email }}</small></td>
                 <td><div class="usage">{{ tenant.currentUserCount }} / {{ tenant.maxUsers }}<div class="bar"><div class="fill" [style.width.%]="tenant.usersPercentage"></div></div></div></td>
-                <td><div class="usage">{{ tenant.currentEngineerCount }} / {{ tenant.maxEngineers }}</div></td>
                 <td><div class="usage">{{ tenant.currentAssetCount }} / {{ tenant.maxAssets }}<div class="bar"><div class="fill" [style.width.%]="tenant.assetsPercentage"></div></div></div></td>
                 <td><div class="actions">
                   <button class="quiet" type="button" (click)="showDetails(tenant)">Просмотр</button>
+                  <button class="quiet" type="button" (click)="editLimits(tenant)">Изменить лимиты</button>
                   @if (!tenant.isBlocked) {
                     <button class="quiet" type="button" (click)="block(tenant)">Заблокировать</button>
                   } @else {
@@ -95,8 +107,8 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
                 </div></td>
               </tr>
             }
-            @if (!tenants.length && !loading) { <tr><td colspan="7" class="empty">Тенанты не созданы</td></tr> }
-            @if (loading) { <tr><td colspan="7" class="empty">Загрузка…</td></tr> }
+            @if (!tenants.length && !loading) { <tr><td colspan="6" class="empty">Тенанты не созданы</td></tr> }
+            @if (loading) { <tr><td colspan="6" class="empty">Загрузка…</td></tr> }
           </tbody>
         </table></div>
       </section>
@@ -105,9 +117,10 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
     styles: [`
       :host { display:block; color:#202734; } .page { max-width:1200px; margin:auto; padding:28px 30px 40px; }
       .eyebrow { margin:0 0 5px; color:#8792a0; font-size:10px; } h1 { margin:0; font-size:24px; }
-      .intro { color:#778392; font-size:11px; }       .panel,.create,.detail { border:1px solid #e2e7ed; border-radius:7px; background:#fff; }
+      .intro { color:#778392; font-size:11px; }       .panel,.create,.edit,.detail { border:1px solid #e2e7ed; border-radius:7px; background:#fff; }
       .create,.detail { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:12px; margin:20px 0 14px; padding:16px; }
       .create h2 { grid-column:1/-1; margin:0; font-size:13px; } label { display:grid; gap:5px; color:#657181; font-size:10px; }
+      .edit { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:12px; margin:20px 0 14px; padding:16px; } .edit h2 { grid-column:1/-1; margin:0; font-size:13px; }
       .detail { grid-template-columns:1fr; align-items:stretch; } .detail header { display:flex; justify-content:space-between; align-items:center; } .detail h2,.detail p { margin:0; } .detail header p { color:#8993a1; font-size:10px; } .detail-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; } .detail-grid p { display:grid; gap:4px; color:#536173; font-size:11px; } .detail-grid strong { color:#8993a1; font-size:9px; text-transform:uppercase; } .detail-grid small { overflow-wrap:anywhere; } .owner-actions { display:flex; gap:8px; }
       input { min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; font:inherit; font-size:11px; }
       .primary,.quiet,.danger { min-height:34px; padding:0 10px; border:0; border-radius:4px; cursor:pointer; font:inherit; font-size:9px; font-weight:650; white-space:nowrap; }
@@ -121,7 +134,7 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       .usage { font-size:9px; } .bar { height:4px; background:#edf0f4; border-radius:2px; margin-top:4px; overflow:hidden; } .bar .fill { height:100%; background:#10b981; }
       .actions { display:flex; gap:6px; } .empty { color:#8993a1; text-align:center; } .message { padding:9px 12px; border-radius:4px; font-size:10px; } .error { color:#a93232; background:#fff0ef; } .success { color:#176f52; background:#edf8f2; }
       .modal-backdrop { position:fixed; inset:0; z-index:1000; display:grid; place-items:center; padding:20px; background:rgba(15,23,42,.48); } .password-modal { width:min(100%,440px); display:grid; gap:14px; padding:22px; border-radius:10px; background:#fff; box-shadow:0 16px 48px rgba(15,23,42,.25); } .password-modal h2,.password-modal p { margin:0; } .password-modal p { color:#657181; font-size:12px; line-height:1.5; } .password-modal code { padding:12px; overflow-wrap:anywhere; border:1px solid #dfe4ea; border-radius:5px; background:#f7f9fc; font-size:14px; }
-      @media(max-width:900px) { .page { padding:20px 13px 30px; } .create,.detail-grid { grid-template-columns:1fr; } .create h2 { grid-column:auto; } .actions,.owner-actions { flex-wrap:wrap; } }
+      @media(max-width:900px) { .page { padding:20px 13px 30px; } .create,.edit,.detail-grid { grid-template-columns:1fr; } .create h2,.edit h2 { grid-column:auto; } .actions,.owner-actions { flex-wrap:wrap; } }
     `],
 })
 export class TenantManagementComponent implements OnInit {
@@ -140,6 +153,16 @@ export class TenantManagementComponent implements OnInit {
     selectedTenant: TenantRecord | null = null;
     temporaryPassword: string | null = null;
     saving = false;
+    editingTenant: TenantRecord | null = null;
+    editMaxUsers = 0;
+    editMaxAssets = 0;
+    editMaxTickets = 0;
+
+    get editLimitsValid(): boolean {
+        return Number.isInteger(this.editMaxUsers) && this.editMaxUsers > 0
+            && Number.isInteger(this.editMaxAssets) && this.editMaxAssets > 0
+            && Number.isInteger(this.editMaxTickets) && this.editMaxTickets > 0;
+    }
 
     ngOnInit(): void { this.load(); }
 
@@ -215,6 +238,45 @@ export class TenantManagementComponent implements OnInit {
                 this.changeDetector.markForCheck();
             },
         });
+    }
+
+    editLimits(tenant: TenantRecord): void {
+        this.error = '';
+        this.notice = '';
+        this.editingTenant = tenant;
+        this.editMaxUsers = tenant.maxUsers;
+        this.editMaxAssets = tenant.maxAssets;
+        this.editMaxTickets = tenant.maxTickets;
+    }
+
+    saveLimits(): void {
+        if (!this.editingTenant || !this.editLimitsValid) return;
+        this.error = '';
+        this.notice = '';
+        this.saving = true;
+        this.workspace.updateTenant(this.editingTenant.id, {
+            maxUsers: this.editMaxUsers,
+            maxAssets: this.editMaxAssets,
+            maxTickets: this.editMaxTickets,
+        }).subscribe({
+            next: updated => {
+                this.tenants = this.tenants.map(item => item.id === updated.id ? updated : item);
+                if (this.selectedTenant?.id === updated.id) this.selectedTenant = updated;
+                this.notice = `Лимиты тенанта «${updated.name}» сохранены.`;
+                this.editingTenant = null;
+                this.saving = false;
+                this.changeDetector.markForCheck();
+            },
+            error: (err: unknown) => {
+                this.error = this.getErrorMessage(err);
+                this.saving = false;
+                this.changeDetector.markForCheck();
+            },
+        });
+    }
+
+    cancelEdit(): void {
+        this.editingTenant = null;
     }
 
     copyTemporaryPassword(): void {

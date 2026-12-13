@@ -461,7 +461,6 @@ export interface TenantRecord {
 
     // Лимиты
     maxUsers: number;
-    maxEngineers: number;
     maxAssets: number;
     maxTickets: number;
 
@@ -473,7 +472,6 @@ export interface TenantRecord {
 
     // Статистика
     currentUserCount: number;
-    currentEngineerCount: number;
     currentAssetCount: number;
     currentTicketCount: number;
     firstAdmin?: TenantAdminContact | null;
@@ -523,7 +521,6 @@ export interface CreateTenantRequest {
 }
 
 export interface UpdateTenantRequest {
-    name?: string;
     maxUsers?: number;
     maxAssets?: number;
     maxTickets?: number;

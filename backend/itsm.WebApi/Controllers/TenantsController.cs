@@ -112,11 +112,19 @@ public class TenantsController : ControllerBase
         }
     }
 
-    /// <summary>Обновить параметры тенанта (лимиты, название).</summary>
+    /// <summary>Обновить лимиты пользователей, активов и заявок тенанта.</summary>
     [HttpPut("{id:int}")]
     [Authorize(Roles = "tenant_admin")]
-    public async Task<IActionResult> UpdateTenant(int id, [FromBody] UpdateTenantRequest request, CancellationToken ct)
+    public async Task<IActionResult> UpdateTenant(
+        int id,
+        [FromBody] UpdateTenantRequest request,
+        [FromServices] IValidator<UpdateTenantRequest> validator,
+        CancellationToken ct)
     {
+        var validation = await validator.ValidateAsync(request, ct);
+        if (!validation.IsValid)
+            return BadRequest(new { message = "Ошибка валидации", errors = validation.ToDictionary() });
+
         try
         {
             var tenant = await _tenantService.UpdateAsync(id, request, ct);

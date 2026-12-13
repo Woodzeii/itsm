@@ -33,7 +33,6 @@ public class TenantService : ITenantService
     private const string AdminRoleCode = "admin";
     private const string TenantOwnerRoleCode = "tenant_owner";
     private const string TenantAdminRoleCode = "tenant_admin";
-    private const string AgentRoleCode = "agent";
     private readonly ItsmDbContext _db;
     private readonly IPasswordHasher _passwordHasher;
 
@@ -277,9 +276,6 @@ public class TenantService : ITenantService
         if (tenant is null)
             return null;
 
-        if (!string.IsNullOrWhiteSpace(request.Name))
-            tenant.Name = request.Name.Trim();
-
         var userLimitChanged = request.MaxUsers is > 0 && request.MaxUsers.Value != tenant.MaxUsers;
         if (request.MaxUsers.HasValue && request.MaxUsers.Value > 0)
             tenant.MaxUsers = request.MaxUsers.Value;
@@ -514,16 +510,6 @@ public class TenantService : ITenantService
             .Select(group => new { TenantId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
 
-        var engineerCounts = await _db.Users
-            .IgnoreQueryFilters()
-            .Where(user => user.TenantId.HasValue
-                && tenantIds.Contains(user.TenantId.Value)
-                && user.IsActive
-                && user.RoleMappings.Any(mapping => mapping.Role.Code == AgentRoleCode))
-            .GroupBy(user => user.TenantId!.Value)
-            .Select(group => new { TenantId = group.Key, Count = group.Count() })
-            .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
-
         var ticketCounts = await _db.Tickets
             .IgnoreQueryFilters()
             .Where(ticket => tenantIds.Contains(ticket.TenantId))
@@ -568,7 +554,6 @@ public class TenantService : ITenantService
         {
             var dto = ToDto(tenant);
             dto.CurrentUserCount = userCounts.GetValueOrDefault(tenant.Id);
-            dto.CurrentEngineerCount = engineerCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentAssetCount = assetCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentTicketCount = ticketCounts.GetValueOrDefault(tenant.Id);
             dto.FirstAdmin = firstAdministrators.GetValueOrDefault(tenant.Id);
