@@ -4,7 +4,7 @@ import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { TenantRecord, UpdateTenantRequest } from '../../core/workspace/workspace.models';
 import { TenantManagementComponent } from './tenant-management';
 
-describe('TenantManagementComponent quota editing', () => {
+describe('TenantManagementComponent', () => {
     const tenant: TenantRecord = {
         id: 2,
         code: 'demo',
@@ -30,7 +30,16 @@ describe('TenantManagementComponent quota editing', () => {
         ticketsCreatedLast30Days: 4,
         lastActivityAt: '2026-02-02T14:30:00Z',
         ticketStatusCounts: [{ code: 'new', name: 'Открыта', count: 2 }],
-        firstAdmin: null,
+        firstAdmin: {
+            userId: 7,
+            login: 'demo.owner',
+            fullName: 'Demo Owner',
+            email: 'owner@example.test',
+            role: 'tenant_owner',
+            isActive: true,
+            isBlocked: false,
+            isMfaEnabled: false,
+        },
         usersPercentage: 20,
         assetsPercentage: 15,
         ticketsPercentage: 13,
@@ -52,13 +61,37 @@ describe('TenantManagementComponent quota editing', () => {
         fixture.detectChanges();
 
         const text = fixture.nativeElement.textContent as string;
-        expect(text).toContain('Просроченные SLA');
+        expect(text).toContain('Просрочено SLA');
         expect(text).toContain('Неактивные учётные записи');
-        expect(text).toContain('MFA у активных пользователей');
-        expect(text).toContain('Новые заявки за 7 дней');
-        expect(text).toContain('Новые заявки за 30 дней');
+        expect(text).toContain('MFA настроена у активных');
+        expect(text).toContain('Новых заявок за 7 дней');
+        expect(text).toContain('Новых заявок за 30 дней');
         expect(text).toContain('Последняя активность');
         expect(text).toContain('Открыта: 2');
+        expect(text).toContain('Первый администратор / владелец');
+        expect(text).toContain('Скопировать email');
+        expect(text).toContain('Сбросить пароль');
+    });
+
+    it('opens tenant creation in a modal instead of keeping the form on the page', async () => {
+        const workspace = {
+            getTenants: vi.fn().mockReturnValue(of([tenant])),
+        };
+        await TestBed.configureTestingModule({
+            imports: [TenantManagementComponent],
+        }).overrideComponent(TenantManagementComponent, {
+            set: { providers: [{ provide: WorkspaceService, useValue: workspace }] },
+        }).compileComponents();
+
+        const fixture = TestBed.createComponent(TenantManagementComponent);
+        fixture.detectChanges();
+
+        expect(fixture.nativeElement.textContent).not.toContain('Создать тенант и владельца');
+        (fixture.nativeElement.querySelector('.create-trigger') as HTMLButtonElement).click();
+        fixture.detectChanges();
+
+        expect(fixture.nativeElement.textContent).toContain('Создать тенант и владельца');
+        expect(fixture.nativeElement.querySelector('[role="dialog"]')).not.toBeNull();
     });
 
     it('saves only the three supported quotas and refreshes the tenant row', async () => {
