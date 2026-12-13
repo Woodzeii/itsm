@@ -347,6 +347,103 @@ public class TenantServiceTests
     }
 
     [Fact]
+    public async Task GetById_ReturnsTicketUserSecurityAndActivityAggregates()
+    {
+        var (service, db) = Create();
+        var tenant = await service.CreateAsync(new CreateTenantRequest
+        {
+            Name = "Metrics Company",
+            FirstAdminLogin = "metrics.admin",
+            FirstAdminEmail = "metrics@example.test",
+            FirstAdminFullName = "Metrics Administrator",
+            FirstAdminPassword = "Passw0rd1"
+        });
+        var now = DateTimeOffset.UtcNow;
+        var owner = await db.Users.IgnoreQueryFilters()
+            .SingleAsync(user => user.TenantId == tenant.Id);
+        owner.CreatedAt = now.AddDays(-40);
+        db.Users.AddRange(
+            new User
+            {
+                TenantId = tenant.Id,
+                Username = "mfa.user",
+                Email = "mfa@example.test",
+                IsActive = true,
+                IsTwoFactorEnabled = true,
+                LockedUntil = now.AddHours(1),
+                CreatedAt = now.AddDays(-20)
+            },
+            new User
+            {
+                TenantId = tenant.Id,
+                Username = "inactive.user",
+                Email = "inactive@example.test",
+                IsActive = false,
+                Status = UserStatuses.Blocked,
+                CreatedAt = now.AddDays(-3)
+            });
+
+        var statusIds = await db.TicketStatuses.IgnoreQueryFilters()
+            .Where(status => status.TenantId == tenant.Id)
+            .ToDictionaryAsync(status => status.Code!, status => status.Id);
+        var typeId = await db.TicketTypes.IgnoreQueryFilters()
+            .Where(type => type.TenantId == tenant.Id)
+            .Select(type => type.Id)
+            .FirstAsync();
+        db.Tickets.AddRange(
+            new Ticket
+            {
+                TenantId = tenant.Id,
+                Title = "Recent open ticket",
+                TypeId = typeId,
+                StatusId = statusIds["in_progress"],
+                CreatorId = owner.Id,
+                CreatedAt = now.AddDays(-2),
+                UpdatedAt = now.AddMinutes(-1),
+                SlaResolutionDeadline = now.AddHours(-2)
+            },
+            new Ticket
+            {
+                TenantId = tenant.Id,
+                Title = "Closed ticket",
+                TypeId = typeId,
+                StatusId = statusIds["closed"],
+                CreatorId = owner.Id,
+                CreatedAt = now.AddDays(-10),
+                UpdatedAt = now.AddDays(-9)
+            });
+        db.Assets.Add(new Asset
+        {
+            TenantId = tenant.Id,
+            InventoryNumber = "metrics-asset",
+            Name = "Metrics Asset",
+            CreatedAt = now.AddDays(-2)
+        });
+        await db.SaveChangesAsync();
+
+        var result = await service.GetByIdAsync(tenant.Id);
+
+        result.Should().NotBeNull();
+        result!.CurrentUserCount.Should().Be(2);
+        result.InactiveUserCount.Should().Be(1);
+        result.BlockedUserCount.Should().Be(1);
+        result.LockedActiveUserCount.Should().Be(1);
+        result.ActiveUsersWithMfa.Should().Be(1);
+        result.MfaCoveragePercentage.Should().Be(50);
+        result.CurrentTicketCount.Should().Be(2);
+        result.OpenTicketCount.Should().Be(1);
+        result.ClosedTicketCount.Should().Be(1);
+        result.OverdueSlaTicketCount.Should().Be(1);
+        result.TicketsCreatedLast7Days.Should().Be(1);
+        result.TicketsCreatedLast30Days.Should().Be(2);
+        result.LastActivityAt.Should().BeCloseTo(now.AddMinutes(-1), TimeSpan.FromSeconds(1));
+        result.TicketStatusCounts.Should().Contain(status =>
+            status.Code == "in_progress" && status.Count == 1);
+        result.TicketStatusCounts.Should().Contain(status =>
+            status.Code == "closed" && status.Count == 1);
+    }
+
+    [Fact]
     public async Task Update_StartsSevenDayGracePeriodWhenUserLimitIsLoweredBelowCurrentUsage()
     {
         var (service, db) = Create();

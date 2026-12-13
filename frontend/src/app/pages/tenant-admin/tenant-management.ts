@@ -37,6 +37,38 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
             <p><strong>Активы</strong>{{ selectedTenant.currentAssetCount }} / {{ selectedTenant.maxAssets }}</p>
             <p><strong>Заявки</strong>{{ selectedTenant.currentTicketCount }} / {{ selectedTenant.maxTickets }}</p>
           </div>
+          <section class="detail-metrics">
+            <h3>Заявки и SLA</h3>
+            <div class="detail-grid">
+              <p><strong>Открытые</strong>{{ selectedTenant.openTicketCount }}</p>
+              <p><strong>Закрытые</strong>{{ selectedTenant.closedTicketCount }}</p>
+              <p><strong>Просроченные SLA</strong>{{ selectedTenant.overdueSlaTicketCount }}</p>
+            </div>
+            <p class="status-breakdown"><strong>По статусам</strong>
+              @for (status of selectedTenant.ticketStatusCounts; track status.code) {
+                <span>{{ status.name }}: {{ status.count }}</span>
+              } @empty {
+                <span>Нет заявок</span>
+              }
+            </p>
+          </section>
+          <section class="detail-metrics">
+            <h3>Пользователи и безопасность</h3>
+            <div class="detail-grid">
+              <p><strong>Неактивные учётные записи</strong>{{ selectedTenant.inactiveUserCount }}</p>
+              <p><strong>Со статусом «Заблокирован»</strong>{{ selectedTenant.blockedUserCount }}</p>
+              <p><strong>Активные учётные записи заблокированы</strong>{{ selectedTenant.lockedActiveUserCount }}</p>
+              <p><strong>MFA у активных пользователей</strong>{{ selectedTenant.activeUsersWithMfa }} / {{ selectedTenant.currentUserCount }} ({{ selectedTenant.mfaCoveragePercentage | number:'1.0-1' }}%)</p>
+            </div>
+          </section>
+          <section class="detail-metrics">
+            <h3>Активность</h3>
+            <div class="detail-grid">
+              <p><strong>Новые заявки за 7 дней</strong>{{ selectedTenant.ticketsCreatedLast7Days }}</p>
+              <p><strong>Новые заявки за 30 дней</strong>{{ selectedTenant.ticketsCreatedLast30Days }}</p>
+              <p><strong>Последняя активность</strong>{{ selectedTenant.lastActivityAt ? (selectedTenant.lastActivityAt | date:'dd.MM.yyyy, HH:mm') : '—' }}</p>
+            </div>
+          </section>
           @if (selectedTenant.firstAdmin) {
             <div class="owner-actions">
               <button class="quiet" type="button" (click)="resetOwnerPassword(selectedTenant)" [disabled]="saving">Сбросить пароль</button>
@@ -121,7 +153,7 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       .create,.detail { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:12px; margin:20px 0 14px; padding:16px; }
       .create h2 { grid-column:1/-1; margin:0; font-size:13px; } label { display:grid; gap:5px; color:#657181; font-size:10px; }
       .edit { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:12px; margin:20px 0 14px; padding:16px; } .edit h2 { grid-column:1/-1; margin:0; font-size:13px; }
-      .detail { grid-template-columns:1fr; align-items:stretch; } .detail header { display:flex; justify-content:space-between; align-items:center; } .detail h2,.detail p { margin:0; } .detail header p { color:#8993a1; font-size:10px; } .detail-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; } .detail-grid p { display:grid; gap:4px; color:#536173; font-size:11px; } .detail-grid strong { color:#8993a1; font-size:9px; text-transform:uppercase; } .detail-grid small { overflow-wrap:anywhere; } .owner-actions { display:flex; gap:8px; }
+      .detail { grid-template-columns:1fr; align-items:stretch; } .detail header { display:flex; justify-content:space-between; align-items:center; } .detail h2,.detail p { margin:0; } .detail header p { color:#8993a1; font-size:10px; } .detail-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; } .detail-grid p { display:grid; gap:4px; color:#536173; font-size:11px; } .detail-grid strong { color:#8993a1; font-size:9px; text-transform:uppercase; } .detail-grid small { overflow-wrap:anywhere; } .detail-metrics { display:grid; gap:10px; padding-top:12px; border-top:1px solid #edf0f4; } .detail-metrics h3 { margin:0; color:#536173; font-size:11px; } .status-breakdown { display:flex; flex-wrap:wrap; gap:8px 14px; color:#536173; font-size:10px; } .status-breakdown strong { color:#8993a1; font-size:9px; text-transform:uppercase; } .owner-actions { display:flex; gap:8px; }
       input { min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; font:inherit; font-size:11px; }
       .primary,.quiet,.danger { min-height:34px; padding:0 10px; border:0; border-radius:4px; cursor:pointer; font:inherit; font-size:9px; font-weight:650; white-space:nowrap; }
       .primary { background:#2563eb; color:#fff; } .quiet { border:1px solid #dfe4ea; background:#fff; color:#536173; } .danger { background:#fff0ef; color:#ae4545; }

@@ -30,6 +30,7 @@ public interface ITenantService
 public class TenantService : ITenantService
 {
     private static readonly TimeSpan UserLimitGracePeriod = TimeSpan.FromDays(7);
+    private static readonly string[] ClosedTicketStatusCodes = ["closed", "resolved"];
     private const string AdminRoleCode = "admin";
     private const string TenantOwnerRoleCode = "tenant_owner";
     private const string TenantAdminRoleCode = "tenant_admin";
@@ -496,6 +497,10 @@ public class TenantService : ITenantService
         if (tenantIds.Length == 0)
             return new List<TenantDto>();
 
+        var now = DateTimeOffset.UtcNow;
+        var ticketsCreatedLast7DaysSince = now.AddDays(-7);
+        var ticketsCreatedLast30DaysSince = now.AddDays(-30);
+
         var userCounts = await _db.Users
             .IgnoreQueryFilters()
             .Where(user => user.TenantId.HasValue && tenantIds.Contains(user.TenantId.Value) && user.IsActive)
@@ -513,6 +518,98 @@ public class TenantService : ITenantService
         var ticketCounts = await _db.Tickets
             .IgnoreQueryFilters()
             .Where(ticket => tenantIds.Contains(ticket.TenantId))
+            .GroupBy(ticket => ticket.TenantId)
+            .Select(group => new { TenantId = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
+
+        var userSecurity = await _db.Users
+            .IgnoreQueryFilters()
+            .Where(user => user.TenantId.HasValue && tenantIds.Contains(user.TenantId.Value))
+            .GroupBy(user => user.TenantId!.Value)
+            .Select(group => new
+            {
+                TenantId = group.Key,
+                InactiveUserCount = group.Count(user => !user.IsActive),
+                BlockedUserCount = group.Count(user => user.Status == UserStatuses.Blocked),
+                LockedActiveUserCount = group.Count(user => user.IsActive && user.LockedUntil > now),
+                ActiveUsersWithMfa = group.Count(user => user.IsActive && user.IsTwoFactorEnabled),
+                LastUserCreatedAt = group.Max(user => (DateTimeOffset?)user.CreatedAt)
+            })
+            .ToDictionaryAsync(group => group.TenantId, ct);
+
+        var assetActivity = await _db.Assets
+            .IgnoreQueryFilters()
+            .Where(asset => tenantIds.Contains(asset.TenantId))
+            .GroupBy(asset => asset.TenantId)
+            .Select(group => new
+            {
+                TenantId = group.Key,
+                LastAssetCreatedAt = group.Max(asset => (DateTimeOffset?)asset.CreatedAt)
+            })
+            .ToDictionaryAsync(group => group.TenantId, ct);
+
+        var ticketStatusCounts = await _db.Tickets
+            .IgnoreQueryFilters()
+            .Where(ticket => tenantIds.Contains(ticket.TenantId))
+            .GroupBy(ticket => new
+            {
+                ticket.TenantId,
+                ticket.Status.Code,
+                ticket.Status.Name,
+                ticket.Status.SortOrder
+            })
+            .Select(group => new
+            {
+                group.Key.TenantId,
+                group.Key.Code,
+                group.Key.Name,
+                group.Key.SortOrder,
+                Count = group.Count()
+            })
+            .OrderBy(item => item.SortOrder)
+            .ThenBy(item => item.Name)
+            .ToListAsync(ct);
+
+        var ticketActivity = await _db.Tickets
+            .IgnoreQueryFilters()
+            .Where(ticket => tenantIds.Contains(ticket.TenantId))
+            .GroupBy(ticket => ticket.TenantId)
+            .Select(group => new
+            {
+                TenantId = group.Key,
+                LastTicketUpdatedAt = group.Max(ticket => (DateTimeOffset?)ticket.UpdatedAt),
+                TicketsCreatedLast7Days = group.Count(ticket =>
+                    ticket.CreatedAt >= ticketsCreatedLast7DaysSince && ticket.CreatedAt <= now),
+                TicketsCreatedLast30Days = group.Count(ticket =>
+                    ticket.CreatedAt >= ticketsCreatedLast30DaysSince && ticket.CreatedAt <= now)
+            })
+            .ToDictionaryAsync(group => group.TenantId, ct);
+
+        var overdueTicketCounts = await _db.Tickets
+            .IgnoreQueryFilters()
+            .Where(ticket => tenantIds.Contains(ticket.TenantId)
+                && !ClosedTicketStatusCodes.Contains(ticket.Status.Code!)
+                && (ticket.SlaReactionBreachedAt != null
+                    || ticket.SlaResolutionBreachedAt != null
+                    || (ticket.ActualReactionTime != null
+                        && ticket.SlaReactionDeadline != null
+                        && ticket.ActualReactionTime > ticket.SlaReactionDeadline)
+                    || (ticket.ActualResolutionTime != null
+                        && ticket.SlaResolutionDeadline != null
+                        && ticket.ActualResolutionTime > ticket.SlaResolutionDeadline)
+                    || (ticket.SlaReactionElapsedMinutes != null
+                        && ticket.SlaReactionTimeMinutes != null
+                        && ticket.SlaReactionElapsedMinutes > ticket.SlaReactionTimeMinutes)
+                    || (ticket.SlaResolutionElapsedMinutes != null
+                        && ticket.SlaResolutionTimeMinutes != null
+                        && ticket.SlaResolutionElapsedMinutes > ticket.SlaResolutionTimeMinutes)
+                    || (!ticket.IsSlaPaused
+                        && ((ticket.ActualReactionTime == null && ticket.SlaReactionDeadline <= now)
+                            || (ticket.ActualResolutionTime == null && ticket.SlaResolutionDeadline <= now)))
+                    || (ticket.IsSlaPaused
+                        && ticket.SlaPausedAt != null
+                        && ((ticket.ActualReactionTime == null && ticket.SlaReactionDeadline <= ticket.SlaPausedAt)
+                            || (ticket.ActualResolutionTime == null && ticket.SlaResolutionDeadline <= ticket.SlaPausedAt)))))
             .GroupBy(ticket => ticket.TenantId)
             .Select(group => new { TenantId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
@@ -556,6 +653,34 @@ public class TenantService : ITenantService
             dto.CurrentUserCount = userCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentAssetCount = assetCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentTicketCount = ticketCounts.GetValueOrDefault(tenant.Id);
+            var tenantTicketStatuses = ticketStatusCounts
+                .Where(item => item.TenantId == tenant.Id)
+                .ToArray();
+            dto.TicketStatusCounts = tenantTicketStatuses
+                .Select(item => new TenantTicketStatusCountDto(item.Code ?? string.Empty, item.Name, item.Count))
+                .ToList();
+            dto.OpenTicketCount = tenantTicketStatuses
+                .Where(item => !ClosedTicketStatusCodes.Contains(item.Code ?? string.Empty))
+                .Sum(item => item.Count);
+            dto.ClosedTicketCount = tenantTicketStatuses
+                .Where(item => ClosedTicketStatusCodes.Contains(item.Code ?? string.Empty))
+                .Sum(item => item.Count);
+            dto.OverdueSlaTicketCount = overdueTicketCounts.GetValueOrDefault(tenant.Id);
+            var security = userSecurity.GetValueOrDefault(tenant.Id);
+            dto.InactiveUserCount = security?.InactiveUserCount ?? 0;
+            dto.BlockedUserCount = security?.BlockedUserCount ?? 0;
+            dto.LockedActiveUserCount = security?.LockedActiveUserCount ?? 0;
+            dto.ActiveUsersWithMfa = security?.ActiveUsersWithMfa ?? 0;
+            var activity = ticketActivity.GetValueOrDefault(tenant.Id);
+            dto.TicketsCreatedLast7Days = activity?.TicketsCreatedLast7Days ?? 0;
+            dto.TicketsCreatedLast30Days = activity?.TicketsCreatedLast30Days ?? 0;
+            var activityDates = new[]
+            {
+                activity?.LastTicketUpdatedAt,
+                assetActivity.GetValueOrDefault(tenant.Id)?.LastAssetCreatedAt,
+                security?.LastUserCreatedAt
+            };
+            dto.LastActivityAt = activityDates.Max();
             dto.FirstAdmin = firstAdministrators.GetValueOrDefault(tenant.Id);
             return dto;
         }).ToList();

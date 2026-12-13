@@ -474,12 +474,30 @@ export interface TenantRecord {
     currentUserCount: number;
     currentAssetCount: number;
     currentTicketCount: number;
+    inactiveUserCount: number;
+    blockedUserCount: number;
+    lockedActiveUserCount: number;
+    activeUsersWithMfa: number;
+    mfaCoveragePercentage: number;
+    openTicketCount: number;
+    closedTicketCount: number;
+    overdueSlaTicketCount: number;
+    ticketsCreatedLast7Days: number;
+    ticketsCreatedLast30Days: number;
+    lastActivityAt: string | null;
+    ticketStatusCounts: TenantTicketStatusCount[];
     firstAdmin?: TenantAdminContact | null;
 
     // Вычисляемые проценты
     usersPercentage: number;
     assetsPercentage: number;
     ticketsPercentage: number;
+}
+
+export interface TenantTicketStatusCount {
+    code: string;
+    name: string;
+    count: number;
 }
 
 export interface TenantAdminContact {
