@@ -18,6 +18,8 @@ const ROLES_KEY = 'itsm_user_roles';
 const ACTIVE_ROLE_KEY = 'itsm_active_role';
 const LOGIN_KEY = 'itsm_login';
 const TENANT_ID_KEY = 'itsm_tenant_id';
+const MUST_CHANGE_PASSWORD_KEY = 'itsm_must_change_password';
+const DEPLOYMENT_MODE_KEY = 'itsm_deployment_mode';
 
 export type UserRole = 'admin' | 'tenant_owner' | 'agent' | 'manager' | 'portal_user' | 'tenant_admin';
 
@@ -85,12 +87,15 @@ export class AuthService {
                     localStorage.setItem(ACTIVE_ROLE_KEY, res.activeRole);
                     localStorage.setItem(ROLE_KEY, res.activeRole);
                 }
+                localStorage.setItem(MUST_CHANGE_PASSWORD_KEY, String(res.mustChangePassword));
             }),
         );
     }
 
     private saveSession(session: SessionResponse): void {
         localStorage.setItem(ROLES_KEY, JSON.stringify(session.roles));
+        localStorage.setItem(MUST_CHANGE_PASSWORD_KEY, String(session.mustChangePassword));
+        localStorage.setItem(DEPLOYMENT_MODE_KEY, session.deploymentMode);
 
         const role = session.activeRole ?? session.roles[0] ?? null;
         if (role) {
@@ -269,7 +274,7 @@ export class AuthService {
             case 'tenant_owner':
                 return '/admin';
             case 'tenant_admin':
-                return '/admin/tenants';
+                return this.isOnPremiseDeployment() ? '/dashboard' : '/admin/tenants';
             case 'portal_user':
                 return '/portal';
             case 'agent':
@@ -305,11 +310,19 @@ export class AuthService {
     }
 
     isTenantAdmin(): boolean {
-        return this.getRole() === 'tenant_admin';
+        return this.getRole() === 'tenant_admin' && !this.isOnPremiseDeployment();
     }
 
     isTenantOwner(): boolean {
         return this.getRole() === 'tenant_owner';
+    }
+
+    mustChangePassword(): boolean {
+        return localStorage.getItem(MUST_CHANGE_PASSWORD_KEY) === 'true';
+    }
+
+    isOnPremiseDeployment(): boolean {
+        return localStorage.getItem(DEPLOYMENT_MODE_KEY) === 'OnPremise';
     }
 
     logout(): void {
@@ -320,5 +333,7 @@ export class AuthService {
         localStorage.removeItem(ACTIVE_ROLE_KEY);
         localStorage.removeItem(LOGIN_KEY);
         localStorage.removeItem(TENANT_ID_KEY);
+        localStorage.removeItem(MUST_CHANGE_PASSWORD_KEY);
+        localStorage.removeItem(DEPLOYMENT_MODE_KEY);
     }
 }

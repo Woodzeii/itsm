@@ -45,6 +45,7 @@ import {
     Ticket,
     TicketType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     TenantAdminCreationPolicy,
     CreateUserRequest,
     SystemRoleOption,
@@ -604,6 +605,13 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     }
     getTenants() { return this.http.get<TenantRecord[]>(`${this.baseUrl}/tenants`); }
     getTenant(tenantId: number) { return this.http.get<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}`); }
+    resetTenantOwnerPassword(tenantId: number) {
+        return this.http.post<ResetTenantOwnerPasswordResponse>(
+            `${this.baseUrl}/tenants/${tenantId}/owner/reset-password`, {});
+    }
+    resetTenantOwnerMfa(tenantId: number) {
+        return this.http.post<{ message: string }>(`${this.baseUrl}/tenants/${tenantId}/owner/reset-mfa`, {});
+    }
     createTenant(request: CreateTenantRequest) { return this.http.post<TenantRecord>(`${this.baseUrl}/tenants`, request); }
     updateTenant(tenantId: number, request: UpdateTenantRequest) { return this.http.put<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}`, request); }
     setTenantActive(tenantId: number, isActive: boolean) { return this.http.patch<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}/status`, { isActive }); }

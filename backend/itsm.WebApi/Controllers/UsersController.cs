@@ -1,8 +1,10 @@
 using FluentValidation;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
+using itsm.WebApi.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace itsm.WebApi.Controllers;
 
@@ -12,10 +14,12 @@ namespace itsm.WebApi.Controllers;
 public class UsersController : ControllerBase
 {
     private readonly IUserAdminService _service;
+    private readonly DeploymentOptions _deployment;
 
-    public UsersController(IUserAdminService service)
+    public UsersController(IUserAdminService service, IOptions<DeploymentOptions> deployment)
     {
         _service = service;
+        _deployment = deployment.Value;
     }
 
     [HttpGet]
@@ -31,7 +35,12 @@ public class UsersController : ControllerBase
 
     [HttpGet("roles")]
     public async Task<IActionResult> GetRoles(CancellationToken ct)
-        => Ok(await _service.GetRolesAsync(ct));
+    {
+        var roles = await _service.GetRolesAsync(ct);
+        return Ok(_deployment.IsOnPremise
+            ? roles.Where(role => !string.Equals(role.Code, "tenant_admin", StringComparison.OrdinalIgnoreCase))
+            : roles);
+    }
 
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetById(int id, CancellationToken ct)
@@ -48,6 +57,8 @@ public class UsersController : ControllerBase
     {
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid) return ValidationError(validation);
+        if (await AssignsTenantAdminRole(request.RoleIds, null, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Роль tenant_admin недоступна в On-Premise." });
 
         return await Run(async () =>
         {
@@ -65,6 +76,8 @@ public class UsersController : ControllerBase
     {
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid) return ValidationError(validation);
+        if (await AssignsTenantAdminRole(request.RoleIds, null, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Роль tenant_admin недоступна в On-Premise." });
 
         return await Run(async () => Ok(await _service.UpdateAsync(id, request, ActorId, Ip, ct)));
     }
@@ -90,6 +103,8 @@ public class UsersController : ControllerBase
     {
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid) return ValidationError(validation);
+        if (await AssignsTenantAdminRole(request.RoleIds, request.RoleCodes, ct))
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Роль tenant_admin недоступна в On-Premise." });
 
         return await Run(async () => Ok(await _service.SetRolesAsync(id, request, ActorId, Ip, ct)));
     }
@@ -108,6 +123,22 @@ public class UsersController : ControllerBase
 
     private int ActorId => int.TryParse(User.FindFirst("Id")?.Value, out var id) ? id : 0;
     private string? Ip => HttpContext.Connection.RemoteIpAddress?.ToString();
+
+    private async Task<bool> AssignsTenantAdminRole(
+        IEnumerable<int>? roleIds,
+        IEnumerable<string>? roleCodes,
+        CancellationToken ct)
+    {
+        if (!_deployment.IsOnPremise)
+            return false;
+
+        if (roleCodes?.Any(code => string.Equals(code, "tenant_admin", StringComparison.OrdinalIgnoreCase)) == true)
+            return true;
+
+        var tenantAdminId = (await _service.GetRolesAsync(ct))
+            .FirstOrDefault(role => string.Equals(role.Code, "tenant_admin", StringComparison.OrdinalIgnoreCase))?.Id;
+        return tenantAdminId.HasValue && roleIds?.Contains(tenantAdminId.Value) == true;
+    }
 
     private IActionResult ValidationError(FluentValidation.Results.ValidationResult validation)
         => BadRequest(new { message = "Ошибка валидации", errors = validation.ToDictionary() });

@@ -5,6 +5,7 @@ using itsm.Infrastructure;
 using itsm.Infrastructure.Persistence;
 using itsm.WebApi.Middlewares;
 using itsm.WebApi.HostedServices;
+using itsm.WebApi.Configuration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -31,6 +32,13 @@ try
 
     builder.Services.AddOpenApi();
     builder.Services.AddControllers();
+    builder.Services.AddOptions<DeploymentOptions>()
+        .Bind(builder.Configuration)
+        .Validate(options =>
+            string.Equals(options.DeploymentMode, DeploymentOptions.SaaS, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(options.DeploymentMode, DeploymentOptions.OnPremise, StringComparison.OrdinalIgnoreCase),
+            "DeploymentMode must be SaaS or OnPremise.")
+        .ValidateOnStart();
 
     var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]
     ?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -110,6 +118,17 @@ try
         }
     }
 
+    var deployment = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<DeploymentOptions>>().Value;
+    if (deployment.IsOnPremise && !app.Environment.IsEnvironment("Testing"))
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
+        var tenantCount = db.Tenants.IgnoreQueryFilters().Count();
+        if (tenantCount != 1)
+            throw new InvalidOperationException(
+                $"OnPremise mode requires exactly one tenant, but {tenantCount} were found.");
+    }
+
 
     
 
@@ -129,6 +148,8 @@ try
 
     app.UseHttpsRedirection();
     app.UseAuthentication();
+    app.UseMiddleware<ForcedPasswordChangeMiddleware>();
+    app.UseMiddleware<TenantManagementModeMiddleware>();
     
     // Middleware для установки текущего TenantId из JWT или заголовка
     app.UseTenantIdMiddleware();

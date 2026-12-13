@@ -461,9 +461,9 @@ export interface TenantRecord {
 
     // Лимиты
     maxUsers: number;
+    maxEngineers: number;
     maxAssets: number;
     maxTickets: number;
-    maxStorageBytes: number;
 
     // Блокировки
     isBlocked: boolean;
@@ -473,16 +473,15 @@ export interface TenantRecord {
 
     // Статистика
     currentUserCount: number;
+    currentEngineerCount: number;
     currentAssetCount: number;
     currentTicketCount: number;
-    currentStorageBytes: number;
     firstAdmin?: TenantAdminContact | null;
 
     // Вычисляемые проценты
     usersPercentage: number;
     assetsPercentage: number;
     ticketsPercentage: number;
-    storagePercentage: number;
 }
 
 export interface TenantAdminContact {
@@ -491,6 +490,15 @@ export interface TenantAdminContact {
     fullName: string;
     email: string;
     role: string;
+    isActive: boolean;
+    isBlocked: boolean;
+    isMfaEnabled: boolean;
+}
+
+export interface ResetTenantOwnerPasswordResponse {
+    tenantId: number;
+    ownerUserId: number;
+    temporaryPassword: string;
 }
 
 export interface TenantUserQuota {
@@ -512,7 +520,6 @@ export interface CreateTenantRequest {
     maxUsers?: number;
     maxAssets?: number;
     maxTickets?: number;
-    maxStorageBytes?: number;
 }
 
 export interface UpdateTenantRequest {
@@ -520,7 +527,6 @@ export interface UpdateTenantRequest {
     maxUsers?: number;
     maxAssets?: number;
     maxTickets?: number;
-    maxStorageBytes?: number;
 }
 
 export interface UpdateTenantStatusRequest {

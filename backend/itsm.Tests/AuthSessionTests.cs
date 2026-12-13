@@ -8,6 +8,7 @@ using FluentAssertions;
 using itsm.Application.Common.Models;
 using itsm.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace itsm.Tests;
@@ -144,6 +145,36 @@ public class AuthSessionTests
         (await client.GetAsync("/api/tenants")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.GetAsync("/api/tenants/1")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.GetAsync("/api/tenants/999999")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task OnPremise_HidesTenantAdminAndBlocksTenantManagementApis()
+    {
+        await ResetTotpAsync("admin");
+        await ResetTotpAsync("tenant.admin");
+
+        var client = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DeploymentMode"] = "OnPremise"
+                }))).CreateClient();
+
+        var adminToken = await LoginAsync(client, "admin", "admin123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        var sessionResponse = await client.GetAsync("/api/auth/session");
+        var session = await sessionResponse.Content.ReadFromJsonAsync<SessionResponse>();
+        session!.DeploymentMode.Should().Be("OnPremise");
+        session.Roles.Should().NotContain("tenant_admin");
+        (await client.GetAsync("/api/tenants")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var roles = await client.GetFromJsonAsync<List<RoleSummaryDto>>("/api/users/roles");
+        roles.Should().NotContain(role => role.Code == "tenant_admin");
+
+        var saasClient = _factory.CreateClient();
+        var tenantAdminToken = await LoginAsync(saasClient, "tenant.admin", "admin123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tenantAdminToken);
+        (await client.GetAsync("/api/dashboard/overview")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

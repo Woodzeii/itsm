@@ -232,6 +232,11 @@ export class RoleSelectComponent implements OnInit {
                 this.session = session;
                 this.loading = false;
 
+                if (session.mustChangePassword) {
+                    this.router.navigateByUrl('/change-password');
+                    return;
+                }
+
                 if (!session.requiresRoleSelection && !this.switchMode) {
                     this.router.navigateByUrl(
                         this.auth.homeUrlForRole(session.activeRole ?? session.roles[0]),

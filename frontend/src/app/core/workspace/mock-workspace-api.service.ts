@@ -45,6 +45,7 @@ import {
     Ticket,
     TicketType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     SystemRoleOption,
     UserRecord,
 } from './workspace.models';
@@ -101,17 +102,19 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
     private readonly auth = inject(AuthService);
     private tenants: TenantRecord[] = [
-        { 
+        {
             id: 1, code: 'nocode', name: 'Nocode', isActive: true, createdAt: '2026-01-15T10:00:00Z',
-            maxUsers: 50, maxAssets: 500, maxTickets: 5000, maxStorageBytes: 5_368_709_120,
-            isBlocked: false, currentUserCount: 12, currentAssetCount: 120, currentTicketCount: 1250, currentStorageBytes: 1_073_741_824,
-            usersPercentage: 24, assetsPercentage: 24, ticketsPercentage: 25, storagePercentage: 20
+            maxUsers: 50, maxEngineers: 5, maxAssets: 500, maxTickets: 5000,
+            isBlocked: false, currentUserCount: 12, currentEngineerCount: 2, currentAssetCount: 120, currentTicketCount: 1250,
+            firstAdmin: { userId: 1, login: 'owner.nocode', fullName: 'Владелец Nocode', email: 'owner@nocode.local', role: 'tenant_owner', isActive: true, isBlocked: false, isMfaEnabled: true },
+            usersPercentage: 24, assetsPercentage: 24, ticketsPercentage: 25
         },
-        { 
+        {
             id: 2, code: 'demo', name: 'Демонстрационный тенант', isActive: true, createdAt: '2026-02-01T14:30:00Z',
-            maxUsers: 100, maxAssets: 1000, maxTickets: 10000, maxStorageBytes: 10_737_418_240,
-            isBlocked: false, currentUserCount: 25, currentAssetCount: 300, currentTicketCount: 2500, currentStorageBytes: 2_147_483_648,
-            usersPercentage: 25, assetsPercentage: 30, ticketsPercentage: 25, storagePercentage: 20
+            maxUsers: 100, maxEngineers: 5, maxAssets: 1000, maxTickets: 10000,
+            isBlocked: false, currentUserCount: 25, currentEngineerCount: 3, currentAssetCount: 300, currentTicketCount: 2500,
+            firstAdmin: { userId: 2, login: 'owner.demo', fullName: 'Владелец Demo', email: 'owner@demo.local', role: 'tenant_owner', isActive: true, isBlocked: false, isMfaEnabled: false },
+            usersPercentage: 25, assetsPercentage: 30, ticketsPercentage: 25
         },
     ];
 
@@ -780,6 +783,21 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         return of({ ...tenant });
     }
 
+    resetTenantOwnerPassword(tenantId: number): Observable<ResetTenantOwnerPasswordResponse> {
+        if (this.settings.tenantMode !== 'saas') return this.fail('Управление тенантами доступно только в SaaS-поставке.');
+        const tenant = this.tenants.find(item => item.id === tenantId);
+        if (!tenant?.firstAdmin) return this.fail('Владелец тенанта не найден.');
+        return of({ tenantId, ownerUserId: tenant.firstAdmin.userId, temporaryPassword: 'Mock-Temporary-Password-9!' });
+    }
+
+    resetTenantOwnerMfa(tenantId: number): Observable<{ message: string }> {
+        if (this.settings.tenantMode !== 'saas') return this.fail('Управление тенантами доступно только в SaaS-поставке.');
+        const tenant = this.tenants.find(item => item.id === tenantId);
+        if (!tenant?.firstAdmin) return this.fail('Владелец тенанта не найден.');
+        tenant.firstAdmin = { ...tenant.firstAdmin, isMfaEnabled: false };
+        return of({ message: 'MFA владельца сброшена.' });
+    }
+
     createTenant(request: CreateTenantRequest): Observable<TenantRecord> {
         if (this.settings.tenantMode !== 'saas') return this.fail('Управление тенантами доступно только в SaaS-поставке.');
         const name = request.name.trim();
@@ -792,18 +810,27 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             isActive: true,
             createdAt: new Date().toISOString(),
             maxUsers: request.maxUsers ?? 100,
+            maxEngineers: 5,
             maxAssets: request.maxAssets ?? 1000,
             maxTickets: request.maxTickets ?? 10000,
-            maxStorageBytes: request.maxStorageBytes ?? 10_737_418_240,
             isBlocked: false,
             currentUserCount: 0,
+            currentEngineerCount: 0,
             currentAssetCount: 0,
             currentTicketCount: 0,
-            currentStorageBytes: 0,
             usersPercentage: 0,
             assetsPercentage: 0,
             ticketsPercentage: 0,
-            storagePercentage: 0,
+            firstAdmin: {
+                userId: 0,
+                login: request.firstAdminLogin,
+                fullName: request.firstAdminFullName,
+                email: request.firstAdminEmail,
+                role: 'tenant_owner',
+                isActive: true,
+                isBlocked: false,
+                isMfaEnabled: false,
+            },
         };
         this.tenants.unshift(tenant);
         return of({ ...tenant });
@@ -818,13 +845,11 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         if (request.maxUsers) tenant.maxUsers = request.maxUsers;
         if (request.maxAssets) tenant.maxAssets = request.maxAssets;
         if (request.maxTickets) tenant.maxTickets = request.maxTickets;
-        if (request.maxStorageBytes) tenant.maxStorageBytes = request.maxStorageBytes;
         
         // Пересчитываем проценты
         tenant.usersPercentage = tenant.maxUsers > 0 ? (tenant.currentUserCount / tenant.maxUsers) * 100 : 0;
         tenant.assetsPercentage = tenant.maxAssets > 0 ? (tenant.currentAssetCount / tenant.maxAssets) * 100 : 0;
         tenant.ticketsPercentage = tenant.maxTickets > 0 ? (tenant.currentTicketCount / tenant.maxTickets) * 100 : 0;
-        tenant.storagePercentage = tenant.maxStorageBytes > 0 ? (tenant.currentStorageBytes / tenant.maxStorageBytes) * 100 : 0;
         
         return of({ ...tenant });
     }

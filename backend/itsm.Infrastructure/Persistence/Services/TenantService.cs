@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
@@ -16,6 +17,8 @@ public interface ITenantService
     Task<TenantUserQuotaDto?> GetUserQuotaAsync(int tenantId, CancellationToken ct = default);
     Task<TenantDto> CreateAsync(CreateTenantRequest request, CancellationToken ct = default);
     Task<TenantDto?> UpdateAsync(int tenantId, UpdateTenantRequest request, CancellationToken ct = default);
+    Task<ResetTenantOwnerPasswordResponse?> ResetOwnerPasswordAsync(int tenantId, CancellationToken ct = default);
+    Task<bool> ResetOwnerMfaAsync(int tenantId, CancellationToken ct = default);
     Task<TenantSettingsDto?> UpdateSettingsAsync(int tenantId, UpdateTenantSettingsRequest request, CancellationToken ct = default);
     Task<TenantDto?> UpdateStatusAsync(int tenantId, bool isActive, CancellationToken ct = default);
     Task<TenantDto?> BlockAsync(int tenantId, BlockTenantRequest request, CancellationToken ct = default);
@@ -30,6 +33,7 @@ public class TenantService : ITenantService
     private const string AdminRoleCode = "admin";
     private const string TenantOwnerRoleCode = "tenant_owner";
     private const string TenantAdminRoleCode = "tenant_admin";
+    private const string AgentRoleCode = "agent";
     private readonly ItsmDbContext _db;
     private readonly IPasswordHasher _passwordHasher;
 
@@ -148,7 +152,6 @@ public class TenantService : ITenantService
             MaxUsers = request.MaxUsers ?? 100,
             MaxAssets = request.MaxAssets ?? 1000,
             MaxTickets = request.MaxTickets ?? 10000,
-            MaxStorageBytes = request.MaxStorageBytes ?? 10_737_418_240, // 10 GB
             IsBlocked = false,
             AllowAdminsCreateAdmins = true,
             CurrentUserCount = 1,
@@ -287,9 +290,6 @@ public class TenantService : ITenantService
         if (request.MaxTickets.HasValue && request.MaxTickets.Value > 0)
             tenant.MaxTickets = request.MaxTickets.Value;
 
-        if (request.MaxStorageBytes.HasValue && request.MaxStorageBytes.Value > 0)
-            tenant.MaxStorageBytes = request.MaxStorageBytes.Value;
-
         var activeUserCount = await _db.Users.IgnoreQueryFilters()
             .CountAsync(user => user.TenantId == tenantId && user.IsActive, ct);
         var now = DateTimeOffset.UtcNow;
@@ -300,6 +300,39 @@ public class TenantService : ITenantService
 
         await _db.SaveChangesAsync(ct);
         return (await GetByIdAsync(tenant.Id, ct))!;
+    }
+
+    public async Task<ResetTenantOwnerPasswordResponse?> ResetOwnerPasswordAsync(
+        int tenantId,
+        CancellationToken ct = default)
+    {
+        var owner = await FindTenantOwnerAsync(tenantId, ct);
+        if (owner is null)
+            return null;
+
+        var temporaryPassword = GenerateTemporaryPassword();
+        owner.PasswordHash = _passwordHasher.Hash(temporaryPassword);
+        owner.PasswordChangedAt = DateTimeOffset.UtcNow;
+        owner.MustChangePassword = true;
+        await _db.SaveChangesAsync(ct);
+
+        return new ResetTenantOwnerPasswordResponse(tenantId, owner.Id, temporaryPassword);
+    }
+
+    public async Task<bool> ResetOwnerMfaAsync(int tenantId, CancellationToken ct = default)
+    {
+        var owner = await FindTenantOwnerAsync(tenantId, ct);
+        if (owner is null)
+            return false;
+
+        owner.TwoFaSecret = null;
+        owner.IsTwoFactorEnabled = false;
+        owner.TwoFactorEnabledAt = null;
+        owner.TwoFactorGraceEndsAt = null;
+        owner.RecoveryCodesJson = null;
+        owner.MustConfigureTwoFactor = true;
+        await _db.SaveChangesAsync(ct);
+        return true;
     }
 
     public async Task<TenantSettingsDto?> UpdateSettingsAsync(int tenantId, UpdateTenantSettingsRequest request, CancellationToken ct = default)
@@ -450,15 +483,13 @@ public class TenantService : ITenantService
         MaxUsers = tenant.MaxUsers,
         MaxAssets = tenant.MaxAssets,
         MaxTickets = tenant.MaxTickets,
-        MaxStorageBytes = tenant.MaxStorageBytes,
         IsBlocked = tenant.IsBlocked,
         BlockReason = tenant.BlockReason,
         BlockedAt = tenant.BlockedAt,
         BlockedUntil = tenant.BlockedUntil,
         CurrentUserCount = tenant.CurrentUserCount,
         CurrentAssetCount = tenant.CurrentAssetCount,
-        CurrentTicketCount = tenant.CurrentTicketCount,
-        CurrentStorageBytes = tenant.CurrentStorageBytes
+        CurrentTicketCount = tenant.CurrentTicketCount
     };
 
     private async Task<List<TenantDto>> ToDtosWithUsageAsync(
@@ -483,19 +514,22 @@ public class TenantService : ITenantService
             .Select(group => new { TenantId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
 
+        var engineerCounts = await _db.Users
+            .IgnoreQueryFilters()
+            .Where(user => user.TenantId.HasValue
+                && tenantIds.Contains(user.TenantId.Value)
+                && user.IsActive
+                && user.RoleMappings.Any(mapping => mapping.Role.Code == AgentRoleCode))
+            .GroupBy(user => user.TenantId!.Value)
+            .Select(group => new { TenantId = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
+
         var ticketCounts = await _db.Tickets
             .IgnoreQueryFilters()
             .Where(ticket => tenantIds.Contains(ticket.TenantId))
             .GroupBy(ticket => ticket.TenantId)
             .Select(group => new { TenantId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
-
-        var storageByTenant = await _db.Attachments
-            .IgnoreQueryFilters()
-            .Where(attachment => tenantIds.Contains(attachment.TicketMessage.Ticket.TenantId))
-            .GroupBy(attachment => attachment.TicketMessage.Ticket.TenantId)
-            .Select(group => new { TenantId = group.Key, Bytes = group.Sum(attachment => attachment.SizeBytes) })
-            .ToDictionaryAsync(group => group.TenantId, group => group.Bytes, ct);
 
         var administrators = await _db.Users
             .IgnoreQueryFilters()
@@ -504,7 +538,8 @@ public class TenantService : ITenantService
                 && user.RoleMappings.Any(mapping =>
                     mapping.Role.Code == AdminRoleCode
                     || mapping.Role.Code == TenantOwnerRoleCode))
-            .OrderBy(user => user.CreatedAt)
+            .OrderBy(user => user.RoleMappings.Any(mapping => mapping.Role.Code == TenantOwnerRoleCode) ? 0 : 1)
+            .ThenBy(user => user.CreatedAt)
             .ThenBy(user => user.Id)
             .Select(user => new
             {
@@ -517,9 +552,12 @@ public class TenantService : ITenantService
                     user.RoleMappings
                         .Where(mapping => mapping.Role.Code == AdminRoleCode
                             || mapping.Role.Code == TenantOwnerRoleCode)
-                        .OrderBy(mapping => mapping.Role.Code)
+                        .OrderBy(mapping => mapping.Role.Code == TenantOwnerRoleCode ? 0 : 1)
                         .Select(mapping => mapping.Role.Code)
-                        .FirstOrDefault() ?? TenantOwnerRoleCode)
+                        .FirstOrDefault() ?? TenantOwnerRoleCode,
+                    user.IsActive,
+                    !user.IsActive || user.Status == UserStatuses.Blocked,
+                    user.IsTwoFactorEnabled)
             })
             .ToListAsync(ct);
         var firstAdministrators = administrators
@@ -530,9 +568,9 @@ public class TenantService : ITenantService
         {
             var dto = ToDto(tenant);
             dto.CurrentUserCount = userCounts.GetValueOrDefault(tenant.Id);
+            dto.CurrentEngineerCount = engineerCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentAssetCount = assetCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentTicketCount = ticketCounts.GetValueOrDefault(tenant.Id);
-            dto.CurrentStorageBytes = storageByTenant.GetValueOrDefault(tenant.Id);
             dto.FirstAdmin = firstAdministrators.GetValueOrDefault(tenant.Id);
             return dto;
         }).ToList();
@@ -546,6 +584,43 @@ public class TenantService : ITenantService
             .Include(user => user.RoleMappings)
             .ThenInclude(mapping => mapping.Role)
             .ToListAsync(ct);
+    }
+
+    private Task<User?> FindTenantOwnerAsync(int tenantId, CancellationToken ct)
+    {
+        return _db.Users
+            .IgnoreQueryFilters()
+            .Where(user => user.TenantId == tenantId
+                && user.RoleMappings.Any(mapping => mapping.Role.Code == TenantOwnerRoleCode))
+            .OrderBy(user => user.CreatedAt)
+            .ThenBy(user => user.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private static string GenerateTemporaryPassword()
+    {
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@$%*-_";
+        const string all = upper + lower + digits + symbols;
+        var password = new[]
+        {
+            upper[RandomNumberGenerator.GetInt32(upper.Length)],
+            lower[RandomNumberGenerator.GetInt32(lower.Length)],
+            digits[RandomNumberGenerator.GetInt32(digits.Length)],
+            symbols[RandomNumberGenerator.GetInt32(symbols.Length)]
+        };
+        var result = new char[24];
+        Array.Copy(password, result, password.Length);
+        for (var index = password.Length; index < result.Length; index++)
+            result[index] = all[RandomNumberGenerator.GetInt32(all.Length)];
+        for (var index = result.Length - 1; index > 0; index--)
+        {
+            var swapIndex = RandomNumberGenerator.GetInt32(index + 1);
+            (result[index], result[swapIndex]) = (result[swapIndex], result[index]);
+        }
+        return new string(result);
     }
 
     private static void SynchronizeUserLimitGrace(Tenant tenant, int activeUserCount, DateTimeOffset now)

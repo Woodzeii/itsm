@@ -106,6 +106,8 @@ export class MockAuthApiService extends AuthApi {
             roles: [...session.roles],
             activeRole: session.activeRole,
             requiresRoleSelection: session.roles.length > 1 && !session.activeRole,
+            mustChangePassword: false,
+            deploymentMode: 'SaaS',
         });
     }
 
@@ -127,7 +129,7 @@ export class MockAuthApiService extends AuthApi {
             activeRole,
         );
 
-        return of({ ...response, activeRole, roles: [...session.roles] });
+        return of({ ...response, activeRole, roles: [...session.roles], mustChangePassword: false });
     }
 
     private createTokenResponse(

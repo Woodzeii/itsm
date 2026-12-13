@@ -23,6 +23,8 @@ public class User
     public int FailedLoginAttempts { get; set; }
     public DateTimeOffset? LockedUntil { get; set; }
     public DateTimeOffset? PasswordChangedAt { get; set; }
+    public bool MustChangePassword { get; set; }
+    public bool MustConfigureTwoFactor { get; set; }
     public bool IsManager { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public User? Manager { get; set; }

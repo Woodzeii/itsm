@@ -554,6 +554,11 @@ export class LoginComponent {
                 this.busy = false;
                 this.cdr.detectChanges();
 
+                if (session.mustChangePassword) {
+                    this.router.navigateByUrl('/change-password');
+                    return;
+                }
+
                 if (session.requiresRoleSelection) {
                     this.router.navigateByUrl('/select-role');
                     return;

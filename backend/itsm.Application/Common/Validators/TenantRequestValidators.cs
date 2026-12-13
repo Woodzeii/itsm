@@ -38,6 +38,5 @@ public class CreateTenantRequestValidator : AbstractValidator<CreateTenantReques
         RuleFor(request => request.MaxUsers).GreaterThan(0).When(request => request.MaxUsers.HasValue);
         RuleFor(request => request.MaxAssets).GreaterThan(0).When(request => request.MaxAssets.HasValue);
         RuleFor(request => request.MaxTickets).GreaterThan(0).When(request => request.MaxTickets.HasValue);
-        RuleFor(request => request.MaxStorageBytes).GreaterThan(0).When(request => request.MaxStorageBytes.HasValue);
     }
 }

@@ -12,7 +12,7 @@ public class TenantDto
     public int MaxUsers { get; set; }
     public int MaxAssets { get; set; }
     public int MaxTickets { get; set; }
-    public long MaxStorageBytes { get; set; }
+    public int MaxEngineers { get; set; } = 5;
 
     // Блокировки
     public bool IsBlocked { get; set; }
@@ -22,16 +22,15 @@ public class TenantDto
 
     // Статистика использования
     public int CurrentUserCount { get; set; }
+    public int CurrentEngineerCount { get; set; }
     public int CurrentAssetCount { get; set; }
     public int CurrentTicketCount { get; set; }
-    public long CurrentStorageBytes { get; set; }
     public TenantAdminContactDto? FirstAdmin { get; set; }
 
     // Вычисляемые свойства для UI
     public decimal UsersPercentage => MaxUsers > 0 ? (decimal)CurrentUserCount / MaxUsers * 100 : 0;
     public decimal AssetsPercentage => MaxAssets > 0 ? (decimal)CurrentAssetCount / MaxAssets * 100 : 0;
     public decimal TicketsPercentage => MaxTickets > 0 ? (decimal)CurrentTicketCount / MaxTickets * 100 : 0;
-    public decimal StoragePercentage => MaxStorageBytes > 0 ? (decimal)CurrentStorageBytes / MaxStorageBytes * 100 : 0;
 }
 
 /// <summary>Контактные данные первого администратора или владельца тенанта.</summary>
@@ -40,7 +39,16 @@ public sealed record TenantAdminContactDto(
     string Login,
     string FullName,
     string Email,
-    string Role);
+    string Role,
+    bool IsActive,
+    bool IsBlocked,
+    bool IsMfaEnabled);
+
+/// <summary>Одноразовый временный пароль для владельца тенанта.</summary>
+public sealed record ResetTenantOwnerPasswordResponse(
+    int TenantId,
+    int OwnerUserId,
+    string TemporaryPassword);
 
 /// <summary>Текущий лимит активных пользователей и срок его применения для тенанта.</summary>
 public sealed record TenantUserQuotaDto(
@@ -62,7 +70,6 @@ public class CreateTenantRequest
     public int? MaxUsers { get; set; }
     public int? MaxAssets { get; set; }
     public int? MaxTickets { get; set; }
-    public long? MaxStorageBytes { get; set; }
 }
 
 public class UpdateTenantRequest
@@ -71,7 +78,6 @@ public class UpdateTenantRequest
     public int? MaxUsers { get; set; }
     public int? MaxAssets { get; set; }
     public int? MaxTickets { get; set; }
-    public long? MaxStorageBytes { get; set; }
 }
 
 public class TenantSettingsDto

@@ -63,6 +63,32 @@ public class TenantsController : ControllerBase
         return Ok(tenant);
     }
 
+    /// <summary>Сбросить пароль владельца, выдав временный пароль только в этом ответе.</summary>
+    [HttpPost("{id:int}/owner/reset-password")]
+    [Authorize(Roles = "tenant_admin")]
+    [ProducesResponseType(typeof(ResetTenantOwnerPasswordResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResetOwnerPassword(int id, CancellationToken ct)
+    {
+        var reset = await _tenantService.ResetOwnerPasswordAsync(id, ct);
+        return reset is null
+            ? NotFound(new { message = "Владелец тенанта не найден" })
+            : Ok(reset);
+    }
+
+    /// <summary>Сбросить MFA владельца и потребовать повторную настройку при следующем входе.</summary>
+    [HttpPost("{id:int}/owner/reset-mfa")]
+    [Authorize(Roles = "tenant_admin")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResetOwnerMfa(int id, CancellationToken ct)
+    {
+        var reset = await _tenantService.ResetOwnerMfaAsync(id, ct);
+        return reset
+            ? Ok(new { message = "MFA владельца сброшена. При следующем входе потребуется повторная настройка." })
+            : NotFound(new { message = "Владелец тенанта не найден" });
+    }
+
     /// <summary>Создать новый тенант с указанными лимитами.</summary>
     [HttpPost]
     [Authorize(Roles = "tenant_admin")]
@@ -132,7 +158,7 @@ public class TenantsController : ControllerBase
 
     /// <summary>Получить настройки указанного тенанта (глобальный администратор).</summary>
     [HttpGet("{id:int}/settings")]
-    [Authorize(Roles = "tenant_admin")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> GetTenantSettings(int id, CancellationToken ct)
     {
         var settings = await _tenantService.GetSettingsAsync(id, ct);
@@ -141,7 +167,7 @@ public class TenantsController : ControllerBase
 
     /// <summary>Изменить настройки указанного тенанта (глобальный администратор).</summary>
     [HttpPut("{id:int}/settings")]
-    [Authorize(Roles = "tenant_admin")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> UpdateTenantSettings(int id, [FromBody] UpdateTenantSettingsRequest request, CancellationToken ct)
     {
         var settings = await _tenantService.UpdateSettingsAsync(id, request, ct);

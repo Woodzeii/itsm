@@ -61,6 +61,59 @@ public class TenantServiceTests
     }
 
     [Fact]
+    public async Task ResetOwnerPassword_GeneratesOneTimePasswordAndRequiresChangeAtNextLogin()
+    {
+        var (service, db) = Create();
+        var tenant = await service.CreateAsync(new CreateTenantRequest
+        {
+            Name = "Example Company",
+            FirstAdminLogin = "company.admin",
+            FirstAdminEmail = "admin@example.test",
+            FirstAdminFullName = "Company Administrator",
+            FirstAdminPassword = "Passw0rd1"
+        });
+
+        var reset = await service.ResetOwnerPasswordAsync(tenant.Id);
+
+        reset.Should().NotBeNull();
+        reset!.TemporaryPassword.Should().HaveLength(24);
+        var owner = await db.Users.IgnoreQueryFilters().SingleAsync(user => user.Id == reset.OwnerUserId);
+        owner.PasswordHash.Should().Be($"hashed:{reset.TemporaryPassword}");
+        owner.PasswordHash.Should().NotBe(reset.TemporaryPassword);
+        owner.MustChangePassword.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResetOwnerMfa_ClearsExistingCredentialsAndRequiresSetupAtNextLogin()
+    {
+        var (service, db) = Create();
+        var tenant = await service.CreateAsync(new CreateTenantRequest
+        {
+            Name = "Example Company",
+            FirstAdminLogin = "company.admin",
+            FirstAdminEmail = "admin@example.test",
+            FirstAdminFullName = "Company Administrator",
+            FirstAdminPassword = "Passw0rd1"
+        });
+        var owner = await db.Users.IgnoreQueryFilters()
+            .SingleAsync(user => user.TenantId == tenant.Id);
+        owner.TwoFaSecret = "old-secret";
+        owner.IsTwoFactorEnabled = true;
+        owner.TwoFactorEnabledAt = DateTimeOffset.UtcNow;
+        owner.RecoveryCodesJson = "[\"hashed-code\"]";
+        await db.SaveChangesAsync();
+
+        var reset = await service.ResetOwnerMfaAsync(tenant.Id);
+
+        reset.Should().BeTrue();
+        owner.TwoFaSecret.Should().BeNull();
+        owner.IsTwoFactorEnabled.Should().BeFalse();
+        owner.TwoFactorEnabledAt.Should().BeNull();
+        owner.RecoveryCodesJson.Should().BeNull();
+        owner.MustConfigureTwoFactor.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Create_SeedsDefaultTicketTypesAndInitialStatusForNewTenant()
     {
         var (service, db) = Create();
@@ -275,13 +328,15 @@ public class TenantServiceTests
         defaultTenantDto.CurrentUserCount.Should().Be(7);
         defaultTenantDto.CurrentAssetCount.Should().Be(1);
         defaultTenantDto.CurrentTicketCount.Should().Be(1);
-        defaultTenantDto.CurrentStorageBytes.Should().Be(123);
         defaultTenantDto.FirstAdmin.Should().Be(new TenantAdminContactDto(
             seededUsers[0].Id,
             seededUsers[0].Username,
             seededUsers[0].FullName,
             seededUsers[0].Email,
-            "tenant_owner"));
+            "tenant_owner",
+            true,
+            false,
+            false));
         tenants.Single(tenant => tenant.Id == secondTenant.Id).CurrentUserCount.Should().Be(1);
 
         var otherTenantDetails = await service.GetByIdAsync(secondTenant.Id);

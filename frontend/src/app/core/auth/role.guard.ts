@@ -9,7 +9,17 @@ export const roleSelectionRequiredGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.mustChangePassword()) return router.parseUrl('/change-password');
     return auth.needsRoleSelection() ? router.parseUrl('/select-role') : true;
+};
+
+export const passwordChangeGuard: CanActivateFn = () => {
+    const auth = inject(AuthService);
+    const router = inject(Router);
+    if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    return auth.mustChangePassword()
+        ? true
+        : router.parseUrl(auth.homeUrlForRole(auth.getActiveRole() ?? auth.getRole()));
 };
 
 /// Защита промежуточного экрана: доступен пока роль не выбрана
@@ -18,6 +28,7 @@ export const selectRoleGuard: CanActivateFn = (route) => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.mustChangePassword()) return router.parseUrl('/change-password');
 
     const isSwitching = route.queryParamMap.get('switch') === '1';
     if (isSwitching) {
@@ -83,6 +94,8 @@ export const tenantAdminAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.mustChangePassword()) return router.parseUrl('/change-password');
+    if (auth.isOnPremiseDeployment()) return router.parseUrl('/dashboard');
     if (!auth.isTenantAdmin()) return router.parseUrl(auth.canRead() ? '/dashboard' : '/portal');
     return true;
 };

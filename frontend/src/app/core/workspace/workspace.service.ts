@@ -22,6 +22,7 @@ import {
     TicketFormDefinition,
     TicketType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     SystemRoleOption,
     UserRecord,
 } from './workspace.models';
@@ -91,6 +92,8 @@ export class WorkspaceService {
     createPortalAccount(request: CreatePortalAccountRequest) { return this.api.createPortalAccount(request); }
     getTenants() { return this.api.getTenants(); }
     getTenant(tenantId: number) { return this.api.getTenant(tenantId); }
+    resetTenantOwnerPassword(tenantId: number) { return this.api.resetTenantOwnerPassword(tenantId); }
+    resetTenantOwnerMfa(tenantId: number) { return this.api.resetTenantOwnerMfa(tenantId); }
     createTenant(request: CreateTenantRequest) { return this.api.createTenant(request); }
     updateTenant(tenantId: number, request: UpdateTenantRequest) { return this.api.updateTenant(tenantId, request); }
     setTenantActive(tenantId: number, isActive: boolean) { return this.api.setTenantActive(tenantId, isActive); }
