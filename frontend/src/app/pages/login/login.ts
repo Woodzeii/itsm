@@ -327,11 +327,10 @@ export class LoginComponent {
         this.auth.login(u, p).subscribe({
             next: (res) => {
                 if (res.accessToken) {
-                    this.busy = false;
                     if (res.twoFactorGraceEndsAt) {
                         localStorage.setItem('itsm-two-factor-grace-end', res.twoFactorGraceEndsAt);
                     }
-                    this.navigateAfterLogin();
+                    this.completeLogin();
                     return;
                 }
                 this.challengeId = res.challengeId;
@@ -554,6 +553,11 @@ export class LoginComponent {
             next: (session) => {
                 this.busy = false;
                 this.cdr.detectChanges();
+
+                if (session.mustChangePassword) {
+                    this.router.navigateByUrl('/change-password');
+                    return;
+                }
 
                 if (session.requiresRoleSelection) {
                     this.router.navigateByUrl('/select-role');

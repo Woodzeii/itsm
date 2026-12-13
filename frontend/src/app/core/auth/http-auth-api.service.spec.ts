@@ -31,6 +31,8 @@ describe('HttpAuthApiService session endpoints', () => {
             roles: ['admin', 'agent'],
             activeRole: null,
             requiresRoleSelection: true,
+            mustChangePassword: false,
+            deploymentMode: 'SaaS',
         };
         let result: SessionResponse | undefined;
 
@@ -51,6 +53,7 @@ describe('HttpAuthApiService session endpoints', () => {
             expiresIn: 3600,
             activeRole: 'admin',
             roles: ['admin', 'agent'],
+            mustChangePassword: false,
         };
         let result: SelectRoleResponse | undefined;
 

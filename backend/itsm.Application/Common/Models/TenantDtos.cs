@@ -12,7 +12,6 @@ public class TenantDto
     public int MaxUsers { get; set; }
     public int MaxAssets { get; set; }
     public int MaxTickets { get; set; }
-    public long MaxStorageBytes { get; set; }
 
     // Блокировки
     public bool IsBlocked { get; set; }
@@ -24,14 +23,47 @@ public class TenantDto
     public int CurrentUserCount { get; set; }
     public int CurrentAssetCount { get; set; }
     public int CurrentTicketCount { get; set; }
-    public long CurrentStorageBytes { get; set; }
+    public int InactiveUserCount { get; set; }
+    public int BlockedUserCount { get; set; }
+    public int LockedActiveUserCount { get; set; }
+    public int ActiveUsersWithMfa { get; set; }
+    public int OpenTicketCount { get; set; }
+    public int ClosedTicketCount { get; set; }
+    public int OverdueSlaTicketCount { get; set; }
+    public int TicketsCreatedLast7Days { get; set; }
+    public int TicketsCreatedLast30Days { get; set; }
+    public DateTimeOffset? LastActivityAt { get; set; }
+    public List<TenantTicketStatusCountDto> TicketStatusCounts { get; set; } = new();
+    public TenantAdminContactDto? FirstAdmin { get; set; }
 
     // Вычисляемые свойства для UI
     public decimal UsersPercentage => MaxUsers > 0 ? (decimal)CurrentUserCount / MaxUsers * 100 : 0;
     public decimal AssetsPercentage => MaxAssets > 0 ? (decimal)CurrentAssetCount / MaxAssets * 100 : 0;
     public decimal TicketsPercentage => MaxTickets > 0 ? (decimal)CurrentTicketCount / MaxTickets * 100 : 0;
-    public decimal StoragePercentage => MaxStorageBytes > 0 ? (decimal)CurrentStorageBytes / MaxStorageBytes * 100 : 0;
+    public decimal MfaCoveragePercentage => CurrentUserCount > 0
+        ? (decimal)ActiveUsersWithMfa / CurrentUserCount * 100
+        : 0;
 }
+
+/// <summary>Количество заявок тенанта в конкретном статусе.</summary>
+public sealed record TenantTicketStatusCountDto(string Code, string Name, int Count);
+
+/// <summary>Контактные данные первого администратора или владельца тенанта.</summary>
+public sealed record TenantAdminContactDto(
+    int UserId,
+    string Login,
+    string FullName,
+    string Email,
+    string Role,
+    bool IsActive,
+    bool IsBlocked,
+    bool IsMfaEnabled);
+
+/// <summary>Одноразовый временный пароль для владельца тенанта.</summary>
+public sealed record ResetTenantOwnerPasswordResponse(
+    int TenantId,
+    int OwnerUserId,
+    string TemporaryPassword);
 
 /// <summary>Текущий лимит активных пользователей и срок его применения для тенанта.</summary>
 public sealed record TenantUserQuotaDto(
@@ -53,16 +85,13 @@ public class CreateTenantRequest
     public int? MaxUsers { get; set; }
     public int? MaxAssets { get; set; }
     public int? MaxTickets { get; set; }
-    public long? MaxStorageBytes { get; set; }
 }
 
 public class UpdateTenantRequest
 {
-    public string? Name { get; set; }
     public int? MaxUsers { get; set; }
     public int? MaxAssets { get; set; }
     public int? MaxTickets { get; set; }
-    public long? MaxStorageBytes { get; set; }
 }
 
 public class TenantSettingsDto

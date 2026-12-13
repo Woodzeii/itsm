@@ -96,8 +96,9 @@ interface NotificationItem {
 
       <div class="main-panel">
         <header class="topbar">
-          <div class="breadcrumb"><span>Рабочее пространство</span><span class="crumb-divider">/</span><strong>Service Desk</strong></div>
+          <div class="breadcrumb"><span>Рабочее пространство</span><span class="crumb-divider">/</span><strong>{{ isTenantAdmin ? 'Управление тенантами' : 'Service Desk' }}</strong></div>
           <div class="top-actions">
+          @if (!isTenantAdmin) {
           <div class="notification-wrapper">
             <button class="icon-button notification-button" type="button" [attr.aria-expanded]="notificationOpen"
               aria-label="Уведомления" (click)="toggleNotifications()">
@@ -120,6 +121,7 @@ interface NotificationItem {
               </section>
             }
           </div>
+          }
           <span class="top-divider"></span>
           <div class="user-profile">
             <button class="profile-trigger" type="button" (click)="toggleProfileMenu()" [attr.aria-expanded]="isProfileMenuOpen" aria-label="Открыть меню пользователя">
@@ -513,8 +515,10 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     this.userTitle = login || this.userRole;
     this.userInitial = (login || this.userRole).charAt(0).toLocaleUpperCase();
     this.scheduleExpiry();
-    this.loadNotifications();
-    this.notificationTimer = setInterval(() => this.loadNotifications(), 45_000);
+    if (!this.isTenantAdmin) {
+      this.loadNotifications();
+      this.notificationTimer = setInterval(() => this.loadNotifications(), 45_000);
+    }
   }
 
   ngOnDestroy(): void {
@@ -533,6 +537,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   loadNotifications(): void {
+    if (this.isTenantAdmin) return;
     this.http.get<NotificationItem[]>(`${this.baseUrl}/notifications?skip=0&take=30`)
       .subscribe({
         next: items => {
@@ -545,6 +550,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   markAllNotificationsRead(): void {
+    if (this.isTenantAdmin) return;
     this.http.post<{ markedRead: number }>(`${this.baseUrl}/notifications/read-all`, {})
       .subscribe({
         next: () => {
@@ -556,6 +562,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   openNotification(notification: NotificationItem): void {
+    if (this.isTenantAdmin) return;
     if (!notification.isRead) {
       this.http.patch<NotificationItem>(
         `${this.baseUrl}/notifications/${notification.id}/read`,

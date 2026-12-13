@@ -61,6 +61,59 @@ public class TenantServiceTests
     }
 
     [Fact]
+    public async Task ResetOwnerPassword_GeneratesOneTimePasswordAndRequiresChangeAtNextLogin()
+    {
+        var (service, db) = Create();
+        var tenant = await service.CreateAsync(new CreateTenantRequest
+        {
+            Name = "Example Company",
+            FirstAdminLogin = "company.admin",
+            FirstAdminEmail = "admin@example.test",
+            FirstAdminFullName = "Company Administrator",
+            FirstAdminPassword = "Passw0rd1"
+        });
+
+        var reset = await service.ResetOwnerPasswordAsync(tenant.Id);
+
+        reset.Should().NotBeNull();
+        reset!.TemporaryPassword.Should().HaveLength(24);
+        var owner = await db.Users.IgnoreQueryFilters().SingleAsync(user => user.Id == reset.OwnerUserId);
+        owner.PasswordHash.Should().Be($"hashed:{reset.TemporaryPassword}");
+        owner.PasswordHash.Should().NotBe(reset.TemporaryPassword);
+        owner.MustChangePassword.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResetOwnerMfa_ClearsExistingCredentialsAndRequiresSetupAtNextLogin()
+    {
+        var (service, db) = Create();
+        var tenant = await service.CreateAsync(new CreateTenantRequest
+        {
+            Name = "Example Company",
+            FirstAdminLogin = "company.admin",
+            FirstAdminEmail = "admin@example.test",
+            FirstAdminFullName = "Company Administrator",
+            FirstAdminPassword = "Passw0rd1"
+        });
+        var owner = await db.Users.IgnoreQueryFilters()
+            .SingleAsync(user => user.TenantId == tenant.Id);
+        owner.TwoFaSecret = "old-secret";
+        owner.IsTwoFactorEnabled = true;
+        owner.TwoFactorEnabledAt = DateTimeOffset.UtcNow;
+        owner.RecoveryCodesJson = "[\"hashed-code\"]";
+        await db.SaveChangesAsync();
+
+        var reset = await service.ResetOwnerMfaAsync(tenant.Id);
+
+        reset.Should().BeTrue();
+        owner.TwoFaSecret.Should().BeNull();
+        owner.IsTwoFactorEnabled.Should().BeFalse();
+        owner.TwoFactorEnabledAt.Should().BeNull();
+        owner.RecoveryCodesJson.Should().BeNull();
+        owner.MustConfigureTwoFactor.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Create_SeedsDefaultTicketTypesAndInitialStatusForNewTenant()
     {
         var (service, db) = Create();
@@ -228,6 +281,12 @@ public class TenantServiceTests
             TenantId = defaultTenant.Id,
             IsActive = false
         });
+        var tenantOwnerRoleId = await db.SystemRoles
+            .Where(role => role.Code == "tenant_owner")
+            .Select(role => role.Id)
+            .SingleAsync();
+        seededUsers[0].CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        seededUsers[0].RoleMappings.Add(new UserRoleMapping { RoleId = tenantOwnerRoleId });
         await db.SaveChangesAsync();
 
         db.Assets.Add(new Asset
@@ -269,8 +328,119 @@ public class TenantServiceTests
         defaultTenantDto.CurrentUserCount.Should().Be(7);
         defaultTenantDto.CurrentAssetCount.Should().Be(1);
         defaultTenantDto.CurrentTicketCount.Should().Be(1);
-        defaultTenantDto.CurrentStorageBytes.Should().Be(123);
+        defaultTenantDto.FirstAdmin.Should().Be(new TenantAdminContactDto(
+            seededUsers[0].Id,
+            seededUsers[0].Username,
+            seededUsers[0].FullName,
+            seededUsers[0].Email,
+            "tenant_owner",
+            true,
+            false,
+            false));
         tenants.Single(tenant => tenant.Id == secondTenant.Id).CurrentUserCount.Should().Be(1);
+
+        var otherTenantDetails = await service.GetByIdAsync(secondTenant.Id);
+        otherTenantDetails.Should().NotBeNull();
+        otherTenantDetails!.Id.Should().Be(secondTenant.Id);
+        otherTenantDetails.CurrentUserCount.Should().Be(1);
+        otherTenantDetails.FirstAdmin.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetById_ReturnsTicketUserSecurityAndActivityAggregates()
+    {
+        var (service, db) = Create();
+        var tenant = await service.CreateAsync(new CreateTenantRequest
+        {
+            Name = "Metrics Company",
+            FirstAdminLogin = "metrics.admin",
+            FirstAdminEmail = "metrics@example.test",
+            FirstAdminFullName = "Metrics Administrator",
+            FirstAdminPassword = "Passw0rd1"
+        });
+        var now = DateTimeOffset.UtcNow;
+        var owner = await db.Users.IgnoreQueryFilters()
+            .SingleAsync(user => user.TenantId == tenant.Id);
+        owner.CreatedAt = now.AddDays(-40);
+        db.Users.AddRange(
+            new User
+            {
+                TenantId = tenant.Id,
+                Username = "mfa.user",
+                Email = "mfa@example.test",
+                IsActive = true,
+                IsTwoFactorEnabled = true,
+                LockedUntil = now.AddHours(1),
+                CreatedAt = now.AddDays(-20)
+            },
+            new User
+            {
+                TenantId = tenant.Id,
+                Username = "inactive.user",
+                Email = "inactive@example.test",
+                IsActive = false,
+                Status = UserStatuses.Blocked,
+                CreatedAt = now.AddDays(-3)
+            });
+
+        var statusIds = await db.TicketStatuses.IgnoreQueryFilters()
+            .Where(status => status.TenantId == tenant.Id)
+            .ToDictionaryAsync(status => status.Code!, status => status.Id);
+        var typeId = await db.TicketTypes.IgnoreQueryFilters()
+            .Where(type => type.TenantId == tenant.Id)
+            .Select(type => type.Id)
+            .FirstAsync();
+        db.Tickets.AddRange(
+            new Ticket
+            {
+                TenantId = tenant.Id,
+                Title = "Recent open ticket",
+                TypeId = typeId,
+                StatusId = statusIds["in_progress"],
+                CreatorId = owner.Id,
+                CreatedAt = now.AddDays(-2),
+                UpdatedAt = now.AddMinutes(-1),
+                SlaResolutionDeadline = now.AddHours(-2)
+            },
+            new Ticket
+            {
+                TenantId = tenant.Id,
+                Title = "Closed ticket",
+                TypeId = typeId,
+                StatusId = statusIds["closed"],
+                CreatorId = owner.Id,
+                CreatedAt = now.AddDays(-10),
+                UpdatedAt = now.AddDays(-9)
+            });
+        db.Assets.Add(new Asset
+        {
+            TenantId = tenant.Id,
+            InventoryNumber = "metrics-asset",
+            Name = "Metrics Asset",
+            CreatedAt = now.AddDays(-2)
+        });
+        await db.SaveChangesAsync();
+
+        var result = await service.GetByIdAsync(tenant.Id);
+
+        result.Should().NotBeNull();
+        result!.CurrentUserCount.Should().Be(2);
+        result.InactiveUserCount.Should().Be(1);
+        result.BlockedUserCount.Should().Be(1);
+        result.LockedActiveUserCount.Should().Be(1);
+        result.ActiveUsersWithMfa.Should().Be(1);
+        result.MfaCoveragePercentage.Should().Be(50);
+        result.CurrentTicketCount.Should().Be(2);
+        result.OpenTicketCount.Should().Be(1);
+        result.ClosedTicketCount.Should().Be(1);
+        result.OverdueSlaTicketCount.Should().Be(1);
+        result.TicketsCreatedLast7Days.Should().Be(1);
+        result.TicketsCreatedLast30Days.Should().Be(2);
+        result.LastActivityAt.Should().BeCloseTo(now.AddMinutes(-1), TimeSpan.FromSeconds(1));
+        result.TicketStatusCounts.Should().Contain(status =>
+            status.Code == "in_progress" && status.Count == 1);
+        result.TicketStatusCounts.Should().Contain(status =>
+            status.Code == "closed" && status.Count == 1);
     }
 
     [Fact]

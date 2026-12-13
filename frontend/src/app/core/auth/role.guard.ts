@@ -9,7 +9,17 @@ export const roleSelectionRequiredGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.mustChangePassword()) return router.parseUrl('/change-password');
     return auth.needsRoleSelection() ? router.parseUrl('/select-role') : true;
+};
+
+export const passwordChangeGuard: CanActivateFn = () => {
+    const auth = inject(AuthService);
+    const router = inject(Router);
+    if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    return auth.mustChangePassword()
+        ? true
+        : router.parseUrl(auth.homeUrlForRole(auth.getActiveRole() ?? auth.getRole()));
 };
 
 /// Защита промежуточного экрана: доступен пока роль не выбрана
@@ -18,6 +28,7 @@ export const selectRoleGuard: CanActivateFn = (route) => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.mustChangePassword()) return router.parseUrl('/change-password');
 
     const isSwitching = route.queryParamMap.get('switch') === '1';
     if (isSwitching) {
@@ -36,6 +47,7 @@ export const internalAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     return auth.canRead() ? true : router.parseUrl('/portal');
 };
 
@@ -43,6 +55,7 @@ export const portalAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     return auth.isPortalUser() ? true : router.parseUrl(auth.isAdmin() || auth.canRead() ? '/dashboard' : '/login');
 };
 
@@ -50,6 +63,7 @@ export const adminAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     const role = auth.getRole();
     return auth.isAdmin() || role === 'agent'
         ? true
@@ -60,6 +74,7 @@ export const adminOnlyAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     return auth.isAdmin() ? true : router.parseUrl(auth.canRead() ? '/dashboard' : '/portal');
 };
 
@@ -67,6 +82,7 @@ export const reportAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     const role = auth.getRole();
     return inject(WorkspaceService).getAdminSettings().pipe(map(settings => (
         settings.reportAccessRoles?.includes(role)
@@ -78,6 +94,8 @@ export const tenantAdminAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.mustChangePassword()) return router.parseUrl('/change-password');
+    if (auth.isOnPremiseDeployment()) return router.parseUrl('/dashboard');
     if (!auth.isTenantAdmin()) return router.parseUrl(auth.canRead() ? '/dashboard' : '/portal');
-    return inject(WorkspaceService).getAdminSettings().pipe(map(settings => settings.tenantMode === 'saas' ? true : router.parseUrl('/login')));
+    return true;
 };

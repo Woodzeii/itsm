@@ -1,12 +1,13 @@
 import { Routes } from '@angular/router';
 import { AppLayoutComponent } from './layout/app-layout/app-layout';
 import { authGuard } from './core/auth/auth.guard';
-import { adminAccessGuard, adminOnlyAccessGuard, internalAccessGuard, portalAccessGuard, reportAccessGuard, roleSelectionRequiredGuard, selectRoleGuard, tenantAdminAccessGuard } from './core/auth/role.guard';
+import { adminAccessGuard, adminOnlyAccessGuard, internalAccessGuard, passwordChangeGuard, portalAccessGuard, reportAccessGuard, roleSelectionRequiredGuard, selectRoleGuard, tenantAdminAccessGuard } from './core/auth/role.guard';
 import { pendingChangesGuard } from './core/auth/pending-changes.guard';
 
 export const routes: Routes = [
     { path: '', redirectTo: '/dashboard', pathMatch: 'full' },
     { path: 'login', loadComponent: () => import('./pages/login/login').then(module => module.LoginComponent) },
+    { path: 'change-password', loadComponent: () => import('./pages/change-password/change-password').then(module => module.ChangePasswordComponent), canActivate: [passwordChangeGuard] },
     {
         path: 'select-role',
         loadComponent: () => import('./pages/role-select/role-select').then(module => module.RoleSelectComponent),

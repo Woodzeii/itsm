@@ -28,7 +28,7 @@ public class JwtService : IJwtService
         int userId,
         string login,
         string email,
-        int tenantId,
+        int? tenantId,
         IEnumerable<string> roles,
         string? activeRole = null)
     {
@@ -41,12 +41,13 @@ public class JwtService : IJwtService
             new("Id", userId.ToString()),
             new("Login", login),
             new("Email", email),
-            new("tenant_id", tenantId.ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new(JwtRegisteredClaimNames.Iat,
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),
                 ClaimValueTypes.Integer64)
         };
+        if (tenantId.HasValue)
+            claims.Add(new Claim("tenant_id", tenantId.Value.ToString()));
 
         // Role-claim нужен для [Authorize(Roles = "...")].
         // Мультиролевой пользователь получает его только после выбора активной роли:

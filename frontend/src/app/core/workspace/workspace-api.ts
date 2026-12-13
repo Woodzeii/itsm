@@ -39,6 +39,7 @@ import {
     TicketType,
     TicketFormType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     CreateUserRequest,
     SystemRoleOption,
     UserRecord,
@@ -104,6 +105,8 @@ export abstract class WorkspaceApi {
     abstract createPortalAccount(request: CreatePortalAccountRequest): Observable<string>;
     abstract getTenants(): Observable<TenantRecord[]>;
     abstract getTenant(tenantId: number): Observable<TenantRecord>;
+    abstract resetTenantOwnerPassword(tenantId: number): Observable<ResetTenantOwnerPasswordResponse>;
+    abstract resetTenantOwnerMfa(tenantId: number): Observable<{ message: string }>;
     abstract createTenant(request: CreateTenantRequest): Observable<TenantRecord>;
     abstract updateTenant(tenantId: number, request: UpdateTenantRequest): Observable<TenantRecord>;
     abstract setTenantActive(tenantId: number, isActive: boolean): Observable<TenantRecord>;

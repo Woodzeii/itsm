@@ -4,6 +4,7 @@ using itsm.Application.Common.Models;
 using itsm.Domain.Constants;
 using itsm.Infrastructure.Persistence;
 using itsm.Infrastructure.Security;
+using itsm.WebApi.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -31,6 +32,7 @@ public class AuthController : ControllerBase
     private readonly IMemoryCache _cache;
     private readonly JwtSettings _jwtSettings;
     private readonly ILogger<AuthController> _logger;
+    private readonly DeploymentOptions _deployment;
 
     public AuthController(
         ITotpService totp,
@@ -41,6 +43,7 @@ public class AuthController : ControllerBase
         ItsmDbContext db,
         IMemoryCache cache,
         IOptions<JwtSettings> jwtSettings,
+        IOptions<DeploymentOptions> deploymentOptions,
         ILogger<AuthController> logger)
     {
         _totp = totp;
@@ -51,6 +54,7 @@ public class AuthController : ControllerBase
         _db = db;
         _cache = cache;
         _jwtSettings = jwtSettings.Value;
+        _deployment = deploymentOptions.Value;
         _logger = logger;
     }
 
@@ -156,7 +160,10 @@ public class AuthController : ControllerBase
             return Unauthorized(new { message = "Неверный логин или пароль" });
         }
 
-        var roles = await _userService.GetRolesAsync(user.Id, ct);
+        var roles = GetAvailableRoles(await _userService.GetRolesAsync(user.Id, ct));
+        if (roles.Count == 0)
+            return Forbid();
+
         var isPortalOnlyUser = roles.Count == 1 && roles[0] == "portal_user";
         var tenant = user.TenantId.HasValue
             ? await _db.Tenants.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Id == user.TenantId.Value, ct)
@@ -164,9 +171,9 @@ public class AuthController : ControllerBase
         var twoFactorMode = tenant?.TwoFactorMode ?? "all";
         var isPrivileged = roles.Any(role =>
             role is "admin" or "tenant_owner" or "tenant_admin");
-        var isTwoFactorRequired = !isPortalOnlyUser
-            && (twoFactorMode == "all" || (twoFactorMode == "admins" && isPrivileged));
-        var isOptional = twoFactorMode == "optional";
+        var isTwoFactorRequired = user.MustConfigureTwoFactor
+            || (!isPortalOnlyUser && (twoFactorMode == "all" || (twoFactorMode == "admins" && isPrivileged)));
+        var isOptional = twoFactorMode == "optional" && !user.MustConfigureTwoFactor;
 
         // Existing TOTP enrollment: require the authenticator code at every login.
         if (user.IsTwoFactorEnabled && !string.IsNullOrEmpty(user.TwoFaSecret))
@@ -201,7 +208,8 @@ public class AuthController : ControllerBase
             user.TwoFactorGraceEndsAt = user.CreatedAt.AddDays(graceDays);
             await _db.SaveChangesAsync(ct);
         }
-        if (graceDays > 0
+        if (!user.MustConfigureTwoFactor
+            && graceDays > 0
             && user.TwoFactorGraceEndsAt.HasValue
             && user.TwoFactorGraceEndsAt.Value > now)
         {
@@ -268,6 +276,10 @@ public class AuthController : ControllerBase
         if (!challenge.IsSetup && !dbUser.IsTwoFactorEnabled)
             return Unauthorized(new { message = "Сессия входа недействительна. Начните вход заново." });
 
+        var roles = GetAvailableRoles(await _userService.GetRolesAsync(dbUser.Id, ct));
+        if (roles.Count == 0)
+            return Forbid();
+
         if (request.UseRecoveryCode)
         {
             if (!TryConsumeRecoveryCode(dbUser, request.Code))
@@ -290,13 +302,14 @@ public class AuthController : ControllerBase
         {
             dbUser.IsTwoFactorEnabled = true;
             dbUser.TwoFactorEnabledAt = DateTimeOffset.UtcNow;
+            dbUser.MustConfigureTwoFactor = false;
             var recoveryCodes = GenerateRecoveryCodes();
             dbUser.RecoveryCodesJson = JsonSerializer.Serialize(recoveryCodes.Select(HashRecoveryCode).ToList());
             await _db.SaveChangesAsync(ct);
             _logger.LogInformation("2FA (TOTP) включена для пользователя {Login}", dbUser.Username);
             var setupToken = CreateTokenResponse(
                 dbUser,
-                await _userService.GetRolesAsync(dbUser.Id, ct));
+                roles);
             setupToken.RecoveryCodes = recoveryCodes;
             _cache.Remove(GetLoginChallengeKey(request.ChallengeId));
             return Ok(setupToken);
@@ -305,7 +318,7 @@ public class AuthController : ControllerBase
         _cache.Remove(GetLoginChallengeKey(request.ChallengeId));
         return Ok(CreateTokenResponse(
             dbUser,
-            await _userService.GetRolesAsync(dbUser.Id, ct)));
+            roles));
     }
 
     [AllowAnonymous]
@@ -325,7 +338,13 @@ public class AuthController : ControllerBase
         if (user is null || !user.IsActive)
             return Unauthorized(new { message = "Сессия входа недействительна. Начните вход заново." });
 
-        var roles = await _userService.GetRolesAsync(user.Id, ct);
+        var roles = GetAvailableRoles(await _userService.GetRolesAsync(user.Id, ct));
+        if (roles.Count == 0)
+            return Forbid();
+
+        if (user.MustConfigureTwoFactor)
+            return Forbid();
+
         var isPortalOnlyUser = roles.Count == 1 && roles[0] == "portal_user";
         var tenant = user.TenantId.HasValue
             ? await _db.Tenants.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Id == user.TenantId.Value, ct)
@@ -369,7 +388,7 @@ public class AuthController : ControllerBase
         if (user is null || !user.IsActive)
             return Unauthorized(new { message = "Сессия недействительна. Начните вход заново." });
 
-        var roles = await _userService.GetRolesAsync(user.Id, ct);
+        var roles = GetAvailableRoles(await _userService.GetRolesAsync(user.Id, ct));
         var activeRole = ResolveActiveRole(User.FindFirst("activeRole")?.Value, roles);
 
         return Ok(new SessionResponse
@@ -379,7 +398,9 @@ public class AuthController : ControllerBase
             Email = user.Email,
             Roles = roles,
             ActiveRole = activeRole,
-            RequiresRoleSelection = roles.Count > 1 && activeRole is null
+            RequiresRoleSelection = roles.Count > 1 && activeRole is null,
+            MustChangePassword = user.MustChangePassword,
+            DeploymentMode = _deployment.DeploymentMode
         });
     }
 
@@ -402,7 +423,7 @@ public class AuthController : ControllerBase
         if (user is null || !user.IsActive)
             return Unauthorized(new { message = "Сессия недействительна. Начните вход заново." });
 
-        var roles = await _userService.GetRolesAsync(user.Id, ct);
+        var roles = GetAvailableRoles(await _userService.GetRolesAsync(user.Id, ct));
         var activeRole = ResolveActiveRole(requestedRole, roles);
         if (activeRole is null)
             return StatusCode(
@@ -410,7 +431,7 @@ public class AuthController : ControllerBase
                 new { message = "Выбранная роль недоступна для этой учётной записи" });
 
         var token = _jwt.GenerateToken(user.Id, user.Username, user.Email,
-            user.TenantId ?? _db.GetCurrentTenantId(), roles, activeRole);
+            GetTokenTenantId(user, activeRole), roles, activeRole);
         _logger.LogInformation(
             "Активная роль {Role} выбрана пользователем {Login} (userId={UserId})",
             activeRole, user.Username, user.Id);
@@ -421,7 +442,8 @@ public class AuthController : ControllerBase
             TokenType = "Bearer",
             ExpiresIn = _jwtSettings.ExpiresMinutes * 60,
             ActiveRole = activeRole,
-            Roles = roles
+            Roles = roles,
+            MustChangePassword = user.MustChangePassword
         });
     }
 
@@ -521,7 +543,7 @@ public class AuthController : ControllerBase
 
     [Authorize]
     [HttpPost("change-password")]
-    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.CurrentPassword))
             return BadRequest(new { message = "Текущий пароль обязателен" });
@@ -532,7 +554,7 @@ public class AuthController : ControllerBase
         if (userId is null) return Unauthorized();
 
         var user = await _db.Users.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(u => u.Id == userId.Value);
+            .FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
         if (user is null) return NotFound();
 
         if (string.IsNullOrEmpty(user.PasswordHash)
@@ -544,7 +566,8 @@ public class AuthController : ControllerBase
 
         user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
         user.PasswordChangedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync();
+        user.MustChangePassword = false;
+        await _db.SaveChangesAsync(ct);
 
         _logger.LogInformation("Пароль изменён пользователем {Login}", user.Username);
         return Ok(new { message = "Пароль успешно изменён" });
@@ -690,10 +713,11 @@ public class AuthController : ControllerBase
         itsm.Domain.Entities.User user,
         List<string> roles)
     {
+        roles = GetAvailableRoles(roles);
         // Одна роль — активна сразу; несколько — ждём выбора на промежуточном экране.
         var activeRole = roles.Count == 1 ? roles[0] : null;
         var token = _jwt.GenerateToken(user.Id, user.Username, user.Email,
-            user.TenantId ?? _db.GetCurrentTenantId(), roles, activeRole);
+            GetTokenTenantId(user, activeRole), roles, activeRole);
         _logger.LogInformation("JWT выпущен для {Login} (userId={UserId})", user.Username, user.Id);
         return new VerifyTwoFactorResponse
         {
@@ -712,6 +736,22 @@ public class AuthController : ControllerBase
         if (string.IsNullOrWhiteSpace(role)) return null;
         return roles.FirstOrDefault(candidate =>
             string.Equals(candidate, role.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private int? GetTokenTenantId(itsm.Domain.Entities.User user, string? activeRole)
+    {
+        return string.Equals(activeRole, "tenant_admin", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : user.TenantId ?? _db.GetCurrentTenantId();
+    }
+
+    private List<string> GetAvailableRoles(IEnumerable<string> roles)
+    {
+        var availableRoles = roles.ToList();
+        return _deployment.IsOnPremise
+            ? availableRoles.Where(role => !string.Equals(
+                role, "tenant_admin", StringComparison.OrdinalIgnoreCase)).ToList()
+            : availableRoles;
     }
 
     private sealed record LoginChallenge(int UserId, bool IsSetup);

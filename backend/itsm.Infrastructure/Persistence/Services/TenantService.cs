@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
@@ -16,6 +17,8 @@ public interface ITenantService
     Task<TenantUserQuotaDto?> GetUserQuotaAsync(int tenantId, CancellationToken ct = default);
     Task<TenantDto> CreateAsync(CreateTenantRequest request, CancellationToken ct = default);
     Task<TenantDto?> UpdateAsync(int tenantId, UpdateTenantRequest request, CancellationToken ct = default);
+    Task<ResetTenantOwnerPasswordResponse?> ResetOwnerPasswordAsync(int tenantId, CancellationToken ct = default);
+    Task<bool> ResetOwnerMfaAsync(int tenantId, CancellationToken ct = default);
     Task<TenantSettingsDto?> UpdateSettingsAsync(int tenantId, UpdateTenantSettingsRequest request, CancellationToken ct = default);
     Task<TenantDto?> UpdateStatusAsync(int tenantId, bool isActive, CancellationToken ct = default);
     Task<TenantDto?> BlockAsync(int tenantId, BlockTenantRequest request, CancellationToken ct = default);
@@ -27,6 +30,7 @@ public interface ITenantService
 public class TenantService : ITenantService
 {
     private static readonly TimeSpan UserLimitGracePeriod = TimeSpan.FromDays(7);
+    private static readonly string[] ClosedTicketStatusCodes = ["closed", "resolved"];
     private const string AdminRoleCode = "admin";
     private const string TenantOwnerRoleCode = "tenant_owner";
     private const string TenantAdminRoleCode = "tenant_admin";
@@ -42,6 +46,7 @@ public class TenantService : ITenantService
     public async Task<List<TenantDto>> GetAllAsync(CancellationToken ct = default)
     {
         var tenants = await _db.Tenants
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .OrderBy(t => t.CreatedAt)
             .ToListAsync(ct);
@@ -51,7 +56,10 @@ public class TenantService : ITenantService
 
     public async Task<TenantDto?> GetByIdAsync(int tenantId, CancellationToken ct = default)
     {
-        var tenant = await _db.Tenants.FindAsync(new object[] { tenantId }, cancellationToken: ct);
+        var tenant = await _db.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == tenantId, ct);
         if (tenant is null)
             return null;
 
@@ -144,7 +152,6 @@ public class TenantService : ITenantService
             MaxUsers = request.MaxUsers ?? 100,
             MaxAssets = request.MaxAssets ?? 1000,
             MaxTickets = request.MaxTickets ?? 10000,
-            MaxStorageBytes = request.MaxStorageBytes ?? 10_737_418_240, // 10 GB
             IsBlocked = false,
             AllowAdminsCreateAdmins = true,
             CurrentUserCount = 1,
@@ -270,9 +277,6 @@ public class TenantService : ITenantService
         if (tenant is null)
             return null;
 
-        if (!string.IsNullOrWhiteSpace(request.Name))
-            tenant.Name = request.Name.Trim();
-
         var userLimitChanged = request.MaxUsers is > 0 && request.MaxUsers.Value != tenant.MaxUsers;
         if (request.MaxUsers.HasValue && request.MaxUsers.Value > 0)
             tenant.MaxUsers = request.MaxUsers.Value;
@@ -282,9 +286,6 @@ public class TenantService : ITenantService
 
         if (request.MaxTickets.HasValue && request.MaxTickets.Value > 0)
             tenant.MaxTickets = request.MaxTickets.Value;
-
-        if (request.MaxStorageBytes.HasValue && request.MaxStorageBytes.Value > 0)
-            tenant.MaxStorageBytes = request.MaxStorageBytes.Value;
 
         var activeUserCount = await _db.Users.IgnoreQueryFilters()
             .CountAsync(user => user.TenantId == tenantId && user.IsActive, ct);
@@ -296,6 +297,39 @@ public class TenantService : ITenantService
 
         await _db.SaveChangesAsync(ct);
         return (await GetByIdAsync(tenant.Id, ct))!;
+    }
+
+    public async Task<ResetTenantOwnerPasswordResponse?> ResetOwnerPasswordAsync(
+        int tenantId,
+        CancellationToken ct = default)
+    {
+        var owner = await FindTenantOwnerAsync(tenantId, ct);
+        if (owner is null)
+            return null;
+
+        var temporaryPassword = GenerateTemporaryPassword();
+        owner.PasswordHash = _passwordHasher.Hash(temporaryPassword);
+        owner.PasswordChangedAt = DateTimeOffset.UtcNow;
+        owner.MustChangePassword = true;
+        await _db.SaveChangesAsync(ct);
+
+        return new ResetTenantOwnerPasswordResponse(tenantId, owner.Id, temporaryPassword);
+    }
+
+    public async Task<bool> ResetOwnerMfaAsync(int tenantId, CancellationToken ct = default)
+    {
+        var owner = await FindTenantOwnerAsync(tenantId, ct);
+        if (owner is null)
+            return false;
+
+        owner.TwoFaSecret = null;
+        owner.IsTwoFactorEnabled = false;
+        owner.TwoFactorEnabledAt = null;
+        owner.TwoFactorGraceEndsAt = null;
+        owner.RecoveryCodesJson = null;
+        owner.MustConfigureTwoFactor = true;
+        await _db.SaveChangesAsync(ct);
+        return true;
     }
 
     public async Task<TenantSettingsDto?> UpdateSettingsAsync(int tenantId, UpdateTenantSettingsRequest request, CancellationToken ct = default)
@@ -446,15 +480,13 @@ public class TenantService : ITenantService
         MaxUsers = tenant.MaxUsers,
         MaxAssets = tenant.MaxAssets,
         MaxTickets = tenant.MaxTickets,
-        MaxStorageBytes = tenant.MaxStorageBytes,
         IsBlocked = tenant.IsBlocked,
         BlockReason = tenant.BlockReason,
         BlockedAt = tenant.BlockedAt,
         BlockedUntil = tenant.BlockedUntil,
         CurrentUserCount = tenant.CurrentUserCount,
         CurrentAssetCount = tenant.CurrentAssetCount,
-        CurrentTicketCount = tenant.CurrentTicketCount,
-        CurrentStorageBytes = tenant.CurrentStorageBytes
+        CurrentTicketCount = tenant.CurrentTicketCount
     };
 
     private async Task<List<TenantDto>> ToDtosWithUsageAsync(
@@ -464,6 +496,10 @@ public class TenantService : ITenantService
         var tenantIds = tenants.Select(tenant => tenant.Id).ToArray();
         if (tenantIds.Length == 0)
             return new List<TenantDto>();
+
+        var now = DateTimeOffset.UtcNow;
+        var ticketsCreatedLast7DaysSince = now.AddDays(-7);
+        var ticketsCreatedLast30DaysSince = now.AddDays(-30);
 
         var userCounts = await _db.Users
             .IgnoreQueryFilters()
@@ -486,12 +522,130 @@ public class TenantService : ITenantService
             .Select(group => new { TenantId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
 
-        var storageByTenant = await _db.Attachments
+        var userSecurity = await _db.Users
             .IgnoreQueryFilters()
-            .Where(attachment => tenantIds.Contains(attachment.TicketMessage.Ticket.TenantId))
-            .GroupBy(attachment => attachment.TicketMessage.Ticket.TenantId)
-            .Select(group => new { TenantId = group.Key, Bytes = group.Sum(attachment => attachment.SizeBytes) })
-            .ToDictionaryAsync(group => group.TenantId, group => group.Bytes, ct);
+            .Where(user => user.TenantId.HasValue && tenantIds.Contains(user.TenantId.Value))
+            .GroupBy(user => user.TenantId!.Value)
+            .Select(group => new
+            {
+                TenantId = group.Key,
+                InactiveUserCount = group.Count(user => !user.IsActive),
+                BlockedUserCount = group.Count(user => user.Status == UserStatuses.Blocked),
+                LockedActiveUserCount = group.Count(user => user.IsActive && user.LockedUntil > now),
+                ActiveUsersWithMfa = group.Count(user => user.IsActive && user.IsTwoFactorEnabled),
+                LastUserCreatedAt = group.Max(user => (DateTimeOffset?)user.CreatedAt)
+            })
+            .ToDictionaryAsync(group => group.TenantId, ct);
+
+        var assetActivity = await _db.Assets
+            .IgnoreQueryFilters()
+            .Where(asset => tenantIds.Contains(asset.TenantId))
+            .GroupBy(asset => asset.TenantId)
+            .Select(group => new
+            {
+                TenantId = group.Key,
+                LastAssetCreatedAt = group.Max(asset => (DateTimeOffset?)asset.CreatedAt)
+            })
+            .ToDictionaryAsync(group => group.TenantId, ct);
+
+        var ticketStatusCounts = await _db.Tickets
+            .IgnoreQueryFilters()
+            .Where(ticket => tenantIds.Contains(ticket.TenantId))
+            .GroupBy(ticket => new
+            {
+                ticket.TenantId,
+                ticket.Status.Code,
+                ticket.Status.Name,
+                ticket.Status.SortOrder
+            })
+            .Select(group => new
+            {
+                group.Key.TenantId,
+                group.Key.Code,
+                group.Key.Name,
+                group.Key.SortOrder,
+                Count = group.Count()
+            })
+            .OrderBy(item => item.SortOrder)
+            .ThenBy(item => item.Name)
+            .ToListAsync(ct);
+
+        var ticketActivity = await _db.Tickets
+            .IgnoreQueryFilters()
+            .Where(ticket => tenantIds.Contains(ticket.TenantId))
+            .GroupBy(ticket => ticket.TenantId)
+            .Select(group => new
+            {
+                TenantId = group.Key,
+                LastTicketUpdatedAt = group.Max(ticket => (DateTimeOffset?)ticket.UpdatedAt),
+                TicketsCreatedLast7Days = group.Count(ticket =>
+                    ticket.CreatedAt >= ticketsCreatedLast7DaysSince && ticket.CreatedAt <= now),
+                TicketsCreatedLast30Days = group.Count(ticket =>
+                    ticket.CreatedAt >= ticketsCreatedLast30DaysSince && ticket.CreatedAt <= now)
+            })
+            .ToDictionaryAsync(group => group.TenantId, ct);
+
+        var overdueTicketCounts = await _db.Tickets
+            .IgnoreQueryFilters()
+            .Where(ticket => tenantIds.Contains(ticket.TenantId)
+                && !ClosedTicketStatusCodes.Contains(ticket.Status.Code!)
+                && (ticket.SlaReactionBreachedAt != null
+                    || ticket.SlaResolutionBreachedAt != null
+                    || (ticket.ActualReactionTime != null
+                        && ticket.SlaReactionDeadline != null
+                        && ticket.ActualReactionTime > ticket.SlaReactionDeadline)
+                    || (ticket.ActualResolutionTime != null
+                        && ticket.SlaResolutionDeadline != null
+                        && ticket.ActualResolutionTime > ticket.SlaResolutionDeadline)
+                    || (ticket.SlaReactionElapsedMinutes != null
+                        && ticket.SlaReactionTimeMinutes != null
+                        && ticket.SlaReactionElapsedMinutes > ticket.SlaReactionTimeMinutes)
+                    || (ticket.SlaResolutionElapsedMinutes != null
+                        && ticket.SlaResolutionTimeMinutes != null
+                        && ticket.SlaResolutionElapsedMinutes > ticket.SlaResolutionTimeMinutes)
+                    || (!ticket.IsSlaPaused
+                        && ((ticket.ActualReactionTime == null && ticket.SlaReactionDeadline <= now)
+                            || (ticket.ActualResolutionTime == null && ticket.SlaResolutionDeadline <= now)))
+                    || (ticket.IsSlaPaused
+                        && ticket.SlaPausedAt != null
+                        && ((ticket.ActualReactionTime == null && ticket.SlaReactionDeadline <= ticket.SlaPausedAt)
+                            || (ticket.ActualResolutionTime == null && ticket.SlaResolutionDeadline <= ticket.SlaPausedAt)))))
+            .GroupBy(ticket => ticket.TenantId)
+            .Select(group => new { TenantId = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(group => group.TenantId, group => group.Count, ct);
+
+        var administrators = await _db.Users
+            .IgnoreQueryFilters()
+            .Where(user => user.TenantId.HasValue
+                && tenantIds.Contains(user.TenantId.Value)
+                && user.RoleMappings.Any(mapping =>
+                    mapping.Role.Code == AdminRoleCode
+                    || mapping.Role.Code == TenantOwnerRoleCode))
+            .OrderBy(user => user.RoleMappings.Any(mapping => mapping.Role.Code == TenantOwnerRoleCode) ? 0 : 1)
+            .ThenBy(user => user.CreatedAt)
+            .ThenBy(user => user.Id)
+            .Select(user => new
+            {
+                TenantId = user.TenantId!.Value,
+                Contact = new TenantAdminContactDto(
+                    user.Id,
+                    user.Username,
+                    user.FullName,
+                    user.Email,
+                    user.RoleMappings
+                        .Where(mapping => mapping.Role.Code == AdminRoleCode
+                            || mapping.Role.Code == TenantOwnerRoleCode)
+                        .OrderBy(mapping => mapping.Role.Code == TenantOwnerRoleCode ? 0 : 1)
+                        .Select(mapping => mapping.Role.Code)
+                        .FirstOrDefault() ?? TenantOwnerRoleCode,
+                    user.IsActive,
+                    !user.IsActive || user.Status == UserStatuses.Blocked,
+                    user.IsTwoFactorEnabled)
+            })
+            .ToListAsync(ct);
+        var firstAdministrators = administrators
+            .GroupBy(item => item.TenantId)
+            .ToDictionary(group => group.Key, group => group.First().Contact);
 
         return tenants.Select(tenant =>
         {
@@ -499,7 +653,35 @@ public class TenantService : ITenantService
             dto.CurrentUserCount = userCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentAssetCount = assetCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentTicketCount = ticketCounts.GetValueOrDefault(tenant.Id);
-            dto.CurrentStorageBytes = storageByTenant.GetValueOrDefault(tenant.Id);
+            var tenantTicketStatuses = ticketStatusCounts
+                .Where(item => item.TenantId == tenant.Id)
+                .ToArray();
+            dto.TicketStatusCounts = tenantTicketStatuses
+                .Select(item => new TenantTicketStatusCountDto(item.Code ?? string.Empty, item.Name, item.Count))
+                .ToList();
+            dto.OpenTicketCount = tenantTicketStatuses
+                .Where(item => !ClosedTicketStatusCodes.Contains(item.Code ?? string.Empty))
+                .Sum(item => item.Count);
+            dto.ClosedTicketCount = tenantTicketStatuses
+                .Where(item => ClosedTicketStatusCodes.Contains(item.Code ?? string.Empty))
+                .Sum(item => item.Count);
+            dto.OverdueSlaTicketCount = overdueTicketCounts.GetValueOrDefault(tenant.Id);
+            var security = userSecurity.GetValueOrDefault(tenant.Id);
+            dto.InactiveUserCount = security?.InactiveUserCount ?? 0;
+            dto.BlockedUserCount = security?.BlockedUserCount ?? 0;
+            dto.LockedActiveUserCount = security?.LockedActiveUserCount ?? 0;
+            dto.ActiveUsersWithMfa = security?.ActiveUsersWithMfa ?? 0;
+            var activity = ticketActivity.GetValueOrDefault(tenant.Id);
+            dto.TicketsCreatedLast7Days = activity?.TicketsCreatedLast7Days ?? 0;
+            dto.TicketsCreatedLast30Days = activity?.TicketsCreatedLast30Days ?? 0;
+            var activityDates = new[]
+            {
+                activity?.LastTicketUpdatedAt,
+                assetActivity.GetValueOrDefault(tenant.Id)?.LastAssetCreatedAt,
+                security?.LastUserCreatedAt
+            };
+            dto.LastActivityAt = activityDates.Max();
+            dto.FirstAdmin = firstAdministrators.GetValueOrDefault(tenant.Id);
             return dto;
         }).ToList();
     }
@@ -512,6 +694,43 @@ public class TenantService : ITenantService
             .Include(user => user.RoleMappings)
             .ThenInclude(mapping => mapping.Role)
             .ToListAsync(ct);
+    }
+
+    private Task<User?> FindTenantOwnerAsync(int tenantId, CancellationToken ct)
+    {
+        return _db.Users
+            .IgnoreQueryFilters()
+            .Where(user => user.TenantId == tenantId
+                && user.RoleMappings.Any(mapping => mapping.Role.Code == TenantOwnerRoleCode))
+            .OrderBy(user => user.CreatedAt)
+            .ThenBy(user => user.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private static string GenerateTemporaryPassword()
+    {
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@$%*-_";
+        const string all = upper + lower + digits + symbols;
+        var password = new[]
+        {
+            upper[RandomNumberGenerator.GetInt32(upper.Length)],
+            lower[RandomNumberGenerator.GetInt32(lower.Length)],
+            digits[RandomNumberGenerator.GetInt32(digits.Length)],
+            symbols[RandomNumberGenerator.GetInt32(symbols.Length)]
+        };
+        var result = new char[24];
+        Array.Copy(password, result, password.Length);
+        for (var index = password.Length; index < result.Length; index++)
+            result[index] = all[RandomNumberGenerator.GetInt32(all.Length)];
+        for (var index = result.Length - 1; index > 0; index--)
+        {
+            var swapIndex = RandomNumberGenerator.GetInt32(index + 1);
+            (result[index], result[swapIndex]) = (result[swapIndex], result[index]);
+        }
+        return new string(result);
     }
 
     private static void SynchronizeUserLimitGrace(Tenant tenant, int activeUserCount, DateTimeOffset now)

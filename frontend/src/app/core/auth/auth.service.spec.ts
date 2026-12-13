@@ -82,6 +82,8 @@ describe('AuthService multi-role session', () => {
             roles: ['admin', 'agent'],
             activeRole: null,
             requiresRoleSelection: true,
+            mustChangePassword: false,
+            deploymentMode: 'SaaS',
         };
         api.getSession.mockReturnValue(of(session));
 
@@ -93,6 +95,26 @@ describe('AuthService multi-role session', () => {
         expect(service.getRoles()).toEqual(['admin', 'agent']);
         expect(service.getActiveRole()).toBeNull();
         expect(service.needsRoleSelection()).toBe(true);
+    });
+
+    it('persists forced-password and deployment mode from the session', () => {
+        localStorage.setItem('itsm_access_token', 'current-token');
+        api.getSession.mockReturnValue(of({
+            userId: 7,
+            login: 'owner',
+            email: 'owner@example.test',
+            roles: ['tenant_owner'],
+            activeRole: 'tenant_owner',
+            requiresRoleSelection: false,
+            mustChangePassword: true,
+            deploymentMode: 'OnPremise',
+        } satisfies SessionResponse));
+
+        service.loadSession().subscribe();
+
+        expect(service.mustChangePassword()).toBe(true);
+        expect(service.isOnPremiseDeployment()).toBe(true);
+        expect(service.homeUrlForRole('tenant_admin')).toBe('/dashboard');
     });
 
     it('selects a role through the backend and stores the scoped token', () => {
@@ -107,6 +129,7 @@ describe('AuthService multi-role session', () => {
             }),
             activeRole: 'agent',
             roles: ['admin', 'agent'],
+            mustChangePassword: false,
         }));
 
         service.selectRole('agent').subscribe();

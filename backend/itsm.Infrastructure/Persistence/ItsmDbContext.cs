@@ -72,6 +72,8 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.Status).HasDefaultValue("Unverified");
             entity.Property(x => x.FailedLoginAttempts).HasDefaultValue(0);
             entity.Property(x => x.IsManager).HasDefaultValue(false);
+            entity.Property(x => x.MustChangePassword).HasDefaultValue(false);
+            entity.Property(x => x.MustConfigureTwoFactor).HasDefaultValue(false);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.VerificationTokenHash).HasMaxLength(128);
 

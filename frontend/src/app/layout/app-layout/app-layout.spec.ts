@@ -89,6 +89,20 @@ describe('AppLayoutComponent role switch', () => {
         expect(switchButton()).toBeNull();
     });
 
+    it('does not render Service Desk notifications for tenant administrators', () => {
+        auth.isAdmin.mockReturnValue(false);
+        auth.canRead.mockReturnValue(false);
+        auth.isTenantAdmin.mockReturnValue(true);
+
+        const fixture = TestBed.createComponent(AppLayoutComponent);
+        fixture.detectChanges();
+        const element = fixture.nativeElement as HTMLElement;
+
+        expect(element.querySelector('.notification-wrapper')).toBeNull();
+        expect(element.querySelector('a[routerLink="/admin/tenants"]')).toBeTruthy();
+        fixture.destroy();
+    });
+
     it('automatically returns to /login when the token expires', () => {
         vi.useFakeTimers();
         try {

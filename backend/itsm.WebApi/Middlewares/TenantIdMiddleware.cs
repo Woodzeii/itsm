@@ -21,6 +21,15 @@ public class TenantIdMiddleware
         ItsmDbContext dbContext,
         ITenantContext tenantContext)
     {
+        if (context.User.IsInRole("tenant_admin")
+            && !context.User.HasClaim(claim => claim.Type == "tenant_id"))
+        {
+            tenantContext.SetCurrentTenantId(0);
+            dbContext.SetTenantId(0);
+            await _next(context);
+            return;
+        }
+
         var tenantId = ExtractTenantId(context);
         
         if (tenantId > 0)

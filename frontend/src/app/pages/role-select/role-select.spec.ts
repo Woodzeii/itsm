@@ -26,6 +26,8 @@ describe('RoleSelectComponent', () => {
         roles: ['admin', 'agent'],
         activeRole: null,
         requiresRoleSelection: true,
+        mustChangePassword: false,
+        deploymentMode: 'SaaS',
     };
 
     beforeEach(async () => {
@@ -90,6 +92,7 @@ describe('RoleSelectComponent', () => {
             expiresIn: 3600,
             activeRole: 'admin',
             roles: ['admin', 'agent'],
+            mustChangePassword: false,
         }));
 
         component.choose('admin');
@@ -159,6 +162,7 @@ describe('RoleSelectComponent', () => {
             expiresIn: 3600,
             activeRole: 'agent',
             roles: ['admin', 'agent'],
+            mustChangePassword: false,
         }));
         component.choose('agent');
 

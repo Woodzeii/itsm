@@ -12,3 +12,20 @@ Authorization: Bearer {{adminToken}}
 Accept: application/json
 
 ###
+
+### List tenants (tenant_admin token required)
+GET {{itsm.WebApi_HostAddress}}/api/tenants
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+### Get a tenant summary (tenant_admin token required)
+GET {{itsm.WebApi_HostAddress}}/api/tenants/1
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+### Missing tenant returns 404
+GET {{itsm.WebApi_HostAddress}}/api/tenants/999999
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
