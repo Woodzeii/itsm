@@ -25,6 +25,7 @@ public class TenantDto
     public int CurrentAssetCount { get; set; }
     public int CurrentTicketCount { get; set; }
     public long CurrentStorageBytes { get; set; }
+    public TenantAdminContactDto? FirstAdmin { get; set; }
 
     // Вычисляемые свойства для UI
     public decimal UsersPercentage => MaxUsers > 0 ? (decimal)CurrentUserCount / MaxUsers * 100 : 0;
@@ -32,6 +33,14 @@ public class TenantDto
     public decimal TicketsPercentage => MaxTickets > 0 ? (decimal)CurrentTicketCount / MaxTickets * 100 : 0;
     public decimal StoragePercentage => MaxStorageBytes > 0 ? (decimal)CurrentStorageBytes / MaxStorageBytes * 100 : 0;
 }
+
+/// <summary>Контактные данные первого администратора или владельца тенанта.</summary>
+public sealed record TenantAdminContactDto(
+    int UserId,
+    string Login,
+    string FullName,
+    string Email,
+    string Role);
 
 /// <summary>Текущий лимит активных пользователей и срок его применения для тенанта.</summary>
 public sealed record TenantUserQuotaDto(

@@ -36,6 +36,7 @@ export const internalAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     return auth.canRead() ? true : router.parseUrl('/portal');
 };
 
@@ -43,6 +44,7 @@ export const portalAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     return auth.isPortalUser() ? true : router.parseUrl(auth.isAdmin() || auth.canRead() ? '/dashboard' : '/login');
 };
 
@@ -50,6 +52,7 @@ export const adminAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     const role = auth.getRole();
     return auth.isAdmin() || role === 'agent'
         ? true
@@ -60,6 +63,7 @@ export const adminOnlyAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     return auth.isAdmin() ? true : router.parseUrl(auth.canRead() ? '/dashboard' : '/portal');
 };
 
@@ -67,6 +71,7 @@ export const reportAccessGuard: CanActivateFn = () => {
     const auth = inject(AuthService);
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
+    if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     const role = auth.getRole();
     return inject(WorkspaceService).getAdminSettings().pipe(map(settings => (
         settings.reportAccessRoles?.includes(role)
@@ -79,5 +84,5 @@ export const tenantAdminAccessGuard: CanActivateFn = () => {
     const router = inject(Router);
     if (!auth.isAuthenticated()) return router.parseUrl('/login');
     if (!auth.isTenantAdmin()) return router.parseUrl(auth.canRead() ? '/dashboard' : '/portal');
-    return inject(WorkspaceService).getAdminSettings().pipe(map(settings => settings.tenantMode === 'saas' ? true : router.parseUrl('/login')));
+    return true;
 };

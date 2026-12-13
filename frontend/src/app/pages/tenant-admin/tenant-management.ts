@@ -24,6 +24,22 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       </header>
       @if (error) { <p class="message error">{{ error }}</p> }
       @if (notice) { <p class="message success">{{ notice }}</p> }
+      @if (detailLoading) { <p class="message">Загрузка карточки тенанта…</p> }
+      @if (selectedTenant) {
+        <section class="detail">
+          <header><div><h2>{{ selectedTenant.name }}</h2><p>Карточка тенанта #{{ selectedTenant.id }}</p></div><button class="quiet" type="button" (click)="selectedTenant = null">Закрыть</button></header>
+          <div class="detail-grid">
+            <p><strong>Статус</strong>{{ selectedTenant.isBlocked ? 'Заблокирован' : (selectedTenant.isActive ? 'Активен' : 'Неактивен') }}</p>
+            <p><strong>Причина блокировки</strong>{{ selectedTenant.blockReason || '—' }}</p>
+            <p><strong>Создан</strong>{{ selectedTenant.createdAt | date:'medium' }}</p>
+            <p><strong>Первый администратор / владелец</strong>{{ selectedTenant.firstAdmin?.fullName || '—' }}<small>{{ selectedTenant.firstAdmin?.login }} · {{ selectedTenant.firstAdmin?.email }}</small></p>
+            <p><strong>Пользователи</strong>{{ selectedTenant.currentUserCount }} / {{ selectedTenant.maxUsers }}</p>
+            <p><strong>Активы</strong>{{ selectedTenant.currentAssetCount }} / {{ selectedTenant.maxAssets }}</p>
+            <p><strong>Заявки</strong>{{ selectedTenant.currentTicketCount }} / {{ selectedTenant.maxTickets }}</p>
+            <p><strong>Хранилище</strong>{{ selectedTenant.currentStorageBytes }} / {{ selectedTenant.maxStorageBytes }} байт</p>
+          </div>
+        </section>
+      }
       <form class="create" (ngSubmit)="create()">
         <h2>Создать тенант и владельца</h2>
         <label>Название организации<input name="name" [(ngModel)]="name" required maxlength="255" /></label>
@@ -54,15 +70,17 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       <section class="panel">
         <header><div><h2>Организации</h2><p>{{ tenants.length }} тенантов</p></div></header>
         <div class="table-scroll"><table>
-          <thead><tr><th>Организация</th><th>Статус</th><th>Активные пользователи</th><th>Активы</th><th>Управление</th></tr></thead>
+          <thead><tr><th>Организация</th><th>Статус</th><th>Первый администратор / владелец</th><th>Активные пользователи</th><th>Активы</th><th>Управление</th></tr></thead>
           <tbody>
             @for (tenant of tenants; track tenant.id) {
               <tr>
                 <td><strong>{{ tenant.name }}</strong><small>#{{ tenant.id }}</small></td>
                 <td><span class="status" [class.blocked]="tenant.isBlocked || !tenant.isActive">{{ tenant.isBlocked ? 'Заблокирован' : (tenant.isActive ? 'Активен' : 'Неактивен') }}</span></td>
+                <td>{{ tenant.firstAdmin?.fullName || '—' }}<small>{{ tenant.firstAdmin?.login }} · {{ tenant.firstAdmin?.email }}</small></td>
                 <td><div class="usage">{{ tenant.currentUserCount }} / {{ tenant.maxUsers }}<div class="bar"><div class="fill" [style.width.%]="tenant.usersPercentage"></div></div></div></td>
                 <td><div class="usage">{{ tenant.currentAssetCount }} / {{ tenant.maxAssets }}<div class="bar"><div class="fill" [style.width.%]="tenant.assetsPercentage"></div></div></div></td>
                 <td><div class="actions">
+                  <button class="quiet" type="button" (click)="showDetails(tenant)">Просмотр</button>
                   <button class="quiet" type="button" (click)="edit(tenant)">Редактировать</button>
                   @if (!tenant.isBlocked) {
                     <button class="quiet" type="button" (click)="block(tenant)">Заблокировать</button>
@@ -73,8 +91,8 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
                 </div></td>
               </tr>
             }
-            @if (!tenants.length && !loading) { <tr><td colspan="5" class="empty">Тенанты не созданы</td></tr> }
-            @if (loading) { <tr><td colspan="5" class="empty">Загрузка…</td></tr> }
+            @if (!tenants.length && !loading) { <tr><td colspan="6" class="empty">Тенанты не созданы</td></tr> }
+            @if (loading) { <tr><td colspan="6" class="empty">Загрузка…</td></tr> }
           </tbody>
         </table></div>
       </section>
@@ -84,8 +102,9 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       :host { display:block; color:#202734; } .page { max-width:1200px; margin:auto; padding:28px 30px 40px; }
       .eyebrow { margin:0 0 5px; color:#8792a0; font-size:10px; } h1 { margin:0; font-size:24px; }
       .intro { color:#778392; font-size:11px; } .panel,.create,.edit { border:1px solid #e2e7ed; border-radius:7px; background:#fff; }
-      .create,.edit { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:12px; margin:20px 0 14px; padding:16px; }
+      .create,.edit,.detail { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:12px; margin:20px 0 14px; padding:16px; border:1px solid #e2e7ed; border-radius:7px; background:#fff; }
       .create h2,.edit h2 { grid-column:1/-1; margin:0; font-size:13px; } label { display:grid; gap:5px; color:#657181; font-size:10px; }
+      .detail { grid-template-columns:1fr; align-items:stretch; } .detail header { display:flex; justify-content:space-between; align-items:center; } .detail h2,.detail p { margin:0; } .detail header p { color:#8993a1; font-size:10px; } .detail-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; } .detail-grid p { display:grid; gap:4px; color:#536173; font-size:11px; } .detail-grid strong { color:#8993a1; font-size:9px; text-transform:uppercase; } .detail-grid small { overflow-wrap:anywhere; }
       input { min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; font:inherit; font-size:11px; }
       .primary,.quiet,.danger { min-height:34px; padding:0 10px; border:0; border-radius:4px; cursor:pointer; font:inherit; font-size:9px; font-weight:650; white-space:nowrap; }
       .primary { background:#2563eb; color:#fff; } .quiet { border:1px solid #dfe4ea; background:#fff; color:#536173; } .danger { background:#fff0ef; color:#ae4545; }
@@ -97,7 +116,7 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       .status { padding:4px 7px; border-radius:4px; background:#edf8f2; color:#237957; font-size:9px; } .status.blocked { background:#fff0ef; color:#ae4545; }
       .usage { font-size:9px; } .bar { height:4px; background:#edf0f4; border-radius:2px; margin-top:4px; overflow:hidden; } .bar .fill { height:100%; background:#10b981; }
       .actions { display:flex; gap:6px; } .empty { color:#8993a1; text-align:center; } .message { padding:9px 12px; border-radius:4px; font-size:10px; } .error { color:#a93232; background:#fff0ef; } .success { color:#176f52; background:#edf8f2; }
-      @media(max-width:900px) { .page { padding:20px 13px 30px; } .create,.edit { grid-template-columns:1fr; } .create h2,.edit h2 { grid-column:auto; } .actions { flex-wrap:wrap; } }
+      @media(max-width:900px) { .page { padding:20px 13px 30px; } .create,.edit,.detail-grid { grid-template-columns:1fr; } .create h2,.edit h2 { grid-column:auto; } .actions { flex-wrap:wrap; } }
     `],
 })
 export class TenantManagementComponent implements OnInit {
@@ -112,6 +131,8 @@ export class TenantManagementComponent implements OnInit {
     error = '';
     notice = '';
     loading = false;
+    detailLoading = false;
+    selectedTenant: TenantRecord | null = null;
     saving = false;
     editingTenant: TenantRecord | null = null;
     editName = '';
@@ -191,6 +212,23 @@ export class TenantManagementComponent implements OnInit {
     }
 
     cancelEdit(): void { this.editingTenant = null; }
+
+    showDetails(tenant: TenantRecord): void {
+        this.error = '';
+        this.detailLoading = true;
+        this.workspace.getTenant(tenant.id).subscribe({
+            next: (details: TenantRecord) => {
+                this.selectedTenant = details;
+                this.detailLoading = false;
+                this.changeDetector.markForCheck();
+            },
+            error: (err: unknown) => {
+                this.error = this.getErrorMessage(err);
+                this.detailLoading = false;
+                this.changeDetector.markForCheck();
+            },
+        });
+    }
 
     block(tenant: TenantRecord): void {
         const reason = prompt('Причина блокировки:');

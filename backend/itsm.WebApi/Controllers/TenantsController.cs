@@ -36,6 +36,7 @@ public class TenantsController : ControllerBase
     /// <summary>Получить список всех тенантов с информацией о лимитах и использовании.</summary>
     [HttpGet]
     [Authorize(Roles = "tenant_admin")]
+    [ProducesResponseType(typeof(List<TenantDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAllTenants(CancellationToken ct)
     {
         try
@@ -52,6 +53,8 @@ public class TenantsController : ControllerBase
     /// <summary>Получить информацию о конкретном тенанте.</summary>
     [HttpGet("{id:int}")]
     [Authorize(Roles = "tenant_admin")]
+    [ProducesResponseType(typeof(TenantDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetTenant(int id, CancellationToken ct)
     {
         var tenant = await _tenantService.GetByIdAsync(id, ct);

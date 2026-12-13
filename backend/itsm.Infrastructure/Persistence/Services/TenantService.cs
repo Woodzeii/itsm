@@ -42,6 +42,7 @@ public class TenantService : ITenantService
     public async Task<List<TenantDto>> GetAllAsync(CancellationToken ct = default)
     {
         var tenants = await _db.Tenants
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .OrderBy(t => t.CreatedAt)
             .ToListAsync(ct);
@@ -51,7 +52,10 @@ public class TenantService : ITenantService
 
     public async Task<TenantDto?> GetByIdAsync(int tenantId, CancellationToken ct = default)
     {
-        var tenant = await _db.Tenants.FindAsync(new object[] { tenantId }, cancellationToken: ct);
+        var tenant = await _db.Tenants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == tenantId, ct);
         if (tenant is null)
             return null;
 
@@ -493,6 +497,35 @@ public class TenantService : ITenantService
             .Select(group => new { TenantId = group.Key, Bytes = group.Sum(attachment => attachment.SizeBytes) })
             .ToDictionaryAsync(group => group.TenantId, group => group.Bytes, ct);
 
+        var administrators = await _db.Users
+            .IgnoreQueryFilters()
+            .Where(user => user.TenantId.HasValue
+                && tenantIds.Contains(user.TenantId.Value)
+                && user.RoleMappings.Any(mapping =>
+                    mapping.Role.Code == AdminRoleCode
+                    || mapping.Role.Code == TenantOwnerRoleCode))
+            .OrderBy(user => user.CreatedAt)
+            .ThenBy(user => user.Id)
+            .Select(user => new
+            {
+                TenantId = user.TenantId!.Value,
+                Contact = new TenantAdminContactDto(
+                    user.Id,
+                    user.Username,
+                    user.FullName,
+                    user.Email,
+                    user.RoleMappings
+                        .Where(mapping => mapping.Role.Code == AdminRoleCode
+                            || mapping.Role.Code == TenantOwnerRoleCode)
+                        .OrderBy(mapping => mapping.Role.Code)
+                        .Select(mapping => mapping.Role.Code)
+                        .FirstOrDefault() ?? TenantOwnerRoleCode)
+            })
+            .ToListAsync(ct);
+        var firstAdministrators = administrators
+            .GroupBy(item => item.TenantId)
+            .ToDictionary(group => group.Key, group => group.First().Contact);
+
         return tenants.Select(tenant =>
         {
             var dto = ToDto(tenant);
@@ -500,6 +533,7 @@ public class TenantService : ITenantService
             dto.CurrentAssetCount = assetCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentTicketCount = ticketCounts.GetValueOrDefault(tenant.Id);
             dto.CurrentStorageBytes = storageByTenant.GetValueOrDefault(tenant.Id);
+            dto.FirstAdmin = firstAdministrators.GetValueOrDefault(tenant.Id);
             return dto;
         }).ToList();
     }

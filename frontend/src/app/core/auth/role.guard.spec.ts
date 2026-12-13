@@ -2,11 +2,13 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRouteSnapshot, CanActivateFn, UrlTree, convertToParamMap, provideRouter } from '@angular/router';
 import { AuthApi } from './auth-api';
 import {
+    adminAccessGuard,
     adminOnlyAccessGuard,
     internalAccessGuard,
     portalAccessGuard,
     roleSelectionRequiredGuard,
     selectRoleGuard,
+    tenantAdminAccessGuard,
 } from './role.guard';
 
 function runGuard(
@@ -126,5 +128,15 @@ describe('role selection guards', () => {
         setSession(['admin', 'portal_user'], 'portal_user');
 
         expect(runGuard(portalAccessGuard)).toBe(true);
+    });
+
+    it('sends tenant administrators to tenant management without loading Service Desk settings', () => {
+        setSession(['tenant_admin'], 'tenant_admin');
+
+        expect(redirectTarget(runGuard(internalAccessGuard))).toBe('/admin/tenants');
+        expect(runGuard(tenantAdminAccessGuard)).toBe(true);
+        expect(redirectTarget(runGuard(portalAccessGuard))).toBe('/admin/tenants');
+        expect(redirectTarget(runGuard(adminAccessGuard))).toBe('/admin/tenants');
+        expect(redirectTarget(runGuard(adminOnlyAccessGuard))).toBe('/admin/tenants');
     });
 });

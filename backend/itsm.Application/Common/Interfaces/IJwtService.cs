@@ -6,7 +6,7 @@ public interface IJwtService
         int userId,
         string login,
         string email,
-        int tenantId,
+        int? tenantId,
         IEnumerable<string> roles,
         string? activeRole = null);
 }

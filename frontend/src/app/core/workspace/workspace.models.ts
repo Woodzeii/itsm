@@ -476,12 +476,21 @@ export interface TenantRecord {
     currentAssetCount: number;
     currentTicketCount: number;
     currentStorageBytes: number;
+    firstAdmin?: TenantAdminContact | null;
 
     // Вычисляемые проценты
     usersPercentage: number;
     assetsPercentage: number;
     ticketsPercentage: number;
     storagePercentage: number;
+}
+
+export interface TenantAdminContact {
+    userId: number;
+    login: string;
+    fullName: string;
+    email: string;
+    role: string;
 }
 
 export interface TenantUserQuota {

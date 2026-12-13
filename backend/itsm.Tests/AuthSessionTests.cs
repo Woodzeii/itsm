@@ -130,6 +130,23 @@ public class AuthSessionTests
     }
 
     [Fact]
+    public async Task TenantAdmin_CanReadTenantListAndDetailsWithoutTenantClaim()
+    {
+        await ResetTotpAsync("tenant.admin");
+        var client = _factory.CreateClient();
+        var token = await LoginAsync(client, "tenant.admin", "admin123");
+
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        jwt.Claims.Should().Contain(claim => claim.Type == ClaimTypes.Role && claim.Value == "tenant_admin");
+        jwt.Claims.Should().NotContain(claim => claim.Type == "tenant_id");
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        (await client.GetAsync("/api/tenants")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/api/tenants/1")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/api/tenants/999999")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task SelectRole_WithRoleNotAssignedToUser_ReturnsForbidden()
     {
         await ResetTotpAsync(MultiRoleUser);
@@ -196,7 +213,7 @@ public class AuthSessionTests
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
-        var user = await db.Users.SingleAsync(u => u.Username == username);
+        var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.Username == username);
         user.IsTwoFactorEnabled = false;
         user.TwoFaSecret = null;
         user.TwoFactorEnabledAt = null;

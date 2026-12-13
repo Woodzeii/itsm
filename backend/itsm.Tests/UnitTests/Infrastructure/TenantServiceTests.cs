@@ -228,6 +228,12 @@ public class TenantServiceTests
             TenantId = defaultTenant.Id,
             IsActive = false
         });
+        var tenantOwnerRoleId = await db.SystemRoles
+            .Where(role => role.Code == "tenant_owner")
+            .Select(role => role.Id)
+            .SingleAsync();
+        seededUsers[0].CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        seededUsers[0].RoleMappings.Add(new UserRoleMapping { RoleId = tenantOwnerRoleId });
         await db.SaveChangesAsync();
 
         db.Assets.Add(new Asset
@@ -270,7 +276,19 @@ public class TenantServiceTests
         defaultTenantDto.CurrentAssetCount.Should().Be(1);
         defaultTenantDto.CurrentTicketCount.Should().Be(1);
         defaultTenantDto.CurrentStorageBytes.Should().Be(123);
+        defaultTenantDto.FirstAdmin.Should().Be(new TenantAdminContactDto(
+            seededUsers[0].Id,
+            seededUsers[0].Username,
+            seededUsers[0].FullName,
+            seededUsers[0].Email,
+            "tenant_owner"));
         tenants.Single(tenant => tenant.Id == secondTenant.Id).CurrentUserCount.Should().Be(1);
+
+        var otherTenantDetails = await service.GetByIdAsync(secondTenant.Id);
+        otherTenantDetails.Should().NotBeNull();
+        otherTenantDetails!.Id.Should().Be(secondTenant.Id);
+        otherTenantDetails.CurrentUserCount.Should().Be(1);
+        otherTenantDetails.FirstAdmin.Should().BeNull();
     }
 
     [Fact]
