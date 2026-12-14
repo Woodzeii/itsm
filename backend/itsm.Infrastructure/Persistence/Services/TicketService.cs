@@ -26,15 +26,24 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     private const string InProgressStatusCode = "in_progress";
     private const long MaxAttachmentSizeBytes = 10 * 1024 * 1024;
 
-    public async Task<IReadOnlyList<TicketResponse>> GetQueueAsync(CancellationToken ct = default, string? search = null)
+    public async Task<IReadOnlyList<TicketResponse>> GetQueueAsync(
+        CancellationToken ct = default,
+        string? search = null,
+        bool includeClosed = false)
     {
         var query = TicketQuery();
+        if (!includeClosed && string.IsNullOrWhiteSpace(search))
+            query = query.Where(ticket => ticket.Status.Code != ClosedStatusCode);
+
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = $"%{search.Trim()}%";
             query = query.Where(ticket =>
                 EF.Functions.ILike(ticket.TicketNumber, term)
-                || EF.Functions.ILike(ticket.Title, term));
+                || EF.Functions.ILike(ticket.Id.ToString(), term)
+                || EF.Functions.ILike(ticket.Title, term)
+                || (ticket.Requester != null && EF.Functions.ILike(ticket.Requester.FullName, term))
+                || EF.Functions.ILike(ticket.Creator.FullName, term));
         }
 
         var tickets = await query

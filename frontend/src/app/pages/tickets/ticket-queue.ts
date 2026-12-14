@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Subscription, interval } from 'rxjs';
+import { Subject, Subscription, debounceTime, interval } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
@@ -43,19 +43,22 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       <div class="queue-layout">
         <section class="panel queue">
           <div class="filters">
-            <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" placeholder="Номер, тема или автор" /></label>
+            <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" (ngModelChange)="onSearchChange()" placeholder="Номер, тема или автор" /></label>
             <select aria-label="Фильтр по типу" [(ngModel)]="typeFilter"><option value="">Все типы</option>@for (type of types; track type) { <option>{{ type }}</option> }</select>
             <select aria-label="Фильтр по исполнителю" [(ngModel)]="assigneeFilter"><option value="">Все исполнители</option>@for (assignee of assignees; track assignee) { <option>{{ assignee }}</option> }</select>
             <select aria-label="Фильтр по статусу" [(ngModel)]="statusFilter"><option value="">Все статусы</option>@for (status of statuses; track status) { <option>{{ status }}</option> }</select>
             <select aria-label="Фильтр по критичности" [(ngModel)]="priorityFilter"><option value="">Вся критичность</option>@for (priority of priorities; track priority) { <option>{{ priority }}</option> }</select>
+            <label class="internal-toggle"><input type="checkbox" [(ngModel)]="showClosedTickets" (ngModelChange)="onClosedTicketsChange()" />Показывать закрытые</label>
           </div>
-          <div class="table-scroll"><table><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
+          <div class="table-scroll"><table><colgroup><col style="width:22%"><col style="width:10%"><col style="width:10%"><col style="width:9%"><col style="width:12%"><col style="width:18.5%"><col style="width:18.5%"></colgroup><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
             @for (ticket of filteredTickets; track ticket.id) {
               <tr [class.active]="selected?.id === ticket.id" (click)="select(ticket)"><td><strong>{{ ticket.ticketNumber || ticket.id }}</strong><span>{{ ticket.title }}</span><small>{{ ticket.requester }} · {{ ticket.createdOn || ticket.createdAt }}</small></td><td>{{ ticket.type }}</td><td><span class="tag" [class.high]="ticket.priority === 'Высокий'">{{ ticket.priority }}</span></td><td>{{ ticket.status }}</td><td>{{ ticket.assignee || 'Не назначен' }}</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaDisplayValue(ticket, 'reaction') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaStateLabel(ticket, 'reaction') }}</small>@if (ticket.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.reactionSlaDeadline">{{ ticket.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualReactionTime">{{ ticket.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaDisplayValue(ticket, 'resolution') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaStateLabel(ticket, 'resolution') }}</small>@if (ticket.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.resolutionSlaDeadline">{{ ticket.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualResolutionTime">{{ ticket.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td></tr>
             }
             @if (!filteredTickets.length) { <tr><td colspan="7" class="empty">Заявок по заданным фильтрам нет</td></tr> }
           </tbody></table></div>
-          <footer>{{ filteredTickets.length }} из {{ tickets.length }} заявок · общая очередь</footer>
+          <footer>{{ filteredTickets.length }} из {{ tickets.length }} заявок · общая очередь
+            @if (!filteredTickets.length && !showClosedTickets && !query.trim()) { <button class="show-closed-link" type="button" (click)="showClosedTicketsNow()">Показать закрытые заявки</button> }
+          </footer>
         </section>
 
         <aside class="panel ticket-detail">
@@ -167,16 +170,16 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .create-actions { display:flex; gap:8px; padding-top:10px; border-top:1px solid #edf0f4; }
       .eyebrow { margin:0 0 5px; color:#8a94a2; font-size:10px; } .panel { min-width:0; border:1px solid #e1e6ec; border-radius:8px; background:#fff; }
       .queue-layout { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:14px; align-items:start; }
-      .queue { overflow:hidden; } .filters { display:grid; grid-template-columns:minmax(160px,1.5fr) repeat(4,minmax(120px,1fr)); gap:8px; padding:12px; border-bottom:1px solid #edf0f4; }
-      input,select,textarea,button { font:inherit; } .filters select,.search { min-width:0; height:34px; padding:0 8px; border:1px solid #e0e5eb; border-radius:5px; background:#fff; color:#596474; font-size:10px; }
+      .queue { overflow:hidden; } .filters { display:grid; grid-template-columns:minmax(130px,1.4fr) repeat(4,minmax(82px,1fr)) auto; gap:7px; padding:10px; border-bottom:1px solid #edf0f4; }
+      input,select,textarea,button { font:inherit; } .filters select,.search { min-width:0; height:32px; padding:0 6px; border:1px solid #e0e5eb; border-radius:5px; background:#fff; color:#596474; font-size:9px; }
       .search { display:flex; align-items:center; gap:6px; background:#f8f9fb; color:#8792a0; font-size:18px; } .search input { width:100%; min-width:0; border:0; outline:0; background:transparent; font-size:10px; }
-      .table-scroll { overflow:auto; } table { width:100%; min-width:900px; border-collapse:collapse; text-align:left; }
-      th { padding:9px 8px; border-bottom:1px solid #edf0f4; color:#9099a6; font-size:9px; text-transform:uppercase; }
-      td { padding:10px 8px; border-bottom:1px solid #f0f2f5; color:#606b79; font-size:9px; white-space:nowrap; }
-      tbody tr { cursor:pointer; } tbody tr:hover,tbody tr.active { background:#f3f7fd; } td:first-child { min-width:205px; white-space:normal; }
+      .table-scroll { overflow-x:auto; } table { width:100%; table-layout:fixed; border-collapse:collapse; }
+      th { padding:8px 4px; border-bottom:1px solid #edf0f4; color:#9099a6; font-size:8px; text-transform:uppercase; }
+      td { padding:8px 4px; border-bottom:1px solid #f0f2f5; color:#606b79; font-size:9px; }
+      tbody tr { cursor:pointer; } tbody tr:hover,tbody tr.active { background:#f3f7fd; }
       td:first-child strong { margin-right:6px; color:#3475d1; } td:first-child span { color:#394352; font-weight:600; } td:first-child small { display:block; margin-top:4px; color:#9aa3b1; }
       .tag { padding:3px 6px; border-radius:4px; background:#eff2f5; font-size:9px; } .tag.high { background:#fff2e8; color:#c66c30; }
-      footer { padding:10px 13px; color:#8e98a5; font-size:9px; }
+      footer { padding:10px 13px; color:#8e98a5; font-size:9px; } .show-closed-link { padding:0; border:0; background:none; color:#3475d1; text-decoration:underline; cursor:pointer; }
       .ticket-detail { position:sticky; top:12px; max-height:calc(100vh - 102px); overflow:auto; padding:15px; }
       .detail-heading { align-items:flex-start; } .detail-heading h2 { line-height:1.4; }
       .icon-button { width:27px; height:27px; border:0; border-radius:5px; background:#f2f4f7; color:#637080; cursor:pointer; }
@@ -184,7 +187,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .assignment,.priority-edit { display:flex; align-items:end; gap:8px; margin:8px 0; }
       .assignment label,.priority-edit label { min-width:0; flex:1; display:grid; gap:5px; color:#697586; font-size:9px; }
       .ticket-facts small,.ticket-facts strong { display:block; } .ticket-facts small { margin-bottom:4px; color:#9099a6; font-size:9px; } .ticket-facts strong { color:#45505e; font-size:10px; }
-      .sla-deadline { display:block; margin-top:3px; color:#8e98a5; font-size:8px; white-space:nowrap; } .ticket-facts .sla-deadline { margin:3px 0 0; } .sla-value { display:block; font-size:11px; font-weight:700; } .sla-state { display:block; margin-top:2px; font-size:9px; } .sla-running { color:#526179; } .sla-paused { color:#a66a1f; } .sla-completed { color:#198754; } .sla-breached { color:#c0392b; } .sla-pending { color:#7c8797; }
+      .sla-deadline { display:block; margin-top:3px; color:#8e98a5; font-size:8px; overflow-wrap:anywhere; } .ticket-facts .sla-deadline { margin:3px 0 0; } .sla-value { display:block; font-size:11px; font-weight:700; } .sla-state { display:block; margin-top:2px; font-size:9px; } .sla-running { color:#526179; } .sla-paused { color:#a66a1f; } .sla-completed { color:#198754; } .sla-breached { color:#c0392b; } .sla-pending { color:#7c8797; }
       .primary,.outline,.secondary { min-height:34px; padding:0 10px; border:0; border-radius:5px; cursor:pointer; font-size:10px; font-weight:650; }
       .primary { background:#2563eb; color:white; } .outline { border:1px solid #e5dada; background:#fff; color:#b04e4e; }
       .transition,.escalation-action { width:100%; margin-bottom:8px; } .secondary { border:1px solid #dfe4ea; background:#fff; color:#566171; }
@@ -248,6 +251,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     private readonly route = inject(ActivatedRoute);
     private slaClock = Date.now();
     private slaClockSubscription?: Subscription;
+    private routeSubscription?: Subscription;
+    private queueSearchSubscription?: Subscription;
+    private readonly queueSearchChanges = new Subject<void>();
+    private queueLoadVersion = 0;
 
     tickets: Ticket[] = [];
     statusTransitions: TicketStatusTransitionOption[] = [];
@@ -272,6 +279,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     private commentsOffset = 0;
     private historyOffset = 0;
     query = '';
+    showClosedTickets = false;
     typeFilter = '';
     assigneeFilter = '';
     statusFilter = '';
@@ -320,7 +328,20 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     get filteredTickets(): Ticket[] {
         const query = this.query.toLocaleLowerCase();
-        return this.tickets.filter(ticket => (!this.typeFilter || ticket.type === this.typeFilter) && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter) && (!this.statusFilter || ticket.status === this.statusFilter) && (!this.priorityFilter || ticket.priority === this.priorityFilter) && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
+        return this.tickets.filter(ticket =>
+            (this.showClosedTickets || !!query || !ticket.status.toLocaleLowerCase().includes('закрыт'))
+            && (!this.typeFilter || ticket.type === this.typeFilter)
+            && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter)
+            && (!this.statusFilter || ticket.status === this.statusFilter)
+            && (!this.priorityFilter || ticket.priority === this.priorityFilter)
+            && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester} ${ticket.creatorName ?? ''}`.toLocaleLowerCase().includes(query),
+        );
+    }
+    onSearchChange(): void { this.queueSearchChanges.next(); }
+    onClosedTicketsChange(): void { this.load(true); }
+    showClosedTicketsNow(): void {
+        this.showClosedTickets = true;
+        this.onClosedTicketsChange();
     }
     get nextStatus(): { name: string; statusId: number } | null {
         if (!this.selected?.statusId) return null;
@@ -403,7 +424,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         });
         this.isEngineer = this.auth.canRead();
         this.canUseInternalComments = this.auth.getRole() === 'admin' || this.auth.getRole() === 'agent';
-        this.load();
+        this.queueSearchSubscription = this.queueSearchChanges.pipe(debounceTime(250)).subscribe(() => this.load(true));
         this.ticketsApi.getTicketStatusTransitions().subscribe({
             next: transitions => {
                 this.statusTransitions = transitions;
@@ -429,13 +450,27 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.changeDetector.markForCheck();
             },
         });
-        this.route.queryParamMap.subscribe(params => {
-            this.query = params.get('q') ?? '';
-            if (params.get('create') === 'true') this.openCreate();
+        let isFirstRouteUpdate = true;
+        let previousTicketId: number | null = null;
+        this.routeSubscription = this.route.queryParamMap.subscribe(params => {
+            const routeQuery = params.get('q') ?? '';
+            const queryChanged = this.query !== routeQuery;
+            this.query = routeQuery;
             const ticketId = Number(params.get('ticketId'));
-            if (Number.isFinite(ticketId) && ticketId > 0) {
-                this.pendingTicketId = ticketId;
-                const ticket = this.tickets.find(item => item.id === String(ticketId));
+            const routeTicketId = Number.isFinite(ticketId) && ticketId > 0 ? ticketId : null;
+            this.pendingTicketId = routeTicketId;
+            if (routeTicketId !== null) {
+                this.showClosedTickets = true;
+            } else if (previousTicketId !== null) {
+                this.showClosedTickets = false;
+            }
+            const ticketIdChanged = routeTicketId !== previousTicketId;
+            if (isFirstRouteUpdate || queryChanged || ticketIdChanged) this.load(true);
+            isFirstRouteUpdate = false;
+            previousTicketId = routeTicketId;
+            if (params.get('create') === 'true') this.openCreate();
+            if (routeTicketId !== null) {
+                const ticket = this.tickets.find(item => item.id === String(routeTicketId));
                 if (ticket) this.select(ticket);
             }
             this.changeDetector.markForCheck();
@@ -444,6 +479,8 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
 
     ngOnDestroy(): void {
           this.slaClockSubscription?.unsubscribe();
+          this.routeSubscription?.unsubscribe();
+          this.queueSearchSubscription?.unsubscribe();
     }
 
     private formatSlaCountdown(deadline: string | null | undefined): string {
@@ -875,23 +912,34 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         };
         this.loadHistory(ticket.id);
     }
-    private load(resetSelection = true): void { this.ticketsApi.getTickets().subscribe({ next: tickets => {
-        this.tickets = tickets;
-        if (resetSelection) this.selected = null;
-        else if (this.selected) {
-            const refreshedTicket = tickets.find(ticket => ticket.id === this.selected?.id);
-            if (refreshedTicket) this.updateTicket(refreshedTicket);
-        }
-        if (this.pendingTicketId !== null) {
-            const ticket = tickets.find(item => item.id === String(this.pendingTicketId));
-            if (ticket) {
-                this.pendingTicketId = null;
-                this.select(ticket);
-            }
-        }
+    private load(resetSelection = true): void {
+        const requestVersion = ++this.queueLoadVersion;
+        this.ticketsApi.getTickets(this.query.trim() || undefined, this.showClosedTickets).subscribe({
+            next: tickets => {
+                if (requestVersion !== this.queueLoadVersion) return;
+                this.tickets = tickets;
+                if (resetSelection) this.selected = null;
+                else if (this.selected) {
+                    const refreshedTicket = tickets.find(ticket => ticket.id === this.selected?.id);
+                    if (refreshedTicket) this.updateTicket(refreshedTicket);
+                }
+                if (this.pendingTicketId !== null) {
+                    const ticket = tickets.find(item => item.id === String(this.pendingTicketId));
+                    if (ticket) {
+                        this.pendingTicketId = null;
+                        this.select(ticket);
+                    }
+                }
 
-        this.changeDetector.markForCheck();
-    }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } }); }
+                this.changeDetector.markForCheck();
+            },
+            error: err => {
+                if (requestVersion !== this.queueLoadVersion) return;
+                this.error = err.message;
+                this.changeDetector.markForCheck();
+            }
+        });
+    }
     private loadHistory(ticketId: string): void {
         this.loadingHistory = true;
         this.loadingOlderHistory = false;

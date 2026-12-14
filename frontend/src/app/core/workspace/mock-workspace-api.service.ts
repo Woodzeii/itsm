@@ -228,7 +228,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         });
     }
 
-    getTickets(): Observable<Ticket[]> { return of([...this.tickets]); }
+    getTickets(search?: string, includeClosed = false): Observable<Ticket[]> {
+        const term = search?.trim().toLocaleLowerCase();
+        return of(this.tickets.filter(ticket =>
+            (includeClosed || !!term || !ticket.status.toLocaleLowerCase().includes('закрыт'))
+            && (!term || `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester} ${ticket.creatorName ?? ''}`
+                .toLocaleLowerCase().includes(term)),
+        ));
+    }
     getAssets(): Observable<AssetRecord[]> { return of(this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset)); }
     getAssetClasses(): Observable<AssetClassOption[]> { return of(this.assetClasses.filter(assetClass => assetClass.active).map(assetClass => ({ ...assetClass, attributes: assetClass.attributes.map(attribute => ({ ...attribute, options: [...attribute.options] })) }))); }
     getEscalations(): Observable<Escalation[]> { return of([...this.escalations]); }

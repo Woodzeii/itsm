@@ -514,6 +514,16 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(ticket!.id).toBe('42');
     });
 
+    it('requests closed queue matches when searching and all tickets when explicitly enabled', () => {
+        service.getTickets(' VPN-42 ', true).subscribe();
+
+        const request = http.expectOne(
+            `${environment.apiBaseUrl}/tickets?search=VPN-42&includeClosed=true`,
+        );
+        expect(request.request.method).toBe('GET');
+        request.flush([]);
+    });
+
     it('maps backend ticket responses to the frontend ticket model', () => {
         let ticket: unknown;
         service.getTickets().subscribe(tickets => ticket = tickets[0]);

@@ -1228,6 +1228,27 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
+    public async Task QueueHidesClosedTicketsByDefaultButIncludesThemForSearchOrExplicitRequest()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(scope.Db);
+        var open = await CreateTicketAsync(scope.Db, creator.Id);
+        var closed = await CreateTicketAsync(scope.Db, creator.Id, statusId: 5);
+        closed.Title = "Closed VPN issue";
+        await scope.Db.SaveChangesAsync();
+
+        var defaultQueue = await service.GetQueueAsync();
+        var searchedQueue = await service.GetQueueAsync(search: "Closed VPN");
+        var completeQueue = await service.GetQueueAsync(includeClosed: true);
+
+        Assert.Contains(defaultQueue, ticket => ticket.Id == open.Id);
+        Assert.DoesNotContain(defaultQueue, ticket => ticket.Id == closed.Id);
+        Assert.Contains(searchedQueue, ticket => ticket.Id == closed.Id);
+        Assert.Contains(completeQueue, ticket => ticket.Id == closed.Id);
+    }
+
+    [Fact]
     public async Task AttachmentUploadCanOnlyBeConsumedOnceByItsUploaderForItsTicket()
     {
         await using var scope = await fixture.CreateScopeAsync();

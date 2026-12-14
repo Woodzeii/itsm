@@ -68,8 +68,11 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             params: { periodDays, timeZoneId },
         });
     }
-    getTickets() {
-        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`).pipe(
+    getTickets(search?: string, includeClosed = false) {
+        const params: Record<string, string | boolean> = {};
+        if (search?.trim()) params['search'] = search.trim();
+        if (includeClosed) params['includeClosed'] = true;
+        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`, { params }).pipe(
             map(tickets => {
                 tickets.forEach(ticket => this.rememberLookups(ticket));
                 return tickets.map(toTicket);

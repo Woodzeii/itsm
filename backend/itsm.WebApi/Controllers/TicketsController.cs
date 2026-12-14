@@ -18,8 +18,11 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
     [Authorize(Roles = "admin,tenant_owner,manager,agent")]
     [EndpointSummary("Получить очередь заявок")]
     [ProducesResponseType(typeof(IReadOnlyList<TicketResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<TicketResponse>>> GetQueue(CancellationToken ct)
-        => Ok(await service.GetQueueAsync(ct));
+    public async Task<ActionResult<IReadOnlyList<TicketResponse>>> GetQueue(
+        [FromQuery] string? search,
+        [FromQuery] bool includeClosed,
+        CancellationToken ct)
+        => Ok(await service.GetQueueAsync(ct, search, includeClosed));
 
     [HttpGet("mine")]
     [EndpointSummary("Получить заявки текущего пользователя")]

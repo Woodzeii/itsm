@@ -32,7 +32,7 @@ export class WorkspaceService {
 
     get supportsTicketTypeConfiguration() { return this.api.supportsTicketTypeConfiguration; }
     getOverview(periodDays?: number, timeZoneId?: string) { return this.api.getOverview(periodDays, timeZoneId); }
-    getTickets() { return this.api.getTickets(); }
+    getTickets(search?: string, includeClosed?: boolean) { return this.api.getTickets(search, includeClosed); }
     getAssets() { return this.api.getAssets(); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }

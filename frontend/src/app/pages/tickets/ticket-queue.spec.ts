@@ -32,6 +32,14 @@ describe('TicketQueueComponent real queue', () => {
         assignee: 'Пётр Петров',
         assigneeId: 5,
     };
+    const closedTicket: Ticket = {
+        ...openTicket,
+        id: '44',
+        title: 'Закрытая заявка о VPN',
+        status: 'Закрыта',
+        statusId: 5,
+        creatorName: 'Анна Белова',
+    };
 
     let api: {
         getTickets: ReturnType<typeof vi.fn>;
@@ -175,8 +183,46 @@ describe('TicketQueueComponent real queue', () => {
     it('loads the engineer queue from GET /api/tickets through the HTTP service', () => {
         const component = createComponent();
 
-        expect(api.getTickets).toHaveBeenCalled();
+        expect(api.getTickets).toHaveBeenCalledWith(undefined, false);
         expect(component.tickets.map(ticket => ticket.id)).toEqual(['42', '43']);
+    });
+
+    it('hides closed tickets by default and includes them when requested', () => {
+        api.getTickets.mockReturnValue(of([openTicket, closedTicket]));
+        const fixture = createFixture();
+        const component = fixture.componentInstance;
+
+        expect(component.filteredTickets.map(ticket => ticket.id)).toEqual(['42']);
+
+        component.showClosedTickets = true;
+        component.onClosedTicketsChange();
+        expect(api.getTickets).toHaveBeenLastCalledWith(undefined, true);
+        expect(component.filteredTickets.map(ticket => ticket.id)).toEqual(['42', '44']);
+    });
+
+    it('searches closed tickets and offers them when the open queue is empty', () => {
+        vi.useFakeTimers();
+        api.getTickets.mockReturnValue(of([closedTicket]));
+
+        try {
+            const emptyFixture = createFixture();
+            expect(emptyFixture.nativeElement.querySelector('.show-closed-link')).not.toBeNull();
+            emptyFixture.nativeElement.querySelector('.show-closed-link').click();
+            expect(api.getTickets).toHaveBeenLastCalledWith(undefined, true);
+            emptyFixture.destroy();
+
+            const searchFixture = createFixture();
+            const searchComponent = searchFixture.componentInstance;
+            searchComponent.query = 'Анна Белова';
+            searchComponent.onSearchChange();
+            vi.advanceTimersByTime(250);
+
+            expect(api.getTickets).toHaveBeenLastCalledWith('Анна Белова', false);
+            expect(searchComponent.filteredTickets.map(ticket => ticket.id)).toEqual(['44']);
+            searchFixture.destroy();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('shows absolute reaction and resolution deadlines in the queue and ticket details', () => {
@@ -426,6 +472,17 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.showCreateForm).toBe(true);
         expect(api.getPortalTicketTypes).toHaveBeenCalled();
         expect(component.newTicketTypeId).toBe('1');
+    });
+
+    it('includes a closed ticket when opened through a direct ticket link', () => {
+        api.getTickets.mockReturnValue(of([closedTicket]));
+        const fixture = createFixture();
+
+        queryParams.next(convertToParamMap({ ticketId: '44' }));
+
+        expect(api.getTickets).toHaveBeenLastCalledWith(undefined, true);
+        expect(fixture.componentInstance.showClosedTickets).toBe(true);
+        expect(fixture.componentInstance.selected?.id).toBe('44');
     });
 
     it('loads requester options for staff so a ticket can be created on behalf of a user', () => {
