@@ -2230,18 +2230,43 @@ app-admin-workspace .icon-button {
 
 app-admin-workspace .field-list {
     display: grid;
+    gap: 10px;
 }
 
 app-admin-workspace .field-row {
-    padding: 14px 38px 14px 32px;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    column-gap: 4px;
+    padding: 14px 38px 14px 4px;
+    border: 1px solid #d5deea;
+    border-radius: 8px;
+    background: #fff;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+app-admin-workspace .field-main,
+app-admin-workspace .field-options {
+    grid-column: 2;
+    min-width: 0;
+}
+
+app-admin-workspace .field-row:hover {
+    border-color: #b7c8dc;
+}
+
+app-admin-workspace .field-list-help {
+    margin: 0 0 10px;
+    color: #647286;
+    font-size: 12px;
 }
 
 app-admin-workspace .drag-handle {
-    position: absolute;
-    top: 14px;
-    left: 0;
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
     width: 24px;
     height: 28px;
+    margin-top: 2px;
     border: 0;
     border-radius: 4px;
     background: transparent;
@@ -2249,6 +2274,11 @@ app-admin-workspace .drag-handle {
     font-size: 18px;
     cursor: grab;
     touch-action: none;
+}
+
+app-admin-workspace .drag-handle:focus-visible {
+    outline: 2px solid #3974c6;
+    outline-offset: 2px;
 }
 
 app-admin-workspace .drag-handle:active {
@@ -2267,16 +2297,67 @@ app-admin-workspace .field-delete {
     line-height: 1;
 }
 
-app-admin-workspace .field-row.cdk-drag-preview {
-    padding: 14px 38px 14px 32px;
-    border: 1px solid #dfe4ea;
-    border-radius: 5px;
-    background: #fff;
-    box-shadow: 0 7px 18px rgba(27, 39, 55, .16);
+app-admin-workspace .field-row.cdk-drag-placeholder {
+    border: 1px dashed #7e9fc9;
+    background: #f3f7fc;
+    opacity: .7;
+}
+
+.field-row-preview {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    column-gap: 4px;
+    box-sizing: border-box;
+    padding: 14px 38px 14px 4px !important;
+    border: 1px solid #8eacd2 !important;
+    border-radius: 8px !important;
+    background: #fff !important;
+    box-shadow: 0 10px 24px rgba(27, 39, 55, .2) !important;
+    opacity: .98;
+    pointer-events: none;
+}
+
+.field-row-preview .field-main,
+.field-row-preview .field-options {
+    grid-column: 2;
+    min-width: 0;
+}
+
+.field-row-preview .drag-handle {
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 2px;
 }
 
 app-admin-workspace .field-list.cdk-drop-list-dragging .field-row:not(.cdk-drag-placeholder) {
     transition: transform 180ms ease;
+}
+
+app-admin-workspace .field-options {
+    padding-top: 10px;
+    border-top: 1px solid #dfe5ec;
+}
+
+app-admin-workspace .add-field {
+    border: 1px solid #dfe5ec;
+    border-radius: 8px;
+}
+
+html[data-theme='dark'] app-admin-workspace .field-row,
+html[data-theme='dark'] .field-row-preview {
+    border-color: var(--app-border) !important;
+    background: var(--app-surface) !important;
+    color: var(--app-text);
+}
+
+html[data-theme='dark'] app-admin-workspace .field-list-help {
+    color: var(--app-muted);
+}
+
+html[data-theme='dark'] app-admin-workspace .field-row.cdk-drag-placeholder {
+    border-color: var(--app-primary) !important;
+    background: var(--app-hover) !important;
 }
 
 html[data-theme='dark'] app-admin-workspace .type-modal,
