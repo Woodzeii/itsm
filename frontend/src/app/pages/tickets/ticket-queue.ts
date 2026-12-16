@@ -175,8 +175,8 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .create-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:14px; padding:16px; }
       .create-heading,.wide,.create-actions { grid-column:1/-1; }
       .create-heading { display:flex; align-items:center; justify-content:space-between; }
-      .create-form label { display:grid; gap:5px; color:#697586; font-size:10px; }
-      .create-form input,.create-form select,.create-form textarea { min-width:0; box-sizing:border-box; width:100%; min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; background:#fff; font-size:10px; }
+      .create-form label { display:grid; align-content:start; gap:5px; color:#697586; font-size:10px; }
+      .create-form input,.create-form select,.create-form textarea { min-width:0; box-sizing:border-box; width:100%; height:36px; min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; background:#fff; font-size:10px; }
       .create-form textarea { min-height:72px; resize:vertical; }
       .create-actions { display:flex; gap:8px; padding-top:10px; border-top:1px solid #edf0f4; }
       .eyebrow { margin:0 0 5px; color:#8a94a2; font-size:10px; } .panel { min-width:0; border:1px solid #e1e6ec; border-radius:8px; background:#fff; }
