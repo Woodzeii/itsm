@@ -66,7 +66,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
 
     private readonly assets: AssetDetails[] = [
-        { id: 'LT-00231', name: 'Ноутбук Lenovo ThinkPad', owner: 'Анна Белова', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Ноутбук', type: 'Ноутбук', warehouse: 'Основной склад', location: 'Офис, этаж 3', department: 'Сервис-деск', attributes: { manufacturer: 'Lenovo', model: 'ThinkPad T14', serial_number: 'SN-LT-231' }, history: [{ id: 'ah1', event: 'Выдан со склада', actor: 'Иван Петров', createdAt: '2026-09-28 09:10', details: 'Основной склад → Анна Белова' }], movements: [], relatedTickets: [] },
+        { id: 'LT-00231', name: 'Ноутбук Lenovo ThinkPad', owner: 'Анна Белова', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Ноутбук', type: 'Ноутбук', assetClassCode: 'laptop', assignedUserId: 3, serialNumber: 'SN-LT-231', history: [{ id: 'ah1', event: 'Выдан со склада', actor: 'Иван Петров', createdAt: '2026-09-28 09:10', details: 'Основной склад → Анна Белова' }], movements: [], relatedTickets: [] },
         { id: 'SRV-00084', name: 'Сервер приложений CRM', owner: 'ИТ-инфраструктура', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Сервер', type: 'Сервер', warehouse: 'Основной склад', location: 'Серверная 1', department: 'ИТ-инфраструктура', attributes: { manufacturer: 'Dell', model: 'PowerEdge R650', rack: 'R1' }, history: [], movements: [], relatedTickets: [] },
         { id: 'MON-00142', name: 'Монитор Dell U2722D', owner: 'Анна Белова', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Монитор', type: 'Монитор', warehouse: 'Основной склад', location: 'Офис, этаж 3', department: 'Дизайн', attributes: { manufacturer: 'Dell', model: 'U2722D', diagonal: '27' }, history: [], movements: [], relatedTickets: [] },
         { id: 'LIC-00097', name: 'Лицензия Figma Professional', owner: 'Дизайн-команда', status: 'Истекает через 14 дней', lifecycle: 'В эксплуатации', className: 'Лицензия', type: 'Лицензия', warehouse: '—', location: 'Облачная лицензия', department: 'Дизайн', attributes: { vendor: 'Figma', expiry_date: '2026-10-24' }, history: [], movements: [], relatedTickets: [] },
@@ -249,6 +249,12 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     getTickets(): Observable<Ticket[]> { return of([...this.tickets]); }
     getAssets(): Observable<AssetRecord[]> { return of(this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset)); }
+    getRepairAssets(): Observable<AssetRecord[]> {
+        const userId = this.auth.getUserId();
+        return of(this.assets
+            .filter(asset => asset.assignedUserId === userId && asset.lifecycle === 'В эксплуатации')
+            .map(({ history, movements, relatedTickets, ...asset }) => asset));
+    }
     getAssetClasses(): Observable<AssetClassOption[]> { return of(this.assetClasses.filter(assetClass => assetClass.active).map(assetClass => ({ ...assetClass, attributes: assetClass.attributes.map(attribute => ({ ...attribute, options: [...attribute.options] })) }))); }
     getEscalations(): Observable<Escalation[]> { return of([...this.escalations]); }
     acceptEscalation(ticketRef: string): Observable<void> {
@@ -302,7 +308,19 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         if (!status) return this.fail('Указан несуществующий статус заявки.');
         const ticket = this.findTicket(ticketId);
         if (!this.settings.statusTransitions[ticket.status]?.includes(status)) return this.fail(`Недопустимый переход: ${ticket.status} → ${status}`);
+        const repairAsset = ticket.type === 'Тикет на ремонт' && status === 'В работе' && ticket.assetId
+            ? this.findAsset(ticket.assetId)
+            : null;
+        if (repairAsset && !['На складе', 'В эксплуатации'].includes(repairAsset.lifecycle ?? '')
+            && repairAsset.lifecycle !== 'В ремонте')
+            return this.fail('Перед началом ремонта актив должен быть на складе или в эксплуатации.');
         ticket.status = status;
+        if (repairAsset && repairAsset.lifecycle !== 'В ремонте') {
+            const previousStage = repairAsset.lifecycle;
+            repairAsset.lifecycle = 'В ремонте';
+            repairAsset.status = 'В ремонте';
+            this.addAssetHistory(repairAsset, 'Этап изменен: В ремонте', 'Инженер ТП', `${previousStage} → В ремонте · Заявка ${ticket.id}`);
+        }
         if (status === 'Закрыта') ticket.closedOn = new Date().toISOString().slice(0, 10);
         this.recordTicketHistory(ticket, `Статус изменен: ${status}`, 'Инженер ТП');
         return of(ticket);
@@ -735,8 +753,8 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     getPortalTicketTypes(): Observable<PortalTicketType[]> {
         return of(this.ticketTypes
-            .filter(type => type.portalAvailable && !type.repair)
-            .map((type, index) => ({ id: index + 1, name: type.name })));
+            .filter(type => type.portalAvailable || type.repair)
+            .map((type, index) => ({ id: index + 1, name: type.name, repair: type.repair })));
     }
 
     getRequesters(): Observable<RequesterOption[]> {
@@ -753,7 +771,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     createPortalTicket(request: PortalTicketRequest): Observable<Ticket> {
         const type = this.ticketTypes.find(item => item.name === request.type);
-        if (!type?.portalAvailable || type.repair) return this.fail('Этот тип заявки недоступен на портале.');
+        if (!type || (!type.portalAvailable && !type.repair)) return this.fail('Этот тип заявки недоступен на портале.');
+        if (type.repair) {
+            const asset = request.assetId ? this.assets.find(item => item.id === request.assetId || item.recordId === request.assetId) : undefined;
+            if (!asset || asset.lifecycle !== 'В эксплуатации' || asset.assignedUserId !== this.auth.getUserId())
+                return this.fail('Создать заявку на ремонт можно только для актива, закрепленного за вами.');
+            if (this.tickets.some(ticket => ticket.type === type.name && ticket.assetId === request.assetId && ticket.status !== 'Закрыта'))
+                return this.fail('Для этого актива уже есть незакрытая заявка на ремонт.');
+        }
         const ticket = this.createTicket({ ...request, requesterLogin: this.auth.getLogin() });
         const created = this.tickets[0];
         created.comments = [...(created.comments ?? []), ...(request.attachments?.length ? [{ id: this.id('comment'), author: request.requester, message: `${request.attachments.length} файл(а) приложено к заявке.`, createdAt: this.now(), internal: false, attachments: request.attachments.map(file => file.name) }] : [])];

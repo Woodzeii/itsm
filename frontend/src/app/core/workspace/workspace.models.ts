@@ -99,6 +99,7 @@ export interface CriticalityLevelOption {
 export interface PortalTicketType {
     id: number;
     name: string;
+    repair?: boolean;
 }
 
 export interface TicketFormType {

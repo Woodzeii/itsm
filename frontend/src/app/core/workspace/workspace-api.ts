@@ -98,6 +98,7 @@ export abstract class WorkspaceApi {
     abstract downloadReportCsv(reportType: string, from: string | undefined, to: string | undefined): Observable<Blob>;
     abstract getPortalTickets(): Observable<Ticket[]>;
     abstract getPortalTicketTypes(): Observable<PortalTicketType[]>;
+    abstract getRepairAssets(): Observable<AssetRecord[]>;
     abstract getRequesters(): Observable<RequesterOption[]>;
     abstract createPortalTicket(request: PortalTicketRequest): Observable<Ticket>;
     abstract addPortalComment(ticketId: string, message: string, attachments: File[]): Observable<TicketComment>;

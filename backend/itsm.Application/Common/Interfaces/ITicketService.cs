@@ -8,6 +8,7 @@ public interface ITicketService
     Task<int?> ResolveTicketIdAsync(string ticketNumberOrId, CancellationToken ct = default);
     Task<IReadOnlyList<TicketResponse>> GetMyTicketsAsync(int userId, CancellationToken ct = default);
     Task<IReadOnlyList<PortalTicketTypeResponse>> GetPortalTicketTypesAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<RepairAssetOptionResponse>> GetRepairAssetsAsync(int userId, CancellationToken ct = default);
     Task<TicketLookupsResponse> GetLookupsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<RequesterOptionResponse>> GetRequesterOptionsAsync(CancellationToken ct = default);
     Task<TicketResponse?> GetByIdAsync(int id, int userId, bool isStaff, CancellationToken ct = default);
