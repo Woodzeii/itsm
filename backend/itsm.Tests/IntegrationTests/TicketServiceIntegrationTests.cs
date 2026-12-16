@@ -885,13 +885,15 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var service = CreateService(scope);
         var requester = await CreateUserAsync(scope.Db);
         var otherRequester = await CreateUserAsync(scope.Db);
-        var assetClassId = await scope.Db.AssetClasses.Select(item => item.Id).FirstAsync();
+        var assetClass = new AssetClass { Code = "laptop", Name = "Ноутбуки" };
+        scope.Db.AssetClasses.Add(assetClass);
+        await scope.Db.SaveChangesAsync();
         var asset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InUse);
         asset.AssignedUserId = requester.Id;
-        asset.AssetClassId = assetClassId;
+        asset.AssetClassId = assetClass.Id;
         var otherAsset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InUse);
         otherAsset.AssignedUserId = otherRequester.Id;
-        otherAsset.AssetClassId = assetClassId;
+        otherAsset.AssetClassId = assetClass.Id;
         await scope.Db.SaveChangesAsync();
 
         var portalTypes = await service.GetPortalTicketTypesAsync();
