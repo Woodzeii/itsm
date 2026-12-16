@@ -1,8 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, inject } from '@angular/core';
 import { FormControl, FormRecord, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
-import { Subscription } from 'rxjs';
-import { FormFieldDefinition, TicketFormDefinition } from '../../core/workspace/workspace.models';
+import { Subscription, forkJoin } from 'rxjs';
+import { WorkspaceService } from '../../core/workspace/workspace.service';
+import { AssetClassOption, AssetRecord, FormFieldDefinition, TicketFormDefinition } from '../../core/workspace/workspace.models';
 
 export interface DynamicTicketFormSubmission {
     title: string;
@@ -29,6 +30,33 @@ export interface DynamicTicketFormSubmission {
                   <textarea [formControl]="controlFor(field)" [attr.aria-label]="field.name"></textarea>
                 } @else if (field.type === 'boolean') {
                   <span class="boolean-control"><input type="checkbox" [formControl]="controlFor(field)" /> {{ field.name }}</span>
+                } @else if (field.type === 'asset') {
+                  <select [attr.aria-label]="'Тип актива для ' + field.name"
+                    [value]="selectedAssetClassCode(field)" (change)="setAssetClass(field, $event)">
+                    <option value="">Выберите тип актива</option>
+                    @for (assetClass of activeAssetClasses; track assetClass.code) {
+                      <option [value]="assetClass.code">{{ assetClass.name }}</option>
+                    }
+                  </select>
+                  @if (!assetsLoading && !assetsError && !activeAssetClasses.length) {
+                    <small>Типы активов не найдены.</small>
+                  }
+                  @if (selectedAssetClassCode(field)) {
+                    <input type="search" [attr.aria-label]="'Поиск актива для ' + field.name"
+                      [value]="assetSearch(field)" (input)="setAssetSearch(field, $event)"
+                      placeholder="Название, инвентарный или серийный номер" />
+                    <select [formControl]="controlFor(field)" [attr.aria-label]="field.name">
+                      <option value="">Выберите актив</option>
+                      @for (asset of filteredAssetsFor(field); track asset.recordId || asset.id) {
+                        <option [value]="asset.recordId || asset.id">{{ assetOptionLabel(asset) }}</option>
+                      }
+                    </select>
+                    @if (!assetsLoading && !assetsError && !filteredAssetsFor(field).length) {
+                      <small>Активы выбранного типа не найдены.</small>
+                    }
+                  }
+                  @if (assetsLoading) { <small>Загружаем активы...</small> }
+                  @if (assetsError) { <small class="field-error">{{ assetsError }}</small> }
                 } @else if (isSelectField(field)) {
                   <select [formControl]="controlFor(field)" [attr.aria-label]="field.name">
                     <option value="">Выберите значение</option>
@@ -72,8 +100,16 @@ export class DynamicTicketFormComponent implements OnChanges {
 
     readonly form = new FormRecord<FormControl<unknown>>({});
     submitted = false;
+    assetsLoading = false;
+    assetsError = '';
+    assets: AssetRecord[] = [];
+    assetClasses: AssetClassOption[] = [];
     private formChanges?: Subscription;
     private readonly selectedFiles = new Map<string, File>();
+    private readonly assetClassSelections = new Map<string, string>();
+    private readonly assetSearchQueries = new Map<string, string>();
+    private readonly workspace = inject(WorkspaceService);
+    private assetOptionsRequested = false;
 
     get displayedFields(): FormFieldDefinition[] {
         return (this.definition?.fields ?? []).filter(field => this.includeEngineerFields || field.visibleToRequester);
@@ -84,6 +120,7 @@ export class DynamicTicketFormComponent implements OnChanges {
     ngOnChanges(changes: SimpleChanges): void {
         if (changes['definition'] || changes['includeEngineerFields']) {
             this.initializeControls();
+            this.loadAssetOptions();
         }
     }
 
@@ -102,8 +139,51 @@ export class DynamicTicketFormComponent implements OnChanges {
 
     inputType(field: FormFieldDefinition): string {
         if (field.type === 'date' || field.type === 'number') return field.type;
-        if (field.type === 'asset') return 'number';
         return 'text';
+    }
+
+    get activeAssetClasses(): AssetClassOption[] {
+        return this.assetClasses.filter(assetClass => assetClass.active);
+    }
+
+    selectedAssetClassCode(field: FormFieldDefinition): string {
+        return this.assetClassSelections.get(field.id) ?? '';
+    }
+
+    setAssetClass(field: FormFieldDefinition, event: Event): void {
+        const select = event.target as HTMLSelectElement;
+        this.assetClassSelections.set(field.id, select.value);
+        this.assetSearchQueries.set(field.id, '');
+        this.controlFor(field).setValue('');
+    }
+
+    assetSearch(field: FormFieldDefinition): string {
+        return this.assetSearchQueries.get(field.id) ?? '';
+    }
+
+    setAssetSearch(field: FormFieldDefinition, event: Event): void {
+        const input = event.target as HTMLInputElement;
+        this.assetSearchQueries.set(field.id, input.value);
+    }
+
+    filteredAssetsFor(field: FormFieldDefinition): AssetRecord[] {
+        const selectedClass = this.activeAssetClasses.find(assetClass => assetClass.code === this.selectedAssetClassCode(field));
+        if (!selectedClass) return [];
+
+        const query = this.assetSearch(field).trim().toLocaleLowerCase();
+        return this.assets.filter(asset => {
+            const matchesClass = asset.assetClassCode
+                ? asset.assetClassCode.toLocaleLowerCase() === selectedClass.code.toLocaleLowerCase()
+                : asset.className?.toLocaleLowerCase() === selectedClass.name.toLocaleLowerCase()
+                    || asset.type.toLocaleLowerCase() === selectedClass.name.toLocaleLowerCase();
+            const searchable = `${asset.name} ${asset.id} ${asset.inventoryNumber ?? ''} ${asset.serialNumber ?? ''} ${asset.owner}`.toLocaleLowerCase();
+            return matchesClass && searchable.includes(query);
+        });
+    }
+
+    assetOptionLabel(asset: AssetRecord): string {
+        const identifiers = [asset.inventoryNumber || asset.id, asset.serialNumber].filter(Boolean);
+        return identifiers.length ? `${asset.name} · ${identifiers.join(' · ')}` : asset.name;
     }
 
     isFieldVisible(field: FormFieldDefinition): boolean {
@@ -176,10 +256,13 @@ export class DynamicTicketFormComponent implements OnChanges {
     private initializeControls(): void {
         this.formChanges?.unsubscribe();
         this.selectedFiles.clear();
+        this.assetClassSelections.clear();
+        this.assetSearchQueries.clear();
         for (const id of Object.keys(this.form.controls)) this.form.removeControl(id);
         for (const field of this.displayedFields) {
             this.form.addControl(field.id, new FormControl<unknown>(this.initialValue(field)));
         }
+        this.initializeAssetSelections();
         this.updateValidators();
         this.formChanges = this.form.valueChanges.subscribe(() => {
             this.updateValidators();
@@ -187,6 +270,43 @@ export class DynamicTicketFormComponent implements OnChanges {
         });
         this.submitted = false;
         this.validityChange.emit(this.form.valid);
+    }
+
+    private loadAssetOptions(): void {
+        if (this.assetOptionsRequested || !this.displayedFields.some(field => field.type === 'asset')) return;
+        this.assetOptionsRequested = true;
+        this.assetsLoading = true;
+        this.assetsError = '';
+        forkJoin({
+            assets: this.workspace.getAssets(),
+            assetClasses: this.workspace.getAssetClasses(),
+        }).subscribe({
+            next: ({ assets, assetClasses }) => {
+                this.assets = assets;
+                this.assetClasses = assetClasses;
+                this.assetsLoading = false;
+                this.initializeAssetSelections();
+            },
+            error: error => {
+                this.assetsLoading = false;
+                this.assetsError = `Не удалось загрузить список активов: ${error.message}`;
+            },
+        });
+    }
+
+    private initializeAssetSelections(): void {
+        for (const field of this.displayedFields.filter(item => item.type === 'asset')) {
+            const selectedValue = String(this.controlFor(field).value ?? '');
+            const selectedAsset = this.assets.find(asset => (asset.recordId || asset.id) === selectedValue);
+            if (!selectedAsset) continue;
+
+            const assetClass = this.activeAssetClasses.find(item =>
+                selectedAsset.assetClassCode
+                    ? item.code.toLocaleLowerCase() === selectedAsset.assetClassCode.toLocaleLowerCase()
+                    : item.name.toLocaleLowerCase() === (selectedAsset.className ?? selectedAsset.type).toLocaleLowerCase(),
+            );
+            if (assetClass) this.assetClassSelections.set(field.id, assetClass.code);
+        }
     }
 
     private updateValidators(): void {
