@@ -526,7 +526,30 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
     getPortalTicketTypes() {
-        return this.http.get<PortalTicketType[]>(`${this.baseUrl}/tickets/portal-types`);
+        return this.http.get<BackendPortalTicketType[]>(`${this.baseUrl}/tickets/portal-types`).pipe(
+            map(types => types.map(type => ({
+                id: type.id,
+                name: type.name,
+                ...(type.isRepair ? { repair: true } : {}),
+            } satisfies PortalTicketType))),
+        );
+    }
+    getRepairAssets() {
+        return this.http.get<BackendRepairAssetOption[]>(`${this.baseUrl}/tickets/repair-assets`).pipe(
+            map(assets => assets.map(asset => ({
+                id: asset.inventoryNumber ?? '',
+                recordId: String(asset.id),
+                name: asset.name,
+                owner: '',
+                status: 'В эксплуатации',
+                type: asset.assetClassName,
+                className: asset.assetClassName,
+                assetClassCode: asset.assetClassCode,
+                inventoryNumber: asset.inventoryNumber ?? undefined,
+                serialNumber: asset.serialNumber ?? undefined,
+                assignedUserId: asset.assignedUserId,
+            } satisfies AssetRecord))),
+        );
     }
     getRequesters() {
         return this.http.get<RequesterOption[]>(`${this.baseUrl}/tickets/requesters`);
@@ -1081,6 +1104,22 @@ interface BackendAsset {
     licenseExpirationDate?: string | null;
     createdAt?: string;
     attributes?: Record<string, string> | null;
+}
+
+interface BackendRepairAssetOption {
+    id: number;
+    inventoryNumber?: string | null;
+    serialNumber?: string | null;
+    name: string;
+    assetClassCode: string;
+    assetClassName: string;
+    assignedUserId: number;
+}
+
+interface BackendPortalTicketType {
+    id: number;
+    name: string;
+    isRepair?: boolean;
 }
 
 interface BackendAssetDetail {

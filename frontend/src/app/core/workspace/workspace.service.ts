@@ -85,6 +85,7 @@ export class WorkspaceService {
     }
     getPortalTickets() { return this.api.getPortalTickets(); }
     getPortalTicketTypes() { return this.api.getPortalTicketTypes(); }
+    getRepairAssets() { return this.api.getRepairAssets(); }
     getRequesters() { return this.api.getRequesters(); }
     createPortalTicket(request: PortalTicketRequest) { return this.api.createPortalTicket(request); }
     addPortalComment(ticketId: string, message: string, attachments: File[]) { return this.api.addPortalComment(ticketId, message, attachments); }

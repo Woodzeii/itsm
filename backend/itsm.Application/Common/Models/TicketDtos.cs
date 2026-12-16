@@ -27,7 +27,16 @@ public sealed record CreateTicketRequest
     public JsonElement? CustomFieldsData { get; init; }
 }
 
-public sealed record PortalTicketTypeResponse(int Id, string Name);
+public sealed record PortalTicketTypeResponse(int Id, string Name, bool IsRepair = false);
+
+public sealed record RepairAssetOptionResponse(
+    int Id,
+    string? InventoryNumber,
+    string? SerialNumber,
+    string Name,
+    string AssetClassCode,
+    string AssetClassName,
+    int AssignedUserId);
 
 /// <summary>Пользователь, которого можно указать заявителем при создании заявки.</summary>
 public sealed record RequesterOptionResponse(

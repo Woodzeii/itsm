@@ -57,9 +57,35 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     public async Task<IReadOnlyList<PortalTicketTypeResponse>> GetPortalTicketTypesAsync(CancellationToken ct = default) =>
         await db.TicketTypes
             .AsNoTracking()
-            .Where(type => type.IsPortalAvailable && !type.IsArchived && type.Code != RepairTypeCode)
+            .Where(type => !type.IsArchived && (type.IsPortalAvailable || type.Code == RepairTypeCode))
             .OrderBy(type => type.Id)
-            .Select(type => new PortalTicketTypeResponse(type.Id, type.Name))
+            .Select(type => new PortalTicketTypeResponse(type.Id, type.Name, type.Code == RepairTypeCode))
+            .ToArrayAsync(ct);
+
+    public async Task<IReadOnlyList<RepairAssetOptionResponse>> GetRepairAssetsAsync(
+        int userId,
+        CancellationToken ct = default) =>
+        await db.Assets
+            .AsNoTracking()
+            .Where(asset => asset.AssignedUserId == userId
+                && asset.LifecycleStage == AssetLifecycleStages.InUse
+                && asset.AssignedUser != null
+                && asset.AssignedUser.IsActive
+                && asset.AssetClass != null
+                && !db.Tickets.Any(ticket =>
+                    ticket.AssetId == asset.Id
+                    && ticket.Type.Code == RepairTypeCode
+                    && ticket.Status.Code != ClosedStatusCode))
+            .OrderBy(asset => asset.AssetClass!.Name)
+            .ThenBy(asset => asset.Name)
+            .Select(asset => new RepairAssetOptionResponse(
+                asset.Id,
+                asset.InventoryNumber,
+                asset.SerialNumber,
+                asset.Name,
+                asset.AssetClass!.Code,
+                asset.AssetClass!.Name,
+                userId))
             .ToArrayAsync(ct);
 
     public async Task<TicketLookupsResponse> GetLookupsAsync(CancellationToken ct = default)
@@ -139,7 +165,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var type = await db.TicketTypes.FirstOrDefaultAsync(type => type.Id == request.TypeId && !type.IsArchived, ct)
             ?? throw new ArgumentException("Тип заявки не найден.");
 
-        if (!isStaff && (!type.IsPortalAvailable || type.Code == RepairTypeCode))
+        if (!isStaff && !type.IsPortalAvailable && type.Code != RepairTypeCode)
             throw new UnauthorizedAccessException("Создание заявок этого типа недоступно пользователю портала.");
 
         var formTemplate = await db.FormTemplates
@@ -196,10 +222,12 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         }
 
         var isRepair = type.Code == RepairTypeCode;
-        if (isRepair && !isEngineer)
-            throw new UnauthorizedAccessException("Создавать заявки на ремонт может только инженер технической поддержки.");
         if (isRepair && request.AssetId is null)
             throw new ArgumentException("Для заявки на ремонт необходимо указать актив.");
+
+        if (isRepair && !isEngineer
+            && (asset!.LifecycleStage != AssetLifecycleStages.InUse || asset.AssignedUserId != creatorId))
+            throw new UnauthorizedAccessException("Создать заявку на ремонт можно только для актива, закрепленного за вами.");
 
         if (isRepair && asset!.LifecycleStage is not (AssetLifecycleStages.InStock or AssetLifecycleStages.InUse))
             throw new InvalidOperationException("Заявку на ремонт можно создать только для актива на складе или в эксплуатации.");
@@ -209,6 +237,11 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             && (asset.AssignedUserId is not int assignedUserId
                 || !await db.Users.AnyAsync(user => user.Id == assignedUserId && user.IsActive, ct)))
             throw new InvalidOperationException("Для заявки на ремонт актив в эксплуатации должен быть закреплен за активным сотрудником.");
+        if (isRepair && await db.Tickets.AnyAsync(ticket =>
+                ticket.AssetId == asset!.Id
+                && ticket.Type.Code == RepairTypeCode
+                && ticket.Status.Code != ClosedStatusCode, ct))
+            throw new InvalidOperationException("Для этого актива уже есть незакрытая заявка на ремонт.");
 
         var initialStatusId = await db.TicketStatuses
             .Where(status => status.Code == "new")
@@ -264,7 +297,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         db.Tickets.Add(ticket);
         var assetHistory = new List<AssetHistoryLog>();
 
-        if (isRepair)
+        if (isRepair && isEngineer)
         {
             var previousStage = asset!.LifecycleStage;
             asset.LifecycleStage = AssetLifecycleStages.InRepair;
@@ -441,6 +474,31 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new UnauthorizedAccessException("Для перехода в этот статус недостаточно прав.");
 
         var isRepair = ticket.Type.Code == RepairTypeCode;
+        if (isRepair && targetStatus.Code == InProgressStatusCode)
+        {
+            var asset = await db.Assets.FirstOrDefaultAsync(item => item.Id == ticket.AssetId, ct)
+                ?? throw new InvalidOperationException("У заявки на ремонт отсутствует связанный актив.");
+            if (asset.LifecycleStage != AssetLifecycleStages.InRepair)
+            {
+                if (asset.LifecycleStage is not (AssetLifecycleStages.InStock or AssetLifecycleStages.InUse))
+                    throw new InvalidOperationException("Перед началом ремонта актив должен быть на складе или в эксплуатации.");
+
+                var previousStage = asset.LifecycleStage;
+                asset.LifecycleStage = AssetLifecycleStages.InRepair;
+                db.AssetHistoryLogs.Add(new AssetHistoryLog
+                {
+                    AssetId = asset.Id,
+                    UserId = actorId,
+                    TicketId = ticket.Id,
+                    ActionType = AssetHistoryActionTypes.StageChanged,
+                    OldStatus = previousStage,
+                    NewStatus = asset.LifecycleStage,
+                    Details = JsonSerializer.Serialize(new { old = previousStage, @new = asset.LifecycleStage }),
+                    Comment = "Инженер подтвердил начало ремонта.",
+                    ChangedAt = DateTimeOffset.UtcNow
+                });
+            }
+        }
         if (targetStatus.Code == ClosedStatusCode && isRepair)
         {
             if (string.IsNullOrWhiteSpace(request.RepairResolution) || request.RepairOutcome is null)

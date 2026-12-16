@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, inject } from '@angular/core';
 import { FormControl, FormRecord, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
-import { Subscription, forkJoin } from 'rxjs';
+import { Subscription, forkJoin, map } from 'rxjs';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { AssetClassOption, AssetRecord, FormFieldDefinition, TicketFormDefinition } from '../../core/workspace/workspace.models';
 
@@ -96,6 +96,7 @@ export class DynamicTicketFormComponent implements OnChanges {
     @Input() criticalities: string[] = [];
     @Input() defaultPriority = 'Средний';
     @Input() includeEngineerFields = false;
+    @Input() requesterAssetSelection = false;
     @Output() validityChange = new EventEmitter<boolean>();
 
     readonly form = new FormRecord<FormControl<unknown>>({});
@@ -109,7 +110,8 @@ export class DynamicTicketFormComponent implements OnChanges {
     private readonly assetClassSelections = new Map<string, string>();
     private readonly assetSearchQueries = new Map<string, string>();
     private readonly workspace = inject(WorkspaceService);
-    private assetOptionsRequested = false;
+    private assetOptionsRequestMode: boolean | null = null;
+    private assetOptionsRequestVersion = 0;
 
     get displayedFields(): FormFieldDefinition[] {
         return (this.definition?.fields ?? []).filter(field => this.includeEngineerFields || field.visibleToRequester);
@@ -120,8 +122,9 @@ export class DynamicTicketFormComponent implements OnChanges {
     ngOnChanges(changes: SimpleChanges): void {
         if (changes['definition'] || changes['includeEngineerFields']) {
             this.initializeControls();
-            this.loadAssetOptions();
         }
+        if (changes['definition'] || changes['includeEngineerFields'] || changes['requesterAssetSelection'])
+            this.loadAssetOptions();
     }
 
     controlFor(field: FormFieldDefinition): FormControl<unknown> {
@@ -273,25 +276,48 @@ export class DynamicTicketFormComponent implements OnChanges {
     }
 
     private loadAssetOptions(): void {
-        if (this.assetOptionsRequested || !this.displayedFields.some(field => field.type === 'asset')) return;
-        this.assetOptionsRequested = true;
+        if (!this.displayedFields.some(field => field.type === 'asset')) {
+            this.assetOptionsRequestMode = null;
+            return;
+        }
+        if (this.assetOptionsRequestMode === this.requesterAssetSelection) return;
+        this.assetOptionsRequestMode = this.requesterAssetSelection;
+        const requestVersion = ++this.assetOptionsRequestVersion;
         this.assetsLoading = true;
         this.assetsError = '';
-        forkJoin({
-            assets: this.workspace.getAssets(),
-            assetClasses: this.workspace.getAssetClasses(),
-        }).subscribe({
+        const options$ = this.requesterAssetSelection
+            ? this.workspace.getRepairAssets().pipe(
+                map(assets => ({ assets, assetClasses: this.assetClassesFromAssets(assets) })),
+            )
+            : forkJoin({
+                assets: this.workspace.getAssets(),
+                assetClasses: this.workspace.getAssetClasses(),
+            });
+        options$.subscribe({
             next: ({ assets, assetClasses }) => {
+                if (requestVersion !== this.assetOptionsRequestVersion) return;
                 this.assets = assets;
                 this.assetClasses = assetClasses;
                 this.assetsLoading = false;
                 this.initializeAssetSelections();
             },
             error: error => {
+                if (requestVersion !== this.assetOptionsRequestVersion) return;
                 this.assetsLoading = false;
                 this.assetsError = `Не удалось загрузить список активов: ${error.message}`;
             },
         });
+    }
+
+    private assetClassesFromAssets(assets: AssetRecord[]): AssetClassOption[] {
+        const classes = new Map<string, AssetClassOption>();
+        for (const asset of assets) {
+            const code = asset.assetClassCode || asset.className || asset.type;
+            const name = asset.className || asset.type;
+            if (!code || !name || classes.has(code)) continue;
+            classes.set(code, { id: classes.size + 1, code, name, active: true, attributes: [] });
+        }
+        return [...classes.values()];
     }
 
     private initializeAssetSelections(): void {

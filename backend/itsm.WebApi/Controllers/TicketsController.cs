@@ -38,6 +38,17 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<PortalTicketTypeResponse>>> GetPortalTypes(CancellationToken ct)
         => Ok(await service.GetPortalTicketTypesAsync(ct));
 
+    [HttpGet("repair-assets")]
+    [EndpointSummary("Получить активы пользователя, доступные для заявки на ремонт")]
+    [ProducesResponseType(typeof(IReadOnlyList<RepairAssetOptionResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<RepairAssetOptionResponse>>> GetRepairAssets(CancellationToken ct)
+    {
+        if (!TryGetUserId(out var userId))
+            return Unauthorized();
+
+        return Ok(await service.GetRepairAssetsAsync(userId, ct));
+    }
+
     [HttpGet("lookups")]
     [Authorize(Roles = "admin,tenant_owner,manager,agent")]
     [EndpointSummary("Получить типы и статусы заявок")]

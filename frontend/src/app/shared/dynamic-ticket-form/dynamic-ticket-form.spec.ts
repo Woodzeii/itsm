@@ -150,4 +150,49 @@ describe('DynamicTicketFormComponent', () => {
 
         expect(component.getSubmission()?.assetId).toBe('42');
     });
+
+    it('uses the requester-only asset list for repair requests', () => {
+        const getAssets = vi.fn(() => of([]));
+        const getAssetClasses = vi.fn(() => of([]));
+        const getRepairAssets = vi.fn(() => of([{
+            id: 'INV-42',
+            recordId: '42',
+            name: 'Ноутбук ThinkPad',
+            owner: '',
+            status: 'В эксплуатации',
+            type: 'Ноутбук',
+            className: 'Ноутбук',
+            assetClassCode: 'laptop',
+            assignedUserId: 7,
+        }]));
+        TestBed.configureTestingModule({
+            imports: [DynamicTicketFormComponent],
+            providers: [{
+                provide: WorkspaceService,
+                useValue: { getAssets, getAssetClasses, getRepairAssets },
+            }],
+        });
+        const fixture = TestBed.createComponent(DynamicTicketFormComponent);
+        fixture.componentRef.setInput('requesterAssetSelection', true);
+        fixture.componentRef.setInput('definition', {
+            ticketTypeId: '5',
+            ticketTypeName: 'Тикет на ремонт',
+            fields: [
+                { id: 'asset', name: 'Актив', type: 'asset', required: true, visibleToRequester: true, immutable: true },
+            ],
+        } satisfies TicketFormDefinition);
+        fixture.detectChanges();
+
+        const component = fixture.componentInstance;
+        const assetField = component.displayedFields[0]!;
+        expect(component.activeAssetClasses.map(assetClass => assetClass.name)).toEqual(['Ноутбук']);
+        const classSelect = fixture.nativeElement.querySelector('[aria-label="Тип актива для Актив"]') as HTMLSelectElement;
+        classSelect.value = 'laptop';
+        classSelect.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+        expect(component.filteredAssetsFor(assetField).map(asset => asset.recordId)).toEqual(['42']);
+        expect(getRepairAssets).toHaveBeenCalledOnce();
+        expect(getAssets).not.toHaveBeenCalled();
+        expect(getAssetClasses).not.toHaveBeenCalled();
+    });
 });
