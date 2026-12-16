@@ -31,7 +31,21 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
           @else {
             <label>Тип заявки<select name="newTicketType" required [(ngModel)]="newTicketTypeId" (ngModelChange)="loadCreateForm($event)"><option value="">Выберите тип заявки</option>@for (type of ticketTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
             @if (canSelectRequester) {
-              <label>Заявитель<select name="newTicketRequester" [(ngModel)]="newTicketRequesterId"><option value="">Я — автор заявки</option>@for (requester of requesters; track requester.id) { <option [value]="requester.id">{{ requester.fullName }}@if (requester.department) { · {{ requester.department }} }</option> }</select></label>
+              <label>Заявитель
+                <input type="search" name="requesterSearch" aria-label="Поиск заявителя по имени"
+                  [(ngModel)]="requesterQuery" (ngModelChange)="onRequesterQueryChange($event)"
+                  placeholder="Начните вводить имя" />
+                <select name="newTicketRequester" [(ngModel)]="newTicketRequesterId">
+                  <option value="">Я — автор заявки</option>
+                  @for (requester of filteredRequesters; track requester.id) {
+                    <option [value]="requester.id">{{ requester.fullName }}@if (requester.department) { · {{ requester.department }} }</option>
+                  }
+                </select>
+                @if (loadingRequesters) { <small>Загружаем список пользователей...</small> }
+                @if (!loadingRequesters && requesterQuery.trim() && !filteredRequesters.length) {
+                  <small>Пользователи не найдены.</small>
+                }
+              </label>
             }
             @if (loadingCreateForm) { <p class="empty wide">Загружаем схему формы...</p> }
             @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" (validityChange)="createFormValid = $event" /> }
@@ -290,6 +304,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     priorityDraft = '';
     ticketTypes: PortalTicketType[] = [];
     requesters: RequesterOption[] = [];
+    requesterQuery = '';
     newTicketRequesterId = '';
     loadingRequesters = false;
     criticalities = ['Низкий', 'Средний', 'Высокий'];
@@ -310,6 +325,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     get priorities(): string[] { return [...new Set(this.tickets.map(ticket => ticket.priority))]; }
     get engineerOptions(): { id: number; name: string }[] {
         return this.ticketsApi.knownAssignableAssignees();
+    }
+    get filteredRequesters(): RequesterOption[] {
+        const query = this.requesterQuery.trim().toLocaleLowerCase();
+        return this.requesters.filter(requester => requester.fullName.toLocaleLowerCase().includes(query));
     }
     get canManageAssignment(): boolean {
         const role = this.auth.getActiveRole() ?? this.auth.getRole();
@@ -462,6 +481,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
 
     openCreate(): void {
         this.showCreateForm = true;
+        this.requesterQuery = '';
         this.newTicketRequesterId = '';
         this.selectedCreateForm = null;
         this.createFormValid = false;
@@ -488,6 +508,12 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.changeDetector.markForCheck();
             },
         });
+    }
+
+    onRequesterQueryChange(query: string): void {
+        this.requesterQuery = query;
+        this.newTicketRequesterId = '';
+        this.changeDetector.markForCheck();
     }
 
     loadCreateForm(ticketTypeId: string): void {

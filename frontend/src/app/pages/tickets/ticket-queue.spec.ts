@@ -436,6 +436,37 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.requesters.map(requester => requester.id)).toEqual([7]);
     });
 
+    it('filters requester choices by name as the search text changes', () => {
+        const fixture = createFixture();
+        const component = fixture.componentInstance;
+        api.getRequesters.mockReturnValue(of([
+            { id: 7, username: 'anna.belova', fullName: 'Анна Белова', department: 'Бухгалтерия', email: 'anna@itsm.local' },
+            { id: 8, username: 'ivan.petrov', fullName: 'Иван Петров', department: 'ИТ', email: 'ivan@itsm.local' },
+        ]));
+        component.openCreate();
+        fixture.detectChanges();
+
+        const search = fixture.nativeElement.querySelector('[aria-label="Поиск заявителя по имени"]') as HTMLInputElement;
+        expect(search.type).toBe('search');
+        component.onRequesterQueryChange('иван');
+        expect(component.requesterQuery).toBe('иван');
+        expect(component.filteredRequesters.map(requester => requester.fullName)).toEqual(['Иван Петров']);
+        fixture.detectChanges();
+
+        let requesterSelect = fixture.nativeElement.querySelector('[name="newTicketRequester"]') as HTMLSelectElement;
+        expect(requesterSelect.options.length).toBe(2);
+        expect(requesterSelect.options[1].textContent).toContain('Иван Петров');
+
+        component.newTicketRequesterId = '8';
+        component.onRequesterQueryChange('не найден');
+        fixture.detectChanges();
+
+        expect(component.newTicketRequesterId).toBe('');
+        expect(component.filteredRequesters).toEqual([]);
+        requesterSelect = fixture.nativeElement.querySelector('[name="newTicketRequester"]') as HTMLSelectElement;
+        expect(requesterSelect.options.length).toBe(1);
+    });
+
     it('passes the selected requester when a staff member creates a ticket on behalf of a user', () => {
         const fixture = createFixture();
         const component = fixture.componentInstance;
