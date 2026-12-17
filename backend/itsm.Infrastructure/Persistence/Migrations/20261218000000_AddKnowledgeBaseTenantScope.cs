@@ -1,9 +1,13 @@
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using itsm.Infrastructure.Persistence;
 
 #nullable disable
 
 namespace itsm.Infrastructure.Persistence.Migrations
 {
+    [DbContext(typeof(ItsmDbContext))]
+    [Migration("20261218000000_AddKnowledgeBaseTenantScope")]
     /// <inheritdoc />
     public partial class AddKnowledgeBaseTenantScope : Migration
     {

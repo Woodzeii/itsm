@@ -471,6 +471,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.IsSystem).HasColumnName("is_system_article").HasDefaultValue(false);
             entity.Property(x => x.Category).HasMaxLength(100).HasDefaultValue("Инструкции по системе");
             entity.Property(x => x.AuthorName).HasMaxLength(200).HasDefaultValue("Система");
+            entity.HasIndex(x => x.TenantId);
             entity.HasIndex(x => x.CreatedByUserId);
             entity.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(x => x.IsPublished).HasDefaultValue(true);
@@ -485,6 +486,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.FileName).HasMaxLength(255).IsRequired();
             entity.Property(x => x.StorageKey).HasMaxLength(64).IsRequired();
             entity.Property(x => x.ContentType).HasMaxLength(255).IsRequired();
+            entity.Property(x => x.UploadedAt).HasDefaultValueSql("now()");
             entity.HasIndex(x => x.ArticleId);
             entity.HasOne(x => x.Article).WithMany(x => x.Attachments).HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.UploadedBy).WithMany().HasForeignKey(x => x.UploadedById).OnDelete(DeleteBehavior.Restrict);
