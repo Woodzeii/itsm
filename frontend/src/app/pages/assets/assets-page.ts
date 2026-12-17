@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
@@ -7,6 +7,7 @@ import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { AssetClassAttributeOption, AssetClassOption, AssetDetails, AssetMovement, AssetRecord, UserRecord } from '../../core/workspace/workspace.models';
 import { MultiSelectDropdownComponent, MultiSelectOption } from '../../shared/multi-select-dropdown/multi-select-dropdown';
+import { Subject, Subscription, catchError, map, of, switchMap } from 'rxjs';
 
 type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
 
@@ -164,7 +165,7 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
                 <article><strong>{{ item.kind }}</strong><span>{{ item.from }} → {{ item.to }}</span><small>{{ item.createdAt }} · {{ item.actor }}</small></article>
               } @if (!selected.movements.length) { <p class="empty">Движений пока нет</p> }</div>
             }
-          } @else { <div class="select-empty"><h2>Выберите актив</h2><p>Карточка, история, движения и связанные заявки отображаются здесь.</p></div> }
+          } @else if (assetLoading) { <div class="select-empty"><h2>Загрузка актива...</h2></div> } @else { <div class="select-empty"><h2>Выберите актив</h2><p>Карточка, история, движения и связанные заявки отображаются здесь.</p></div> }
         </section>
       </div>
     </section>
@@ -230,11 +231,15 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     @media(max-width:680px) { .page { padding:20px 13px 28px; } .heading { align-items:flex-start; flex-direction:column; } .asset-list { grid-template-columns:1fr; } .detail { padding:13px; } .card-form,.create,.history-filters { grid-template-columns:1fr; } .create h2,.form-note,.form-actions { grid-column:auto; } .movement-form,.repair-form,.close-repair { grid-template-columns:1fr; } .close-repair label:nth-of-type(2) { grid-column:auto; } .movement-list article { grid-template-columns:1fr; gap:4px; } .card-actions { flex-wrap:wrap; } }
   `],
 })
-export class AssetsPageComponent implements OnInit {
+export class AssetsPageComponent implements OnInit, OnDestroy {
     private readonly workspace = inject(HttpWorkspaceApiService);
     private readonly auth = inject(AuthService);
     private readonly dictionaryApi = inject(DictionaryApiService);
     private readonly cdr = inject(ChangeDetectorRef);
+    private readonly assetSelection$ = new Subject<{ key: string; sequence: number }>();
+    private assetSelectionSubscription?: Subscription;
+    private assetSelectionSequence = 0;
+    private activeAssetSequence = 0;
 
     assets: AssetRecord[] = [];
     assetClasses: AssetClassOption[] = [];
@@ -260,6 +265,7 @@ export class AssetsPageComponent implements OnInit {
     tab: AssetTab = 'card';
     showCreate = false;
     isEngineer = false;
+    assetLoading = false;
     error = '';
     notice = '';
     repairTitle = '';
@@ -320,6 +326,22 @@ export class AssetsPageComponent implements OnInit {
             ? role === 'agent' || role === 'admin' || role === 'tenant_owner'
             : this.auth.canRead();
         this.selectedLifecycleStages = [...this.defaultLifecycleStages];
+        this.assetSelectionSubscription = this.assetSelection$.pipe(
+            switchMap(selection => this.workspace.getAssetDetails(selection.key).pipe(
+                map(details => ({ details, error: null as unknown, sequence: selection.sequence })),
+                catchError(error => of({ details: null, error, sequence: selection.sequence })),
+            ))
+        ).subscribe(result => {
+            if (result.sequence !== this.activeAssetSequence) return;
+            this.assetLoading = false;
+            if (result.error) {
+                this.error = result.error?.message ?? 'Не удалось загрузить карточку актива';
+                this.cdr.detectChanges();
+                return;
+            }
+            if (!result.details) return;
+            this.applyAssetDetails(result.details);
+        });
         this.workspace.getAssetClasses().subscribe({ next: classes => { this.assetClasses = classes; if (!this.draft.className && classes.length) this.onCreateClassChange(classes[0].name); }, error: err => this.error = `Не удалось загрузить классы активов: ${err.message}` });
         this.loadDictionaryValues('warehouses', values => this.warehouses = values);
         this.loadDictionaryValues('locations', values => this.locations = values);
@@ -333,10 +355,45 @@ export class AssetsPageComponent implements OnInit {
 
     select(asset: AssetRecord): void {
         this.tab = 'card';
-      this.workspace.getAssetDetails(asset.recordId || asset.id).subscribe({
-            next: details => { this.selected = details; this.edit = { id: details.id, name: details.name, locationCode: details.locationCode ?? null, departmentCode: details.departmentCode ?? null, attributes: this.parseAttributes(details.attributes ?? {}, details.className) }; this.movement = { kind: details.lifecycle === 'Закуплен' ? 'Поступление на склад' : details.lifecycle === 'На складе' ? 'Выдача со склада' : details.lifecycle === 'В эксплуатации' ? 'Возврат на склад' : 'Выдача со склада', from: '', to: '', toUserId: null, toWarehouseCode: null, toLocationCode: null, toDepartmentCode: null }; this.movementUserQuery = ''; if (details.lifecycle === 'В ремонте') { this.repairToUserId = details.assignedUserId ?? null; this.repairToWarehouseCode = details.warehouseCode ?? null; this.repairUserQuery = details.assignedUserId != null ? this.userAutocompleteLabel(this.users.find(user => user.id === details.assignedUserId) ?? { id: details.assignedUserId, fullName: details.owner, username: '', email: '', department: '', managerId: null, isActive: true, roleIds: [] }) : ''; } },
-            error: err => this.error = err.message,
-        });
+        const key = asset.recordId || asset.id;
+        this.activeAssetSequence++;
+        const sequence = this.activeAssetSequence;
+        this.selected = null;
+        this.assetLoading = true;
+        this.error = '';
+        this.assetSelection$.next({ key, sequence });
+    }
+
+    private applyAssetDetails(details: AssetDetails): void {
+        this.selected = details;
+        this.edit = {
+            id: details.id,
+            name: details.name,
+            locationCode: details.locationCode ?? null,
+            departmentCode: details.departmentCode ?? null,
+            attributes: this.parseAttributes(details.attributes ?? {}, details.className),
+        };
+        this.movement = {
+            kind: details.lifecycle === 'Закуплен' ? 'Поступление на склад'
+                : details.lifecycle === 'На складе' ? 'Выдача со склада'
+                    : details.lifecycle === 'В эксплуатации' ? 'Возврат на склад'
+                        : 'Выдача со склада',
+            from: '', to: '', toUserId: null, toWarehouseCode: null,
+            toLocationCode: null, toDepartmentCode: null,
+        };
+        this.movementUserQuery = '';
+        if (details.lifecycle === 'В ремонте') {
+            this.repairToUserId = details.assignedUserId ?? null;
+            this.repairToWarehouseCode = details.warehouseCode ?? null;
+            this.repairUserQuery = details.assignedUserId != null
+                ? this.userAutocompleteLabel(this.users.find(user => user.id === details.assignedUserId) ?? {
+                    id: details.assignedUserId, fullName: details.owner, username: '', email: '',
+                    department: '', managerId: null, isActive: true, roleIds: [],
+                })
+                : '';
+        }
+        this.assetLoading = false;
+        this.cdr.detectChanges();
     }
 
     createAsset(): void {
@@ -525,6 +582,10 @@ export class AssetsPageComponent implements OnInit {
                 this.cdr.detectChanges();
             },
         });
+    }
+
+    ngOnDestroy(): void {
+        this.assetSelectionSubscription?.unsubscribe();
     }
 
     private loadDictionaryValues(code: string, onLoaded: (values: DictionaryValueDto[]) => void): void {
