@@ -33,8 +33,8 @@ export class WorkspaceService {
 
     get supportsTicketTypeConfiguration() { return this.api.supportsTicketTypeConfiguration; }
     getOverview(periodDays?: number, timeZoneId?: string) { return this.api.getOverview(periodDays, timeZoneId); }
-    getTickets() { return this.api.getTickets(); }
-    getAssets() { return this.api.getAssets(); }
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string) { return this.api.getTickets(includeClosed, statusCodes, search); }
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string) { return this.api.getAssets(includeWrittenOff, stages, search); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
     acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }

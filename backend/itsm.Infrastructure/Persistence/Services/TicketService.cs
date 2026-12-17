@@ -26,15 +26,29 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     private const string InProgressStatusCode = "in_progress";
     private const long MaxAttachmentSizeBytes = 10 * 1024 * 1024;
 
-    public async Task<IReadOnlyList<TicketResponse>> GetQueueAsync(CancellationToken ct = default, string? search = null)
+    public async Task<IReadOnlyList<TicketResponse>> GetQueueAsync(
+        bool includeClosed = false,
+        string? statusCode = null,
+        string? search = null,
+        IReadOnlyList<string>? statusCodes = null,
+        CancellationToken ct = default)
     {
         var query = TicketQuery();
+        if (statusCodes is { Count: > 0 })
+            query = query.Where(ticket => statusCodes.Contains(ticket.Status.Code));
+        else if (!string.IsNullOrWhiteSpace(statusCode))
+            query = query.Where(ticket => ticket.Status.Code == statusCode);
+        else if (!includeClosed)
+            query = query.Where(ticket => ticket.Status.Code != ClosedStatusCode);
+
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = $"%{search.Trim()}%";
             query = query.Where(ticket =>
                 EF.Functions.ILike(ticket.TicketNumber, term)
-                || EF.Functions.ILike(ticket.Title, term));
+                || EF.Functions.ILike(ticket.Title, term)
+                || EF.Functions.ILike(ticket.Creator.FullName, term)
+                || (ticket.Requester != null && EF.Functions.ILike(ticket.Requester.FullName, term)));
         }
 
         var tickets = await query
@@ -57,9 +71,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     public async Task<IReadOnlyList<PortalTicketTypeResponse>> GetPortalTicketTypesAsync(CancellationToken ct = default) =>
         await db.TicketTypes
             .AsNoTracking()
-            .Where(type => !type.IsArchived && (type.IsPortalAvailable || type.Code == RepairTypeCode))
+            .Where(type => !type.IsArchived && type.IsPortalAvailable && type.Code != RepairTypeCode)
             .OrderBy(type => type.Id)
-            .Select(type => new PortalTicketTypeResponse(type.Id, type.Name, type.Code == RepairTypeCode))
+            .Select(type => new PortalTicketTypeResponse(type.Id, type.Name, false))
             .ToArrayAsync(ct);
 
     public async Task<IReadOnlyList<RepairAssetOptionResponse>> GetRepairAssetsAsync(
@@ -67,15 +81,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         CancellationToken ct = default) =>
         await db.Assets
             .AsNoTracking()
-            .Where(asset => asset.AssignedUserId == userId
-                && asset.LifecycleStage == AssetLifecycleStages.InUse
-                && asset.AssignedUser != null
-                && asset.AssignedUser.IsActive
-                && asset.AssetClass != null
-                && !db.Tickets.Any(ticket =>
-                    ticket.AssetId == asset.Id
-                    && ticket.Type.Code == RepairTypeCode
-                    && ticket.Status.Code != ClosedStatusCode))
+            .Where(asset => asset.AssetClass != null)
             .OrderBy(asset => asset.AssetClass!.Name)
             .ThenBy(asset => asset.Name)
             .Select(asset => new RepairAssetOptionResponse(
@@ -85,7 +91,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 asset.Name,
                 asset.AssetClass!.Code,
                 asset.AssetClass!.Name,
-                userId))
+                asset.AssignedUserId))
             .ToArrayAsync(ct);
 
     public async Task<TicketLookupsResponse> GetLookupsAsync(CancellationToken ct = default)
@@ -225,9 +231,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (isRepair && request.AssetId is null)
             throw new ArgumentException("Для заявки на ремонт необходимо указать актив.");
 
-        if (isRepair && !isEngineer
-            && (asset!.LifecycleStage != AssetLifecycleStages.InUse || asset.AssignedUserId != creatorId))
-            throw new UnauthorizedAccessException("Создать заявку на ремонт можно только для актива, закрепленного за вами.");
+        if (isRepair && !isStaff)
+            throw new UnauthorizedAccessException("Создать заявку на ремонт может только сотрудник службы поддержки.");
 
         if (isRepair && asset!.LifecycleStage is not (AssetLifecycleStages.InStock or AssetLifecycleStages.InUse))
             throw new InvalidOperationException("Заявку на ремонт можно создать только для актива на складе или в эксплуатации.");
@@ -297,7 +302,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         db.Tickets.Add(ticket);
         var assetHistory = new List<AssetHistoryLog>();
 
-        if (isRepair && isEngineer)
+        if (isRepair && isStaff)
         {
             var previousStage = asset!.LifecycleStage;
             asset.LifecycleStage = AssetLifecycleStages.InRepair;
@@ -466,14 +471,19 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (ticket.StatusId == targetStatus.Id)
             throw new InvalidOperationException("Заявка уже находится в указанном статусе.");
 
+        var isRepair = ticket.Type.Code == RepairTypeCode;
+        var canDirectlyCloseRepair = isRepair
+            && targetStatus.Code == ClosedStatusCode
+            && roleCodes.Any(role => role is "agent" or "admin" or "tenant_owner");
+
         var transition = await db.TicketStatusTransitions
             .FirstOrDefaultAsync(item => item.FromStatusId == ticket.StatusId && item.ToStatusId == targetStatus.Id, ct);
-        if (transition is null)
+        if (transition is null && !canDirectlyCloseRepair)
             throw new InvalidOperationException("Переход между указанными статусами не разрешен.");
-        if (transition.RequiredRoleCode is not null && !roleCodes.Contains(transition.RequiredRoleCode, StringComparer.Ordinal))
+        if (transition?.RequiredRoleCode is not null
+            && !roleCodes.Contains(transition.RequiredRoleCode, StringComparer.Ordinal)
+            && !canDirectlyCloseRepair)
             throw new UnauthorizedAccessException("Для перехода в этот статус недостаточно прав.");
-
-        var isRepair = ticket.Type.Code == RepairTypeCode;
         if (isRepair && targetStatus.Code == InProgressStatusCode)
         {
             var asset = await db.Assets.FirstOrDefaultAsync(item => item.Id == ticket.AssetId, ct)

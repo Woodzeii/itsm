@@ -36,10 +36,12 @@ public static class AssetMovementTypes
     public const string Relocate = "relocate";     // Перемещение между складами
     public const string Issue = "issue";           // Выдача со склада
     public const string Return = "return";         // Возврат на склад
+    public const string Transfer = "transfer";     // Передача другому сотруднику
+    public const string MoveLocation = "move_location"; // Перемещение в другое место или подразделение
 
     public static readonly IReadOnlyList<string> All = new[]
     {
-        Stocking, Relocate, Issue, Return
+        Stocking, Relocate, Issue, Return, Transfer, MoveLocation
     };
 
     public static string GetRussianName(string type) => type switch
@@ -48,6 +50,8 @@ public static class AssetMovementTypes
         Relocate => "Перемещение между складами",
         Issue => "Выдача со склада",
         Return => "Возврат на склад",
+        Transfer => "Передача другому сотруднику",
+        MoveLocation => "Перемещение в другое место или подразделение",
         _ => type
     };
 }

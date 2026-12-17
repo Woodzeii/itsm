@@ -247,8 +247,33 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         });
     }
 
-    getTickets(): Observable<Ticket[]> { return of([...this.tickets]); }
-    getAssets(): Observable<AssetRecord[]> { return of(this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset)); }
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string): Observable<Ticket[]> {
+        let tickets = [...this.tickets];
+        if (statusCodes?.length) {
+            const statusNames = statusCodes.map(code => code === 'closed' ? 'Закрыта' : code);
+            tickets = tickets.filter(ticket => statusNames.includes(ticket.status));
+        } else if (!includeClosed) {
+            tickets = tickets.filter(ticket => ticket.status !== 'Закрыта');
+        }
+        if (search?.trim()) {
+            const term = search.trim().toLocaleLowerCase();
+            tickets = tickets.filter(ticket => `${ticket.ticketNumber ?? ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(term));
+        }
+        return of(tickets);
+    }
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string): Observable<AssetRecord[]> {
+        let assets = this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset);
+        if (!includeWrittenOff) assets = assets.filter(asset => asset.lifecycle !== 'Списан');
+        if (stages?.length) {
+            const stageNames = stages.map(stage => stage === 'Decommissioned' ? 'Списан' : stage);
+            assets = assets.filter(asset => !!asset.lifecycle && stageNames.includes(asset.lifecycle));
+        }
+        if (search?.trim()) {
+            const term = search.trim().toLocaleLowerCase();
+            assets = assets.filter(asset => `${asset.id} ${asset.name}`.toLocaleLowerCase().includes(term));
+        }
+        return of(assets);
+    }
     getRepairAssets(): Observable<AssetRecord[]> {
         const userId = this.auth.getUserId();
         return of(this.assets
@@ -771,14 +796,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     createPortalTicket(request: PortalTicketRequest): Observable<Ticket> {
         const type = this.ticketTypes.find(item => item.name === request.type);
-        if (!type || (!type.portalAvailable && !type.repair)) return this.fail('Этот тип заявки недоступен на портале.');
-        if (type.repair) {
-            const asset = request.assetId ? this.assets.find(item => item.id === request.assetId || item.recordId === request.assetId) : undefined;
-            if (!asset || asset.lifecycle !== 'В эксплуатации' || asset.assignedUserId !== this.auth.getUserId())
-                return this.fail('Создать заявку на ремонт можно только для актива, закрепленного за вами.');
-            if (this.tickets.some(ticket => ticket.type === type.name && ticket.assetId === request.assetId && ticket.status !== 'Закрыта'))
-                return this.fail('Для этого актива уже есть незакрытая заявка на ремонт.');
-        }
+        if (!type || type.repair || !type.portalAvailable) return this.fail('Этот тип заявки недоступен на портале.');
         const ticket = this.createTicket({ ...request, requesterLogin: this.auth.getLogin() });
         const created = this.tickets[0];
         created.comments = [...(created.comments ?? []), ...(request.attachments?.length ? [{ id: this.id('comment'), author: request.requester, message: `${request.attachments.length} файл(а) приложено к заявке.`, createdAt: this.now(), internal: false, attachments: request.attachments.map(file => file.name) }] : [])];

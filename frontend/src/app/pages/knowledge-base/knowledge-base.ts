@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subject, Subscription, debounceTime, distinctUntilChanged } from 'rxjs';
+import { Subject, Subscription, catchError, debounceTime, distinctUntilChanged, forkJoin, of, switchMap, tap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 
@@ -77,7 +77,7 @@ interface KnowledgeAttachment {
 
           <div class="article-list">
             @for (article of filteredArticles; track article.id) {
-              <button type="button" class="article-row" [class.selected]="selected?.id === article.id" (click)="selectArticle(article)">
+              <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" (click)="selectArticle(article)">
                 <span class="article-mark" [class.system]="article.isSystemArticle" aria-hidden="true">{{ article.isSystemArticle ? 'S' : 'A' }}</span>
                 <span class="article-name">
                   <strong>{{ article.title }}</strong>
@@ -119,6 +119,8 @@ interface KnowledgeAttachment {
                 <button class="quiet" type="button" (click)="closeEditor()">Отмена</button>
               </div>
             </form>
+          } @else if (articleLoading) {
+            <div class="select-empty"><h2>Загрузка статьи...</h2></div>
           } @else if (selected) {
             <article>
               <header class="article-head">
@@ -227,10 +229,14 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     private readonly auth = inject(AuthService);
     private readonly baseUrl = environment.apiBaseUrl;
     private readonly search$ = new Subject<string>();
+    private readonly articleSelection$ = new Subject<KnowledgeArticle>();
     private searchSubscription?: Subscription;
+    private articleSubscription?: Subscription;
 
     articles: KnowledgeArticle[] = [];
     selected: KnowledgeArticle | null = null;
+    selectedArticleId: number | null = null;
+    articleLoading = false;
     query = '';
     selectedCategory = 'Все';
     error = '';
@@ -248,6 +254,21 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         this.loadArticles();
+        this.articleSubscription = this.articleSelection$.pipe(
+            switchMap(article => forkJoin({
+                article: this.http.get<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${article.id}`).pipe(
+                    catchError(() => of(article)),
+                ),
+                attachments: this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${article.id}/attachments`).pipe(
+                    catchError(() => of([] as KnowledgeAttachment[])),
+                ),
+            }))
+        ).subscribe(({ article, attachments }) => {
+            if (this.selectedArticleId !== article.id) return;
+            this.selected = article;
+            this.attachments = attachments;
+            this.articleLoading = false;
+        });
         this.searchSubscription = this.search$.pipe(debounceTime(250), distinctUntilChanged()).subscribe(search => {
             const params = search.trim() ? new HttpParams().set('search', search.trim()) : undefined;
             this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`, { params }).subscribe({
@@ -257,7 +278,10 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         });
     }
 
-    ngOnDestroy(): void { this.searchSubscription?.unsubscribe(); }
+    ngOnDestroy(): void {
+        this.searchSubscription?.unsubscribe();
+        this.articleSubscription?.unsubscribe();
+    }
 
     loadArticles(): void {
         this.error = '';
@@ -270,9 +294,12 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     private applyArticles(articles: KnowledgeArticle[]): void {
         this.articles = articles;
         if (this.selected) {
-            this.selected = articles.find(article => article.id === this.selected?.id) ?? articles[0] ?? null;
+            const selectedId = this.selectedArticleId ?? this.selected.id;
+            this.selected = articles.find(article => article.id === selectedId) ?? articles[0] ?? null;
+            this.selectedArticleId = this.selected?.id ?? null;
         } else {
             this.selected = articles[0] ?? null;
+            this.selectedArticleId = this.selected?.id ?? null;
         }
     }
 
@@ -297,19 +324,22 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
     selectArticle(article: KnowledgeArticle): void {
         this.editorOpen = false;
-        this.http.get<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${article.id}`).subscribe({
-            next: loaded => {
-                this.selected = loaded;
-                this.loadAttachments(loaded.id);
-            },
-            error: () => { this.selected = article; this.loadAttachments(article.id); }
-        });
+        this.selectedArticleId = article.id;
+        this.selected = null;
+        this.attachments = [];
+        this.articleLoading = true;
+        this.error = '';
+        this.articleSelection$.next(article);
     }
 
     loadAttachments(articleId: number): void {
         this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${articleId}/attachments`).subscribe({
-            next: attachments => { this.attachments = attachments; },
-            error: () => { this.attachments = []; }
+            next: attachments => {
+                if (this.selectedArticleId === articleId) this.attachments = attachments;
+            },
+            error: () => {
+                if (this.selectedArticleId === articleId) this.attachments = [];
+            }
         });
     }
 

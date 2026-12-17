@@ -97,6 +97,7 @@ export class DynamicTicketFormComponent implements OnChanges {
     @Input() defaultPriority = 'Средний';
     @Input() includeEngineerFields = false;
     @Input() requesterAssetSelection = false;
+    @Input() repairAssetSelection = false;
     @Output() validityChange = new EventEmitter<boolean>();
 
     readonly form = new FormRecord<FormControl<unknown>>({});
@@ -110,7 +111,7 @@ export class DynamicTicketFormComponent implements OnChanges {
     private readonly assetClassSelections = new Map<string, string>();
     private readonly assetSearchQueries = new Map<string, string>();
     private readonly workspace = inject(WorkspaceService);
-    private assetOptionsRequestMode: boolean | null = null;
+    private assetOptionsRequestMode: string | null = null;
     private assetOptionsRequestVersion = 0;
 
     get displayedFields(): FormFieldDefinition[] {
@@ -123,7 +124,7 @@ export class DynamicTicketFormComponent implements OnChanges {
         if (changes['definition'] || changes['includeEngineerFields']) {
             this.initializeControls();
         }
-        if (changes['definition'] || changes['includeEngineerFields'] || changes['requesterAssetSelection'])
+        if (changes['definition'] || changes['includeEngineerFields'] || changes['requesterAssetSelection'] || changes['repairAssetSelection'])
             this.loadAssetOptions();
     }
 
@@ -280,8 +281,9 @@ export class DynamicTicketFormComponent implements OnChanges {
             this.assetOptionsRequestMode = null;
             return;
         }
-        if (this.assetOptionsRequestMode === this.requesterAssetSelection) return;
-        this.assetOptionsRequestMode = this.requesterAssetSelection;
+        const requestMode = this.repairAssetSelection ? 'repair' : (this.requesterAssetSelection ? 'requester' : 'staff');
+        if (this.assetOptionsRequestMode === requestMode) return;
+        this.assetOptionsRequestMode = requestMode;
         const requestVersion = ++this.assetOptionsRequestVersion;
         this.assetsLoading = true;
         this.assetsError = '';
@@ -289,14 +291,21 @@ export class DynamicTicketFormComponent implements OnChanges {
             ? this.workspace.getRepairAssets().pipe(
                 map(assets => ({ assets, assetClasses: this.assetClassesFromAssets(assets) })),
             )
-            : forkJoin({
-                assets: this.workspace.getAssets(),
-                assetClasses: this.workspace.getAssetClasses(),
-            });
+            : this.repairAssetSelection
+                ? forkJoin({
+                    assets: this.workspace.getAssets(),
+                    assetClasses: this.workspace.getAssetClasses(),
+                })
+                : forkJoin({
+                    assets: this.workspace.getAssets(),
+                    assetClasses: this.workspace.getAssetClasses(),
+                });
         options$.subscribe({
             next: ({ assets, assetClasses }) => {
                 if (requestVersion !== this.assetOptionsRequestVersion) return;
-                this.assets = assets;
+                this.assets = this.repairAssetSelection
+                    ? assets.filter(asset => asset.lifecycle === 'На складе' || asset.lifecycle === 'В эксплуатации')
+                    : assets;
                 this.assetClasses = assetClasses;
                 this.assetsLoading = false;
                 this.initializeAssetSelections();

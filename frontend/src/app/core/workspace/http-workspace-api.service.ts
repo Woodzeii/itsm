@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { forkJoin, map, Observable, of, switchMap, throwError } from 'rxjs';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { WorkspaceApi } from './workspace-api';
 import { AssetLifecycle } from './workspace.models';
 import { environment } from '../../../environments/environment';
@@ -69,16 +69,24 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             params: { periodDays, timeZoneId },
         });
     }
-    getTickets() {
-        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`).pipe(
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string) {
+        let params = new HttpParams();
+        if (includeClosed) params = params.set('includeClosed', 'true');
+        for (const code of statusCodes ?? []) params = params.append('statusCodes', code);
+        if (search?.trim()) params = params.set('search', search.trim());
+        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`, { params }).pipe(
             map(tickets => {
                 tickets.forEach(ticket => this.rememberLookups(ticket));
                 return tickets.map(toTicket);
             }),
         );
     }
-    getAssets() {
-        return this.http.get<BackendAsset[]>(`${this.baseUrl}/assets`).pipe(
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string) {
+        let params = new HttpParams();
+        if (includeWrittenOff) params = params.set('includeWrittenOff', 'true');
+        if (search?.trim()) params = params.set('search', search.trim());
+        for (const stage of stages ?? []) params = params.append('stages', stage);
+        return this.http.get<BackendAsset[]>(`${this.baseUrl}/assets`, { params }).pipe(
             map(assets => assets.map(asset => {
                 if (asset.assetClassName) {
                     if (asset.assetClassCode) {
@@ -575,7 +583,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
 
-    private getTicketLookups() {
+    getTicketLookups() {
         return this.http.get<BackendTicketLookups>(`${this.baseUrl}/tickets/lookups`).pipe(
             map(lookups => {
                 for (const type of lookups.types) {
@@ -1113,7 +1121,7 @@ interface BackendRepairAssetOption {
     name: string;
     assetClassCode: string;
     assetClassName: string;
-    assignedUserId: number;
+    assignedUserId: number | null;
 }
 
 interface BackendPortalTicketType {
@@ -1262,6 +1270,8 @@ const ASSET_MOVEMENT_TYPES: Record<string, string> = {
     'Перемещение между складами': 'relocate',
     'Выдача со склада': 'issue',
     'Возврат на склад': 'return',
+    'Передача другому сотруднику': 'transfer',
+    'Перемещение в другое место или подразделение': 'move_location',
 };
 
 const ASSET_LIFECYCLE_LABELS: Record<string, AssetLifecycle> = {

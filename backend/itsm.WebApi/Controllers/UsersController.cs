@@ -10,7 +10,7 @@ namespace itsm.WebApi.Controllers;
 
 [ApiController]
 [Route("api/users")]
-[Authorize(Roles = "admin,tenant_owner,tenant_admin")]
+[Authorize(Roles = "admin,tenant_owner,tenant_admin,agent")]
 public class UsersController : ControllerBase
 {
     private readonly IUserAdminService _service;
@@ -23,6 +23,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpGet]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin,agent")]
     public async Task<IActionResult> GetList(
         [FromQuery] UserListQuery query,
         [FromServices] IValidator<UserListQuery> validator,
@@ -34,6 +35,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpGet("roles")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin,agent")]
     public async Task<IActionResult> GetRoles(CancellationToken ct)
     {
         var roles = await _service.GetRolesAsync(ct);
@@ -43,6 +45,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin,agent")]
     public async Task<IActionResult> GetById(int id, CancellationToken ct)
     {
         var result = await _service.GetByIdAsync(id, ct);
@@ -50,6 +53,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public async Task<IActionResult> Create(
         [FromBody] CreateUserRequest request,
         [FromServices] IValidator<CreateUserRequest> validator,
@@ -68,6 +72,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public async Task<IActionResult> Update(
         int id,
         [FromBody] UpdateUserRequest request,
@@ -83,6 +88,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public Task<IActionResult> Delete(int id, CancellationToken ct)
         => Run(async () =>
         {
@@ -91,10 +97,12 @@ public class UsersController : ControllerBase
         });
 
     [HttpPut("{id:int}/active")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public Task<IActionResult> SetActive(int id, [FromBody] SetUserActiveRequest request, CancellationToken ct)
         => Run(async () => Ok(await _service.SetActiveAsync(id, request.IsActive, ActorId, Ip, ct)));
 
     [HttpPut("{id:int}/roles")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public async Task<IActionResult> SetRoles(
         int id,
         [FromBody] SetUserRolesRequest request,
@@ -110,14 +118,17 @@ public class UsersController : ControllerBase
     }
 
     [HttpPost("{id:int}/mfa/reset")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public Task<IActionResult> ResetMfa(int id, CancellationToken ct)
         => Run(async () => Ok(await _service.ResetMfaAsync(id, ActorId, Ip, ct)));
 
     [HttpPost("{id:int}/password/reset")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public Task<IActionResult> ResetPassword(int id, [FromBody] ResetUserPasswordRequest request, CancellationToken ct)
         => Run(async () => Ok(await _service.ResetPasswordAsync(id, request.NewPassword, ActorId, Ip, ct)));
 
     [HttpPost("{id:int}/unlock")]
+    [Authorize(Roles = "admin,tenant_owner,tenant_admin")]
     public Task<IActionResult> Unlock(int id, CancellationToken ct)
         => Run(async () => Ok(await _service.UnlockAsync(id, ActorId, Ip, ct)));
 
