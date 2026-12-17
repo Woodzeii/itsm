@@ -19,7 +19,7 @@ const ACTIVE_ROLE_KEY = 'itsm_active_role';
 const LOGIN_KEY = 'itsm_login';
 const TENANT_ID_KEY = 'itsm_tenant_id';
 
-export type UserRole = 'admin' | 'tenant_owner' | 'agent' | 'manager' | 'portal_user' | 'tenant_admin';
+export type UserRole = 'admin' | 'tenant_owner' | 'agent' | 'engineer' | 'manager' | 'portal_user' | 'tenant_admin';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -286,7 +286,11 @@ export class AuthService {
 
     canRead(): boolean {
         const role = this.getRole();
-        return role === 'admin' || role === 'tenant_owner' || role === 'agent' || role === 'manager';
+        return role === 'admin' || role === 'tenant_owner' || role === 'agent' || role === 'engineer' || role === 'manager';
+    }
+
+    isKnowledgeBaseAdmin(): boolean {
+        return this.getRole() === 'admin';
     }
 
     isPortalUser(): boolean {

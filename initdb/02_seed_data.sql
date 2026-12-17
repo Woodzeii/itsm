@@ -165,11 +165,13 @@ SELECT
   (SELECT id FROM users   WHERE username = 'agent'),
   'status_id', 'new', 'in_progress';
 
-INSERT INTO knowledge_base_articles (title, content, service_id, is_published)
+INSERT INTO knowledge_base_articles (title, content, service_id, tenant_id, is_system_article, is_published)
 SELECT
   'Как сбросить пароль самостоятельно',
   '<p>Зайдите в портал самообслуживания → «Забыли пароль» → следуйте инструкции.</p>',
   (SELECT id FROM service_catalog WHERE name = 'Сброс пароля'),
+  1,
+  true,
   true;
 
 INSERT INTO ticket_asset_mappings (ticket_id, asset_id)

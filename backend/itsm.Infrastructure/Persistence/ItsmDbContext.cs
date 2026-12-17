@@ -466,6 +466,8 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
         {
             entity.ToTable("knowledge_base_articles");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.TenantId).IsRequired();
+            entity.Property(x => x.IsSystemArticle).HasDefaultValue(false);
             entity.Property(x => x.IsPublished).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
@@ -721,6 +723,27 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
 
         foreach (var entityType in multiTenantTypes)
         {
+            if (entityType.ClrType == typeof(KnowledgeBaseArticle))
+            {
+                var articleParameter = System.Linq.Expressions.Expression.Parameter(entityType.ClrType, "e");
+                var tenantProperty = System.Linq.Expressions.Expression.Property(articleParameter, tenantIdProperty);
+                var systemProperty = System.Linq.Expressions.Expression.Property(
+                    articleParameter,
+                    typeof(KnowledgeBaseArticle).GetProperty(nameof(KnowledgeBaseArticle.IsSystemArticle))!);
+                var articleTenantId = System.Linq.Expressions.Expression.Property(
+                    System.Linq.Expressions.Expression.Constant(this),
+                    nameof(CurrentTenantId));
+                var tenantExpression = System.Linq.Expressions.Expression.Equal(tenantProperty, articleTenantId);
+                var systemExpression = System.Linq.Expressions.Expression.Equal(
+                    systemProperty,
+                    System.Linq.Expressions.Expression.Constant(true));
+                var articleLambda = System.Linq.Expressions.Expression.Lambda(
+                    System.Linq.Expressions.Expression.OrElse(tenantExpression, systemExpression),
+                    articleParameter);
+                entityType.SetQueryFilter(articleLambda);
+                continue;
+            }
+
             // EF параметризует TenantId текущего DbContext отдельно для каждого экземпляра.
             var parameter = System.Linq.Expressions.Expression.Parameter(entityType.ClrType, "e");
             var property = System.Linq.Expressions.Expression.Property(parameter, tenantIdProperty);

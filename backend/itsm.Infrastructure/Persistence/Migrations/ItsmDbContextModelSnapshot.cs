@@ -1205,11 +1205,21 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<bool>("IsSystemArticle")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_system_article");
+
                     b.Property<bool?>("IsPublished")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("is_published");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer")
+                        .HasColumnName("tenant_id");
 
                     b.Property<int?>("ServiceId")
                         .HasColumnType("integer")
@@ -1228,6 +1238,9 @@ namespace itsm.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_knowledge_base_articles");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_knowledge_base_articles_tenant_id");
 
                     b.HasIndex("ServiceId")
                         .HasDatabaseName("ix_knowledge_base_articles_service_id");
