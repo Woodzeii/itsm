@@ -25,6 +25,22 @@ namespace itsm.Infrastructure.Persistence.Migrations
                 type: "integer",
                 nullable: false,
                 defaultValue: 0);
+            migrationBuilder.AddColumn<string>(
+                name: "category",
+                schema: "public",
+                table: "knowledge_base_articles",
+                type: "character varying(100)",
+                maxLength: 100,
+                nullable: false,
+                defaultValue: "Инструкции по системе");
+            migrationBuilder.AddColumn<string>(
+                name: "author_name",
+                schema: "public",
+                table: "knowledge_base_articles",
+                type: "character varying(200)",
+                maxLength: 200,
+                nullable: false,
+                defaultValue: "Система");
 
             migrationBuilder.Sql(
                 """
@@ -69,6 +85,16 @@ namespace itsm.Infrastructure.Persistence.Migrations
 
             migrationBuilder.DropColumn(
                 name: "tenant_id",
+                schema: "public",
+                table: "knowledge_base_articles");
+
+            migrationBuilder.DropColumn(
+                name: "category",
+                schema: "public",
+                table: "knowledge_base_articles");
+
+            migrationBuilder.DropColumn(
+                name: "author_name",
                 schema: "public",
                 table: "knowledge_base_articles");
 

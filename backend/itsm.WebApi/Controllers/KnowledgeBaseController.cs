@@ -64,7 +64,9 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
             ServiceId = request.ServiceId,
             IsPublished = request.IsPublished,
             TenantId = request.IsSystemArticle ? 0 : db.GetCurrentTenantId(),
-            IsSystemArticle = request.IsSystemArticle
+            IsSystemArticle = request.IsSystemArticle,
+            Category = NormalizeCategory(request.Category),
+            AuthorName = request.IsSystemArticle ? "Система" : (User.FindFirst("Login")?.Value ?? "Администратор")
         };
 
         db.KnowledgeBaseArticles.Add(article);
@@ -93,6 +95,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
         article.Content = request.Content ?? string.Empty;
         article.ServiceId = request.ServiceId;
         article.IsPublished = request.IsPublished;
+        article.Category = NormalizeCategory(request.Category);
         article.UpdatedAt = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
@@ -144,6 +147,13 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
+
+    private static string NormalizeCategory(string? category)
+    {
+        if (string.IsNullOrWhiteSpace(category))
+            return "Инструкции по системе";
+        return category.Trim();
+    }
 }
 
 public sealed record KnowledgeBaseArticleRequest(
@@ -151,6 +161,7 @@ public sealed record KnowledgeBaseArticleRequest(
     string? Content,
     int? ServiceId,
     bool? IsPublished,
+    string? Category,
     bool IsSystemArticle = false);
 
 public sealed record KnowledgeBaseArticleDto(
@@ -160,6 +171,8 @@ public sealed record KnowledgeBaseArticleDto(
     int? ServiceId,
     int TenantId,
     bool IsSystemArticle,
+    string Category,
+    string AuthorName,
     bool? IsPublished,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
@@ -171,6 +184,8 @@ public sealed record KnowledgeBaseArticleDto(
         article.ServiceId,
         article.TenantId,
         article.IsSystemArticle,
+        article.Category,
+        article.AuthorName,
         article.IsPublished,
         article.CreatedAt,
         article.UpdatedAt);

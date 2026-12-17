@@ -153,6 +153,8 @@ CREATE TABLE "knowledge_base_articles" (
   "service_id" integer,
   "tenant_id" integer NOT NULL DEFAULT 0,
   "is_system_article" boolean NOT NULL DEFAULT false,
+  "category" varchar(100) NOT NULL DEFAULT 'Инструкции по системе',
+  "author_name" varchar(200) NOT NULL DEFAULT 'Система',
   "is_published" boolean DEFAULT true,
   "created_at" timestamptz DEFAULT (now()),
   "updated_at" timestamptz DEFAULT (now())

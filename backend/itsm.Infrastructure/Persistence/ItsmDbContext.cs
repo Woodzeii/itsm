@@ -468,6 +468,8 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.HasKey(x => x.Id);
             entity.Property(x => x.TenantId).IsRequired();
             entity.Property(x => x.IsSystemArticle).HasDefaultValue(false);
+            entity.Property(x => x.Category).HasMaxLength(100).HasDefaultValue("Инструкции по системе");
+            entity.Property(x => x.AuthorName).HasMaxLength(200).HasDefaultValue("Система");
             entity.Property(x => x.IsPublished).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
