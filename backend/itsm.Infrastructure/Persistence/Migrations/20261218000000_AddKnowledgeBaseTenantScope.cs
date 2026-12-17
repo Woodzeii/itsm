@@ -10,6 +10,57 @@ namespace itsm.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.CreateTable(
+                name: "knowledge_base_article_attachments",
+                schema: "public",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uuid", nullable: false),
+                    article_id = table.Column<int>(type: "integer", nullable: false),
+                    uploaded_by_id = table.Column<int>(type: "integer", nullable: false),
+                    file_name = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                    storage_key = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    content_type = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                    size_bytes = table.Column<long>(type: "bigint", nullable: false),
+                    uploaded_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_knowledge_base_article_attachments", x => x.id);
+                });
+
+            migrationBuilder.AddForeignKey(
+                name: "fk_knowledge_base_article_attachments_knowledge_base_articles_article_id",
+                schema: "public",
+                table: "knowledge_base_article_attachments",
+                column: "article_id",
+                principalSchema: "public",
+                principalTable: "knowledge_base_articles",
+                principalColumn: "id",
+                onDelete: ReferentialAction.Cascade);
+
+            migrationBuilder.AddForeignKey(
+                name: "fk_knowledge_base_article_attachments_users_uploaded_by_id",
+                schema: "public",
+                table: "knowledge_base_article_attachments",
+                column: "uploaded_by_id",
+                principalSchema: "public",
+                principalTable: "users",
+                principalColumn: "id",
+                onDelete: ReferentialAction.Restrict);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_knowledge_base_article_attachments_article_id",
+                schema: "public",
+                table: "knowledge_base_article_attachments",
+                column: "article_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_knowledge_base_article_attachments_uploaded_by_id",
+                schema: "public",
+                table: "knowledge_base_article_attachments",
+                column: "uploaded_by_id");
+
             migrationBuilder.AddColumn<bool>(
                 name: "is_system_article",
                 schema: "public",
@@ -78,6 +129,10 @@ namespace itsm.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropTable(
+                name: "knowledge_base_article_attachments",
+                schema: "public");
+
             migrationBuilder.DropIndex(
                 name: "ix_knowledge_base_articles_tenant_id",
                 schema: "public",

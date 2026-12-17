@@ -20,6 +20,22 @@ interface KnowledgeArticle {
     updatedAt: string;
 }
 
+interface KnowledgeImportDraft {
+    title: string;
+    content: string;
+    category: string;
+    fileName: string;
+}
+
+interface KnowledgeAttachment {
+    id: string;
+    articleId: number;
+    fileName: string;
+    contentType: string;
+    sizeBytes: number;
+    uploadedAt: string;
+}
+
 @Component({
     selector: 'app-knowledge-base',
     standalone: true,
@@ -34,7 +50,7 @@ interface KnowledgeArticle {
         @if (isAdmin) {
           <div class="header-actions">
             <button class="secondary" type="button" (click)="fileInput.click()">Импорт из файла</button>
-            <input #fileInput class="file-input" type="file" accept=".txt,.md,.html,.htm,.pdf,.doc,.docx" (change)="importFile($event)" />
+            <input #fileInput class="file-input" type="file" accept=".md,.txt,.docx" multiple (change)="importFiles($event)" />
             <button class="primary" type="button" (click)="startCreate()">＋ Новая статья</button>
           </div>
         }
@@ -129,8 +145,21 @@ interface KnowledgeArticle {
               <div class="article-content" [innerHTML]="renderContent(selected.content)"></div>
 
               <section class="attachments">
-                <h3>Прикрепленные файлы</h3>
-                <p class="empty">К этой статье файлы не прикреплены</p>
+                <div class="attachments-head">
+                  <h3>Прикрепленные файлы</h3>
+                  @if (isAdmin) {
+                    <label class="attach-button">Прикрепить файл
+                      <input type="file" accept=".pdf,.docx,.xlsx" (change)="uploadAttachment($event)" />
+                    </label>
+                  }
+                </div>
+                @for (attachment of attachments; track attachment.id) {
+                  <div class="attachment-row">
+                    <button type="button" (click)="downloadAttachment(attachment)">↧ {{ attachment.fileName }}</button>
+                    @if (isAdmin) { <button type="button" class="attachment-delete" (click)="deleteAttachment(attachment)">Удалить</button> }
+                  </div>
+                }
+                @if (!attachments.length) { <p class="empty">К этой статье файлы не прикреплены</p> }
               </section>
             </article>
           } @else {
@@ -178,6 +207,12 @@ interface KnowledgeArticle {
       .article-content { min-height: 260px; color: #394352; font-size: 13px; line-height: 1.65; } .article-content h2 { margin: 16px 0 8px; } .article-content h3 { margin: 14px 0 6px; }
       .article-content p { margin: 8px 0; } .article-content ul,.article-content ol { padding-left: 22px; } .article-content strong { color: #252c36; }
       .attachments { margin-top: 20px; padding-top: 14px; border-top: 1px solid #edf0f4; } .attachments h3 { margin: 0 0 8px; font-size: 12px; }
+      .attachments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .attach-button { position: relative; min-height: 30px; display: inline-flex; align-items: center; padding: 0 9px; border: 1px solid #dce3eb; border-radius: 5px; color: #465264; cursor: pointer; font-size: 10px; }
+      .attach-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+      .attachment-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f0f2f5; }
+      .attachment-row button { border: 0; background: transparent; color: #2864bf; cursor: pointer; font-size: 10px; }
+      .attachment-row .attachment-delete { color: #b83d3d; }
       .empty { margin: 18px 12px; color: #929baa; font-size: 10px; text-align: center; }
       .select-empty { min-height: 620px; display: grid; place-content: center; justify-items: center; text-align: center; } .select-empty span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: #eef4ff; color: #3475d1; font-weight: 700; }
       .select-empty h2 { margin: 14px 0 5px; font-size: 15px; } .select-empty p { margin: 0; color: #929baa; font-size: 10px; }
@@ -203,6 +238,8 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     editorOpen = false;
     editingId: number | null = null;
     draft = { title: '', category: 'Инструкции по системе', content: '' };
+    attachments: KnowledgeAttachment[] = [];
+    private importDrafts: KnowledgeImportDraft[] = [];
 
     readonly categories = ['Все', 'Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
     readonly writableCategories = ['Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
@@ -261,8 +298,18 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     selectArticle(article: KnowledgeArticle): void {
         this.editorOpen = false;
         this.http.get<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${article.id}`).subscribe({
-            next: loaded => { this.selected = loaded; },
-            error: () => { this.selected = article; }
+            next: loaded => {
+                this.selected = loaded;
+                this.loadAttachments(loaded.id);
+            },
+            error: () => { this.selected = article; this.loadAttachments(article.id); }
+        });
+    }
+
+    loadAttachments(articleId: number): void {
+        this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${articleId}/attachments`).subscribe({
+            next: attachments => { this.attachments = attachments; },
+            error: () => { this.attachments = []; }
         });
     }
 
@@ -301,6 +348,15 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
                 this.editingId = null;
                 this.loadArticles();
                 this.selected = saved;
+                this.loadAttachments(saved.id);
+                if (this.importDrafts.length) {
+                    const next = this.importDrafts.shift();
+                    if (next) {
+                        this.draft = { title: next.title, category: next.category, content: next.content };
+                        this.editorOpen = true;
+                        this.notice = `Черновик «${next.fileName}»: осталось сохранить ${this.importDrafts.length + 1}`;
+                    }
+                }
             },
             error: () => { this.error = 'Не удалось сохранить статью'; }
         });
@@ -318,40 +374,93 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         });
     }
 
-    async importFile(event: Event): Promise<void> {
+    importFiles(event: Event): void {
         const input = event.target as HTMLInputElement;
-        const file = input.files?.[0];
-        if (!file) return;
+        const files = Array.from(input.files ?? []);
         input.value = '';
-
-        const extension = file.name.split('.').pop()?.toLocaleLowerCase();
-        if (!['txt', 'md', 'html', 'htm'].includes(extension || '')) {
-            this.error = 'Импорт из PDF/DOCX добавляется вместе с обработкой файлов. Для импорта используйте TXT, MD или HTML.';
+        if (!files.length) return;
+        if (files.length > 10) {
+            this.error = 'Можно импортировать не более 10 файлов';
+            return;
+        }
+        if (files.some(file => file.size <= 0 || file.size > 10 * 1024 * 1024)) {
+            this.error = 'Каждый файл должен быть меньше или равен 10 МБ';
             return;
         }
 
-        try {
-            const text = await file.text();
-            const title = file.name.replace(/\.(txt|md|html?|docx?)$/i, '') || 'Импортированная статья';
-            const body = {
-                title,
-                content: extension === 'html' || extension === 'htm' ? text : this.escapePlainTextToHtml(text),
-                serviceId: null,
-                isPublished: true,
-                category: 'Инструкции по системе',
-                isSystemArticle: false
-            };
-            this.http.post<KnowledgeArticle>(`${this.baseUrl}/knowledge-base`, body).subscribe({
-                next: saved => {
-                    this.notice = 'Файл импортирован как статья';
-                    this.loadArticles();
-                    this.selected = saved;
-                },
-                error: () => { this.error = 'Не удалось импортировать файл'; }
-            });
-        } catch {
-            this.error = 'Не удалось прочитать выбранный файл';
+        const form = new FormData();
+        for (const file of files) form.append('files', file, file.name);
+        form.append('category', 'Инструкции по системе');
+
+        this.http.post<KnowledgeImportDraft[]>(`${this.baseUrl}/knowledge-base/import`, form).subscribe({
+            next: drafts => {
+                this.error = '';
+                this.importDrafts = drafts.slice(1);
+                const first = drafts[0];
+                if (!first) return;
+                this.editingId = null;
+                this.draft = { title: first.title, category: first.category, content: first.content };
+                this.editorOpen = true;
+                this.notice = `Импортировано черновиков: ${drafts.length}. Проверьте файл «${first.fileName}» и сохраните статью.`;
+            },
+            error: (response) => {
+                this.error = response.error?.message || 'Не удалось импортировать файлы';
+            }
+        });
+    }
+
+    uploadAttachment(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file || !this.selected) return;
+        if (file.size <= 0 || file.size > 10 * 1024 * 1024) {
+            this.error = 'Размер вложения должен быть от 1 байта до 10 МБ';
+            return;
         }
+
+        const extension = file.name.split('.').pop()?.toLocaleLowerCase();
+        if (!['pdf', 'docx', 'xlsx'].includes(extension || '')) {
+            this.error = 'Для вложения доступны форматы PDF, DOCX и XLSX';
+            return;
+        }
+
+        const form = new FormData();
+        form.append('file', file, file.name);
+        this.http.post<KnowledgeAttachment>(`${this.baseUrl}/knowledge-base/${this.selected.id}/attachments`, form).subscribe({
+            next: () => {
+                this.notice = 'Файл прикреплён';
+                if (this.selected) this.loadAttachments(this.selected.id);
+            },
+            error: (response) => { this.error = response.error?.message || 'Не удалось прикрепить файл'; }
+        });
+    }
+
+    downloadAttachment(attachment: KnowledgeAttachment): void {
+        this.http.get(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`, {
+            responseType: 'blob'
+        }).subscribe({
+            next: blob => {
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = attachment.fileName;
+                anchor.click();
+                URL.revokeObjectURL(url);
+            },
+            error: () => { this.error = 'Не удалось скачать вложение'; }
+        });
+    }
+
+    deleteAttachment(attachment: KnowledgeAttachment): void {
+        if (!window.confirm(`Удалить вложение «${attachment.fileName}»?`)) return;
+        this.http.delete(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`).subscribe({
+            next: () => {
+                this.notice = 'Вложение удалено';
+                this.loadAttachments(attachment.articleId);
+            },
+            error: () => { this.error = 'Не удалось удалить вложение'; }
+        });
     }
 
     formatDate(value: string): string {

@@ -1,16 +1,22 @@
 using itsm.Domain.Entities;
+using itsm.Application.Common.Interfaces;
 using itsm.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace itsm.WebApi.Controllers;
 
 [ApiController]
 [Route("api/knowledge-base")]
 [Authorize(Roles = "admin,tenant_owner,manager,agent,engineer")]
-public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
+public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentStorage attachmentStorage) : ControllerBase
 {
+    private const long MaxFileSizeBytes = 10 * 1024 * 1024;
+
     [HttpGet]
     [EndpointSummary("Получить список статей базы знаний")]
     public async Task<ActionResult<IReadOnlyList<KnowledgeBaseArticleDto>>> GetAll(
@@ -45,6 +51,148 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
     {
         var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
         return article is null ? NotFound() : Ok(KnowledgeBaseArticleDto.FromEntity(article));
+    }
+
+    [HttpPost("import")]
+    [Authorize(Roles = "admin")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(MaxFileSizeBytes * 10 + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes * 10 + 1024 * 1024)]
+    [EndpointSummary("Импортировать файлы в черновики статей")]
+    public async Task<ActionResult<IReadOnlyList<KnowledgeBaseImportDraft>>> Import(
+        [FromForm] IFormFile[] files,
+        [FromForm] string? category,
+        CancellationToken ct)
+    {
+        if (files.Length == 0)
+            return BadRequest(new { message = "Не выбраны файлы" });
+        if (files.Length > 10)
+            return BadRequest(new { message = "Можно импортировать не более 10 файлов" });
+
+        var drafts = new List<KnowledgeBaseImportDraft>();
+        foreach (var file in files)
+        {
+            if (file.Length <= 0 || file.Length > MaxFileSizeBytes)
+                return BadRequest(new { message = $"Файл {file.FileName} должен быть меньше или равен 10 МБ" });
+
+            var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (extension is not ".md" and not ".txt" and not ".docx")
+                return BadRequest(new { message = $"Формат {extension} не поддерживается для импорта" });
+
+            await using var stream = file.OpenReadStream();
+            string content;
+            if (extension == ".docx")
+                content = await ExtractDocxTextAsync(stream, ct);
+            else
+                content = await ReadTextAsync(stream, ct);
+
+            var title = Path.GetFileNameWithoutExtension(file.FileName).Trim();
+            drafts.Add(new KnowledgeBaseImportDraft(
+                string.IsNullOrWhiteSpace(title) ? "Импортированная статья" : title,
+                extension == ".md" ? content : EscapeAndFormatText(content),
+                NormalizeCategory(category),
+                file.FileName));
+        }
+
+        return Ok(drafts);
+    }
+
+    [HttpPost("{id:int}/attachments")]
+    [Authorize(Roles = "admin")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(MaxFileSizeBytes + 64 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes + 64 * 1024)]
+    [EndpointSummary("Прикрепить файл к статье")]
+    public async Task<ActionResult<KnowledgeBaseAttachmentDto>> UploadAttachment(
+        int id,
+        [FromForm] IFormFile? file,
+        CancellationToken ct)
+    {
+        var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
+        if (article is null)
+            return NotFound();
+        if (file is null)
+            return BadRequest(new { message = "Файл не передан" });
+        if (file.Length <= 0 || file.Length > MaxFileSizeBytes)
+            return BadRequest(new { message = "Размер вложения должен быть от 1 байта до 10 МБ" });
+
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (extension is not ".pdf" and not ".docx" and not ".xlsx")
+            return BadRequest(new { message = "Для вложения доступны форматы PDF, DOCX и XLSX" });
+        if (!TryGetUserId(out var userId))
+            return Unauthorized();
+
+        await using var content = file.OpenReadStream();
+        var storageKey = await attachmentStorage.SaveAsync(content, ct);
+        try
+        {
+            var attachment = new KnowledgeBaseArticleAttachment
+            {
+                ArticleId = article.Id,
+                UploadedById = userId,
+                FileName = Path.GetFileName(file.FileName),
+                StorageKey = storageKey,
+                ContentType = string.IsNullOrWhiteSpace(file.ContentType)
+                    ? "application/octet-stream"
+                    : file.ContentType,
+                SizeBytes = file.Length
+            };
+            db.KnowledgeBaseArticleAttachments.Add(attachment);
+            await db.SaveChangesAsync(ct);
+            return Ok(KnowledgeBaseAttachmentDto.FromEntity(attachment));
+        }
+        catch
+        {
+            await attachmentStorage.DeleteAsync(storageKey, ct);
+            throw;
+        }
+    }
+
+    [HttpGet("{id:int}/attachments")]
+    [EndpointSummary("Получить вложения статьи")]
+    public async Task<ActionResult<IReadOnlyList<KnowledgeBaseAttachmentDto>>> GetAttachments(int id, CancellationToken ct)
+    {
+        var exists = await db.KnowledgeBaseArticles.AnyAsync(article => article.Id == id, ct);
+        if (!exists)
+            return NotFound();
+
+        var attachments = await db.KnowledgeBaseArticleAttachments
+            .Where(item => item.ArticleId == id)
+            .OrderByDescending(item => item.UploadedAt)
+            .Select(item => KnowledgeBaseAttachmentDto.FromEntity(item))
+            .ToListAsync(ct);
+        return Ok(attachments);
+    }
+
+    [HttpGet("{id:int}/attachments/{attachmentId:guid}")]
+    [EndpointSummary("Скачать вложение статьи")]
+    public async Task<IActionResult> DownloadAttachment(int id, Guid attachmentId, CancellationToken ct)
+    {
+        var attachment = await db.KnowledgeBaseArticleAttachments
+            .FirstOrDefaultAsync(item => item.ArticleId == id && item.Id == attachmentId, ct);
+        if (attachment is null)
+            return NotFound();
+
+        var stream = await attachmentStorage.OpenReadAsync(attachment.StorageKey, ct);
+        if (stream is null)
+            return NotFound();
+        return File(stream, attachment.ContentType, attachment.FileName);
+    }
+
+    [HttpDelete("{id:int}/attachments/{attachmentId:guid}")]
+    [Authorize(Roles = "admin")]
+    [EndpointSummary("Удалить вложение статьи")]
+    public async Task<IActionResult> DeleteAttachment(int id, Guid attachmentId, CancellationToken ct)
+    {
+        var attachment = await db.KnowledgeBaseArticleAttachments
+            .FirstOrDefaultAsync(item => item.ArticleId == id && item.Id == attachmentId, ct);
+        if (attachment is null)
+            return NotFound();
+
+        await attachmentStorage.DeleteAsync(attachment.StorageKey, ct);
+        db.KnowledgeBaseArticleAttachments.Remove(attachment);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     [HttpPost]
@@ -154,6 +302,50 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
             return "Инструкции по системе";
         return category.Trim();
     }
+
+    private bool TryGetUserId(out int userId)
+    {
+        userId = 0;
+        var value = User.FindFirst("Id")?.Value ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return int.TryParse(value, out userId) && userId > 0;
+    }
+
+    private static async Task<string> ReadTextAsync(Stream stream, CancellationToken ct)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return await reader.ReadToEndAsync(ct);
+    }
+
+    private static async Task<string> ExtractDocxTextAsync(Stream stream, CancellationToken ct)
+    {
+        await using var copy = new MemoryStream();
+        await stream.CopyToAsync(copy, ct);
+        copy.Position = 0;
+
+        using var archive = new ZipArchive(copy, ZipArchiveMode.Read, leaveOpen: false);
+        var document = archive.GetEntry("word/document.xml");
+        if (document is null)
+            throw new InvalidOperationException("Файл DOCX не содержит текст документа.");
+
+        await using var documentStream = document.Open();
+        var xml = await ReadTextAsync(documentStream, ct);
+        var text = Regex.Replace(xml, @"</w:p>", "\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"<w:tab[^>]*/>", "\t", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"<[^>]+>", string.Empty);
+
+        return System.Net.WebUtility.HtmlDecode(text)
+            .Replace("\r\n", "\n")
+            .Trim();
+    }
+
+    private static string EscapeAndFormatText(string text)
+    {
+        var escaped = text
+            .Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
+        return $"<pre>{escaped}</pre>";
+    }
 }
 
 public sealed record KnowledgeBaseArticleRequest(
@@ -189,4 +381,27 @@ public sealed record KnowledgeBaseArticleDto(
         article.IsPublished,
         article.CreatedAt,
         article.UpdatedAt);
+}
+
+public sealed record KnowledgeBaseImportDraft(
+    string Title,
+    string Content,
+    string Category,
+    string FileName);
+
+public sealed record KnowledgeBaseAttachmentDto(
+    Guid Id,
+    int ArticleId,
+    string FileName,
+    string ContentType,
+    long SizeBytes,
+    DateTimeOffset UploadedAt)
+{
+    public static KnowledgeBaseAttachmentDto FromEntity(KnowledgeBaseArticleAttachment attachment) => new(
+        attachment.Id,
+        attachment.ArticleId,
+        attachment.FileName,
+        attachment.ContentType,
+        attachment.SizeBytes,
+        attachment.UploadedAt);
 }

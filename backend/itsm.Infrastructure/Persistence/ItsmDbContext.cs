@@ -39,6 +39,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
     public DbSet<ReleaseTicketMapping> ReleaseTicketMappings => Set<ReleaseTicketMapping>();
     public DbSet<TicketApproval> TicketApprovals => Set<TicketApproval>();
     public DbSet<KnowledgeBaseArticle> KnowledgeBaseArticles => Set<KnowledgeBaseArticle>();
+    public DbSet<KnowledgeBaseArticleAttachment> KnowledgeBaseArticleAttachments => Set<KnowledgeBaseArticleAttachment>();
     public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<TicketAttachmentUpload> TicketAttachmentUploads => Set<TicketAttachmentUpload>();
@@ -473,6 +474,18 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.IsPublished).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
+        });
+
+        modelBuilder.Entity<KnowledgeBaseArticleAttachment>(entity =>
+        {
+            entity.ToTable("knowledge_base_article_attachments");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.FileName).HasMaxLength(255).IsRequired();
+            entity.Property(x => x.StorageKey).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.ContentType).HasMaxLength(255).IsRequired();
+            entity.HasIndex(x => x.ArticleId);
+            entity.HasOne(x => x.Article).WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.UploadedBy).WithMany().HasForeignKey(x => x.UploadedById).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<TicketMessage>(entity =>
