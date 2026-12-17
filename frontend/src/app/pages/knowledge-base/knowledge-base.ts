@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { marked } from 'marked';
 import { Subject, catchError, debounceTime, distinctUntilChanged, forkJoin, map, merge, of, switchMap, takeUntil, tap, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
@@ -211,8 +212,17 @@ interface KnowledgeAttachment {
       .reader { min-height: 620px; } .reader article { padding: 20px 24px 28px; }
       .article-head,.editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #edf0f4; }
       .metadata { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 18px; color: #64748b; font-size: 10px; line-height: 1.5; }
-      .article-content { color: #394352; font-size: 13px; line-height: 1.65; } .article-content h2 { margin: 16px 0 8px; } .article-content h3 { margin: 14px 0 6px; }
+      .article-content { color: #394352; font-size: 13px; line-height: 1.65; } .article-content h2 { margin: 16px 0 8px; } .article-content h3 { margin: 14px 0 6px; } .article-content h4 { margin: 12px 0 6px; }
       .article-content p { margin: 8px 0; } .article-content ul,.article-content ol { padding-left: 22px; } .article-content strong { color: #252c36; }
+      .article-content blockquote { margin: 10px 0; padding: 8px 12px; border-left: 3px solid #a9b7c8; background: #f7f9fb; color: #566171; }
+      .article-content hr { border: 0; border-top: 1px solid #dde4ec; }
+      .article-content a { color: #2563eb; text-decoration: underline; }
+      .article-content code { padding: 2px 4px; border-radius: 4px; background: #f1f3f6; font-family: Consolas, monospace; font-size: 12px; }
+      .article-content pre { overflow-x: auto; padding: 12px; border-radius: 6px; background: #202733; color: #edf2f7; }
+      .article-content pre code { padding: 0; background: transparent; color: inherit; }
+      .article-content table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+      .article-content th,.article-content td { padding: 8px 10px; border: 1px solid #dfe5ec; text-align: left; vertical-align: top; }
+      .article-content th { background: #f3f6f9; font-weight: 700; }
       .attachments { margin-top: 18px; padding-top: 10px; border-top: 1px solid #edf0f4; } .attachments h3 { margin: 0; font-size: 12px; }
       .attachments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .attach-button { position: relative; min-height: 30px; display: inline-flex; align-items: center; gap: 4px; padding: 0 9px; border: 1px solid transparent; border-radius: 5px; color: #526070; cursor: pointer; font-size: 10px; }
@@ -637,19 +647,15 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
     renderContent(content: string): string {
         if (!content) return '';
-        if (/<[a-z][\s\S]*>/i.test(content)) return content;
+        if (/^\s*<(p|div|h[1-6]|pre|ul|ol|table|blockquote|article|section|header|footer|main|nav|aside|hr|figure)\b/i.test(content)) {
+            return content;
+        }
 
-        return content
-            .replace(/^### (.+)$/gm, '<h3>$1</h3>')
-            .replace(/^## (.+)$/gm, '<h2>$1</h2>')
-            .replace(/^# (.+)$/gm, '<h2>$1</h2>')
-            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-            .replace(/^\* (.+)$/gm, '<li>$1</li>')
-            .replace(/(<li>.*<\/li>\n?)+/g, match => `<ul>${match}</ul>`)
-            .replace(/\n{2,}/g, '</p><p>')
-            .replace(/\n/g, '<br>')
-            .replace(/^/, '<p>')
-            .replace(/$/, '</p>');
+        return marked.parse(content, {
+            async: false,
+            gfm: true,
+            breaks: false
+        });
     }
 
     private escapePlainTextToHtml(text: string): string {

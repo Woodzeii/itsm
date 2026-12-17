@@ -70,7 +70,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("import")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxFileSizeBytes * 10 + 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes * 10 + 1024 * 1024)]
@@ -107,6 +107,11 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
                 content = await ReadTextAsync(stream, ct);
 
             var title = Path.GetFileNameWithoutExtension(selectedFile.FileName).Trim();
+            if (extension == ".md" && TryExtractLeadingMarkdownTitle(content, out var markdownTitle, out var body))
+            {
+                title = markdownTitle;
+                content = body;
+            }
             var article = new KnowledgeArticle
             {
                 Title = string.IsNullOrWhiteSpace(title) ? "Импортированная статья" : title,
@@ -127,7 +132,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("{id:int}/attachments")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxFileSizeBytes + 64 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes + 64 * 1024)]
@@ -209,7 +214,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpDelete("{id:int}/attachments/{attachmentId:guid}")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Удалить вложение статьи")]
     public async Task<IActionResult> DeleteAttachment(int id, Guid attachmentId, CancellationToken ct)
     {
@@ -225,7 +230,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Создать статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Create(
         [FromBody] KnowledgeBaseArticleRequest request,
@@ -233,6 +238,8 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     {
         if (string.IsNullOrWhiteSpace(request.Title))
             return BadRequest(new { message = "Название статьи обязательно" });
+        if (request.IsSystemArticle && !User.IsInRole("admin"))
+            return Forbid();
 
         var article = new KnowledgeArticle
         {
@@ -254,7 +261,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Изменить статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Update(
         int id,
@@ -267,8 +274,6 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
         if (article is null)
             return NotFound();
-        if (article.IsSystem && !User.IsInRole("admin"))
-            return Forbid();
 
         article.Title = request.Title.Trim();
         article.Content = request.Content ?? string.Empty;
@@ -282,7 +287,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("{id:int}/archive")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Архивировать статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Archive(int id, CancellationToken ct)
     {
@@ -297,7 +302,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("{id:int}/restore")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Восстановить статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Restore(int id, CancellationToken ct)
     {
@@ -312,7 +317,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpDelete("{id:int}")]
-    [Authorize(Roles = "admin")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Удалить статью базы знаний")]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
@@ -376,6 +381,38 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);
         return $"<pre>{escaped}</pre>";
+    }
+
+    private static bool TryExtractLeadingMarkdownTitle(
+        string content,
+        out string title,
+        out string body)
+    {
+        title = string.Empty;
+        body = content;
+
+        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n');
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim().TrimStart('\uFEFF');
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            if (!line.StartsWith("# ", StringComparison.Ordinal) || line.StartsWith("##", StringComparison.Ordinal))
+                return false;
+
+            title = line.Substring(2).Trim();
+            if (string.IsNullOrWhiteSpace(title))
+                return false;
+
+            body = string.Join("\n", lines.Skip(i + 1)).TrimStart('\n', '\r');
+            return true;
+        }
+
+        return false;
     }
 }
 
