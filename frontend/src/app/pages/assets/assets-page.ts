@@ -129,7 +129,7 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
                     @if (selected.lifecycle === 'В эксплуатации') { <option>Возврат на склад</option><option>Передача другому сотруднику</option><option>Перемещение в другое место или подразделение</option> }
                   </select></label>
                   @if (movement.kind === 'Выдача со склада' || movement.kind === 'Передача другому сотруднику') {
-                    <label>Сотрудник-получатель<select name="toUserId" [(ngModel)]="movement.toUserId" required><option [ngValue]="null">Выберите сотрудника</option>@for (user of activeUsers; track user.id) { <option [ngValue]="user.id">{{ user.fullName || user.username }} · {{ user.department || 'Без подразделения' }}</option> }</select></label>
+                    <label>Сотрудник-получатель<input name="movementUserSearch" list="movementUsers" [(ngModel)]="movementUserQuery" (ngModelChange)="selectMovementUser($event)" placeholder="Имя, логин или email" required /><datalist id="movementUsers">@for (user of activeUsers; track user.id) { <option [value]="userAutocompleteLabel(user)"></option> }</datalist></label>
                   }
                   @if (movement.kind === 'Поступление на склад' || movement.kind === 'Возврат на склад' || movement.kind === 'Перемещение между складами') { <label>Склад-получатель<select name="toWarehouseCode" [(ngModel)]="movement.toWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of activeWarehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
                   @if (movement.kind === 'Перемещение в другое место или подразделение') {
@@ -143,7 +143,10 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
                 <form class="repair-form" (ngSubmit)="createRepair()"><label>Тикет на ремонт<input name="repairTitle" [(ngModel)]="repairTitle" placeholder="Что требуется проверить или исправить" required /></label><button class="secondary" type="submit">Создать тикет на ремонт</button></form>
               }
               @if (isEngineer && selected.lifecycle === 'В ремонте' && activeRepairTicket) {
-              <form class="repair-form close-repair" (ngSubmit)="closeRepair()"><strong>{{ activeRepairTicket.id }} · {{ activeRepairTicket.title }}</strong><label>Результат ремонта<select name="repairResult" [(ngModel)]="repairResult"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label><label>ID сотрудника для возврата в эксплуатацию (если не назначен)<input type="number" min="1" name="repairToUserId" [(ngModel)]="repairToUserId" /></label><label>Код склада для возврата (если не задан)<input name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" /></label><label>Что ремонтировалось и что менялось *<textarea name="workDescription" [(ngModel)]="workDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!workDescription.trim()">Закрыть тикет ремонта</button></form>
+              <form class="repair-form close-repair" (ngSubmit)="closeRepair()"><strong>{{ activeRepairTicket.id }} · {{ activeRepairTicket.title }}</strong><label>Результат ремонта<select name="repairResult" [(ngModel)]="repairResult" (ngModelChange)="onRepairResultChange()"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label>
+                @if (repairResult === 'В эксплуатацию') { <label>Сотрудник *<input name="repairUserSearch" list="repairUsers" [(ngModel)]="repairUserQuery" (ngModelChange)="selectRepairUser($event)" placeholder="Имя, логин или email" [required]="repairResult === 'В эксплуатацию'" /><datalist id="repairUsers">@for (user of activeUsers; track user.id) { <option [value]="userAutocompleteLabel(user)"></option> }</datalist></label> }
+                @if (repairResult === 'На склад') { <label>Склад *<select name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of activeWarehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
+                <label>Что ремонтировалось и что менялось *<textarea name="workDescription" [(ngModel)]="workDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!workDescription.trim() || (repairResult === 'В эксплуатацию' && !repairToUserId) || (repairResult === 'На склад' && !repairToWarehouseCode)">Закрыть тикет ремонта</button></form>
               }
               <div class="movement-list">@for (item of selected.movements; track item.id) {
                 <article><strong>{{ item.kind }}</strong><span>{{ item.from }} → {{ item.to }}</span><small>{{ item.createdAt }} · {{ item.actor }}</small></article>
@@ -236,6 +239,8 @@ export class AssetsPageComponent implements OnInit {
     repairResult: 'В эксплуатацию' | 'На склад' | 'Списать' = 'В эксплуатацию';
     repairToUserId: number | null = null;
     repairToWarehouseCode: string | null = null;
+    movementUserQuery = '';
+    repairUserQuery = '';
     draft = { id: '', serialNumber: '', name: '', type: '', className: '', owner: '', warehouse: '', warehouseCode: null as string | null, locationCode: null as string | null, departmentCode: null as string | null };
     draftAttributes: Record<string, string | number | boolean> = {};
     edit = { id: '', name: '', locationCode: null as string | null, departmentCode: null as string | null, attributes: {} as Record<string, string | number | boolean> };
@@ -294,7 +299,7 @@ export class AssetsPageComponent implements OnInit {
     select(asset: AssetRecord): void {
         this.tab = 'card';
       this.workspace.getAssetDetails(asset.recordId || asset.id).subscribe({
-            next: details => { this.selected = details; this.edit = { id: details.id, name: details.name, locationCode: details.locationCode ?? null, departmentCode: details.departmentCode ?? null, attributes: this.parseAttributes(details.attributes ?? {}, details.className) }; this.movement = { kind: details.lifecycle === 'Закуплен' ? 'Поступление на склад' : details.lifecycle === 'На складе' ? 'Выдача со склада' : details.lifecycle === 'В эксплуатации' ? 'Возврат на склад' : 'Выдача со склада', from: '', to: '', toUserId: null, toWarehouseCode: null, toLocationCode: null, toDepartmentCode: null }; },
+            next: details => { this.selected = details; this.edit = { id: details.id, name: details.name, locationCode: details.locationCode ?? null, departmentCode: details.departmentCode ?? null, attributes: this.parseAttributes(details.attributes ?? {}, details.className) }; this.movement = { kind: details.lifecycle === 'Закуплен' ? 'Поступление на склад' : details.lifecycle === 'На складе' ? 'Выдача со склада' : details.lifecycle === 'В эксплуатации' ? 'Возврат на склад' : 'Выдача со склада', from: '', to: '', toUserId: null, toWarehouseCode: null, toLocationCode: null, toDepartmentCode: null }; this.movementUserQuery = ''; if (details.lifecycle === 'В ремонте') { this.repairToUserId = details.assignedUserId ?? null; this.repairToWarehouseCode = details.warehouseCode ?? null; this.repairUserQuery = details.assignedUserId != null ? this.userAutocompleteLabel(this.users.find(user => user.id === details.assignedUserId) ?? { id: details.assignedUserId, fullName: details.owner, username: '', email: '', department: '', managerId: null, isActive: true, roleIds: [] }) : ''; } },
             error: err => this.error = err.message,
         });
     }
@@ -353,6 +358,43 @@ export class AssetsPageComponent implements OnInit {
         if (this.movement.kind === 'Перемещение в другое место или подразделение')
             return !!(this.movement.toLocationCode || this.movement.toDepartmentCode);
         return !!selected.id.trim();
+    }
+
+    userAutocompleteLabel(user: UserRecord): string {
+        const name = user.fullName || user.username;
+        const details = [user.username, user.email, user.department].filter(Boolean);
+        return details.length ? `${name} · ${details.join(' · ')}` : name;
+    }
+
+    selectMovementUser(value: string): void {
+        const user = this.activeUsers.find(candidate =>
+            this.userAutocompleteLabel(candidate).toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || (candidate.fullName || '').toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.username.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.email.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+        this.movement.toUserId = user?.id ?? null;
+    }
+
+    selectRepairUser(value: string): void {
+        const user = this.activeUsers.find(candidate =>
+            this.userAutocompleteLabel(candidate).toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || (candidate.fullName || '').toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.username.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.email.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+        this.repairToUserId = user?.id ?? null;
+    }
+
+    onRepairResultChange(): void {
+        if (this.repairResult !== 'В эксплуатацию') this.repairToUserId = null;
+        if (this.repairResult !== 'На склад') this.repairToWarehouseCode = null;
+        if (this.repairResult === 'В эксплуатацию' && this.selected?.assignedUserId != null) {
+            const user = this.users.find(candidate => candidate.id === this.selected?.assignedUserId);
+            if (user) this.repairUserQuery = this.userAutocompleteLabel(user);
+            this.repairToUserId = this.selected.assignedUserId;
+        }
+        if (this.repairResult === 'На склад') {
+            this.repairToWarehouseCode = this.selected?.warehouseCode ?? null;
+        }
     }
 
     createRepair(): void {

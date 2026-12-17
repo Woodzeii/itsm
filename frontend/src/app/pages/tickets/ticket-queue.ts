@@ -7,8 +7,10 @@ import { Subscription, interval } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
+import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
+import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
-import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption } from '../../core/workspace/workspace.models';
+import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption, UserRecord } from '../../core/workspace/workspace.models';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
 
 type SlaTimerKind = 'reaction' | 'resolution';
@@ -84,7 +86,12 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
 
             @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Эскалация...' : 'Повысить критичность и эскалировать' }}</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
-              <form class="repair-close" (ngSubmit)="closeRepair()"><label>Результат ремонта<select name="result" [(ngModel)]="repairResult"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label><label>ID сотрудника для возврата в эксплуатацию (если не назначен)<input type="number" min="1" name="repairToUserId" [(ngModel)]="repairToUserId" /></label><label>Код склада для возврата (если не задан)<input name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" /></label><label>Что ремонтировалось и что менялось<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!repairDescription.trim()">Закрыть ремонт</button></form>
+              <form class="repair-close" (ngSubmit)="closeRepair()">
+                <label>Результат ремонта<select name="result" [(ngModel)]="repairResult" (ngModelChange)="onRepairResultChange()"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label>
+                @if (repairResult === 'В эксплуатацию') { <label>Сотрудник *<input name="repairUserSearch" list="ticketRepairUsers" [(ngModel)]="repairUserQuery" (ngModelChange)="selectRepairUser($event)" placeholder="Имя, логин или email" required /><datalist id="ticketRepairUsers">@for (user of users; track user.id) { <option [value]="repairUserLabel(user)"></option> }</datalist></label> }
+                @if (repairResult === 'На склад') { <label>Склад *<select name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of warehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
+                <label>Что ремонтировалось и что менялось *<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!repairDescription.trim() || (repairResult === 'В эксплуатацию' && !repairToUserId) || (repairResult === 'На склад' && !repairToWarehouseCode)">Закрыть ремонт</button>
+              </form>
             }
             <section class="history"><button type="button" class="activity-open" (click)="openActivityPanel('history')"><span>История заявки</span><span class="activity-open-action">Открыть полностью <span aria-hidden="true">↗</span></span></button><div class="history-scroll" #historyScroll (scroll)="onHistoryScroll($event)">
               @if (loadingHistory) { <p class="empty" aria-live="polite">Загрузка истории...</p> }
@@ -258,6 +265,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     private readonly workspace = inject(WorkspaceService);
     private readonly ticketsApi = inject(HttpWorkspaceApiService);
     private readonly auth = inject(AuthService);
+    private readonly dictionaryApi = inject(DictionaryApiService);
     private readonly changeDetector = inject(ChangeDetectorRef);
     private readonly route = inject(ActivatedRoute);
     private slaClock = Date.now();
@@ -300,6 +308,9 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     repairResult: 'В эксплуатацию' | 'На склад' | 'Списать' = 'В эксплуатацию';
     repairToUserId: number | null = null;
     repairToWarehouseCode: string | null = null;
+    repairUserQuery = '';
+    users: UserRecord[] = [];
+    warehouses: DictionaryValueDto[] = [];
     assigneeDraft = '';
     priorityDraft = '';
     ticketTypes: PortalTicketType[] = [];
@@ -422,6 +433,12 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         });
         this.isEngineer = this.auth.canRead();
         this.canUseInternalComments = this.auth.getRole() === 'admin' || this.auth.getRole() === 'agent';
+        this.ticketsApi.getUsers().subscribe({
+            next: users => { this.users = users.filter(user => user.isActive); this.changeDetector.markForCheck(); },
+        });
+        this.dictionaryApi.getValues('warehouses', true).subscribe({
+            next: values => { this.warehouses = values.filter(value => !value.isArchived); this.changeDetector.markForCheck(); },
+        });
         this.load();
         this.ticketsApi.getTicketStatusTransitions().subscribe({
             next: transitions => {
@@ -619,6 +636,23 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     select(ticket: Ticket): void {
         this.closeActivityPanel();
         this.selected = { ...ticket, comments: [], history: [] };
+        this.repairResult = 'В эксплуатацию';
+        this.repairToUserId = null;
+        this.repairToWarehouseCode = null;
+        this.repairUserQuery = '';
+        if (ticket.type === 'Тикет на ремонт' && ticket.assetId) {
+            this.ticketsApi.getAssetDetails(ticket.assetId).subscribe({
+                next: asset => {
+                    this.repairToUserId = asset.assignedUserId ?? null;
+                    this.repairToWarehouseCode = asset.warehouseCode ?? null;
+                    if (asset.assignedUserId != null) {
+                        const user = this.users.find(candidate => candidate.id === asset.assignedUserId);
+                        if (user) this.repairUserQuery = this.repairUserLabel(user);
+                    }
+                    this.changeDetector.markForCheck();
+                },
+            });
+        }
         this.selectedFormDefinition = null;
         if (ticket.typeId) {
             this.ticketsApi.getFormTemplate(String(ticket.typeId)).subscribe({
@@ -890,6 +924,26 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
             repairToUserId: this.repairToUserId,
             repairToWarehouseCode: this.repairToWarehouseCode,
         }).subscribe({ next: ticket => { this.updateTicket(ticket); this.repairToUserId = null; this.repairToWarehouseCode = null; this.notice = 'Тикет на ремонт закрыт.'; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
+    }
+
+    repairUserLabel(user: UserRecord): string {
+        const name = user.fullName || user.username;
+        const details = [user.username, user.email, user.department].filter(Boolean);
+        return details.length ? `${name} · ${details.join(' · ')}` : name;
+    }
+
+    selectRepairUser(value: string): void {
+        const user = this.users.find(candidate =>
+            this.repairUserLabel(candidate).toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.fullName.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.username.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.email.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+        this.repairToUserId = user?.id ?? null;
+    }
+
+    onRepairResultChange(): void {
+        // Values remain available for switching outcomes; closeRepair sends only fields
+        // applicable to the selected outcome.
     }
 
     private updateTicket(ticket: Ticket): void {
