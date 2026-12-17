@@ -1,8 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subject, Subscription, catchError, debounceTime, distinctUntilChanged, forkJoin, of, switchMap, tap } from 'rxjs';
+import { Subject, catchError, debounceTime, distinctUntilChanged, forkJoin, map, merge, of, switchMap, takeUntil, tap, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 
@@ -70,12 +70,17 @@ interface KnowledgeAttachment {
             @for (category of categories; track category) {
               <button type="button" [class.active]="selectedCategory === category" (click)="selectCategory(category)">
                 {{ category }}
-                <span>{{ countByCategory(category) }}</span>
+                <span>
+                  @if (listLoading) { ... } @else { {{ countByCategory(category) }} }
+                </span>
               </button>
             }
           </nav>
 
           <div class="article-list">
+            @if (listLoading) {
+              <p class="loading-list">Загрузка списка...</p>
+            } @else {
             @for (article of filteredArticles; track article.id) {
               <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" (click)="selectArticle(article)">
                 <span class="article-name">
@@ -88,6 +93,7 @@ interface KnowledgeAttachment {
             }
             @if (!filteredArticles.length) {
               <p class="empty">Статьи не найдены</p>
+            }
             }
           </div>
         </aside>
@@ -216,6 +222,7 @@ interface KnowledgeAttachment {
       .attachment-row button { border: 0; background: transparent; color: #2864bf; cursor: pointer; font-size: 10px; }
       .attachment-row .attachment-delete { color: #b83d3d; }
       .attachments-empty { margin: 8px 0 0; color: #929baa; font-size: 10px; }
+      .loading-list { margin: 18px 12px; color: #929baa; font-size: 10px; text-align: center; }
       .empty { margin: 18px 12px; color: #929baa; font-size: 10px; text-align: center; }
       .select-empty { min-height: 620px; display: grid; place-content: center; justify-items: center; text-align: center; } .select-empty span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: #eef4ff; color: #3475d1; font-weight: 700; }
       .select-empty h2 { margin: 14px 0 5px; font-size: 15px; } .select-empty p { margin: 0; color: #929baa; font-size: 10px; }
@@ -228,16 +235,18 @@ interface KnowledgeAttachment {
 export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     private readonly http = inject(HttpClient);
     private readonly auth = inject(AuthService);
+    private readonly cdr = inject(ChangeDetectorRef);
     private readonly baseUrl = environment.apiBaseUrl;
     private readonly search$ = new Subject<string>();
-    private readonly articleSelection$ = new Subject<KnowledgeArticle>();
-    private searchSubscription?: Subscription;
-    private articleSubscription?: Subscription;
+    private readonly reload$ = new Subject<void>();
+    private readonly selectArticle$ = new Subject<KnowledgeArticle>();
+    private readonly destroy$ = new Subject<void>();
 
     articles: KnowledgeArticle[] = [];
     selected: KnowledgeArticle | null = null;
     selectedArticleId: number | null = null;
     articleLoading = false;
+    listLoading = true;
     query = '';
     selectedCategory = 'Все';
     error = '';
@@ -254,68 +263,110 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     get isAdmin(): boolean { return this.auth.isKnowledgeBaseAdmin(); }
 
     ngOnInit(): void {
-        this.loadArticles();
-        this.articleSubscription = this.articleSelection$.pipe(
-            switchMap(article => forkJoin({
-                article: this.http.get<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${article.id}`).pipe(
-                    catchError(() => of(article)),
-                ),
-                attachments: this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${article.id}/attachments`).pipe(
-                    catchError(() => of([] as KnowledgeAttachment[])),
-                ),
-            }))
-        ).subscribe(({ article, attachments }) => {
-            if (this.selectedArticleId !== article.id) return;
+        merge(
+            this.reload$.pipe(map(() => this.query)),
+            this.search$.pipe(debounceTime(250), distinctUntilChanged())
+        ).pipe(
+            tap(() => {
+                this.listLoading = true;
+                this.cdr.markForCheck();
+            }),
+            switchMap(search => {
+                const params = search.trim() ? new HttpParams().set('search', search.trim()) : undefined;
+                return this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`, { params }).pipe(
+                    catchError(() => {
+                        this.error = search.trim() ? 'Не удалось выполнить поиск статей' : 'Не удалось загрузить базу знаний';
+                        this.cdr.markForCheck();
+                        return of(this.articles);
+                    }),
+                    takeUntil(this.destroy$)
+                );
+            }),
+            takeUntil(this.destroy$)
+        ).subscribe(articles => {
+            this.listLoading = false;
+            this.applyArticles(articles);
+            this.cdr.markForCheck();
+        });
+
+        this.selectArticle$.pipe(
+            switchMap(article => {
+                this.selectedArticleId = article.id;
+                this.articleLoading = true;
+                this.cdr.markForCheck();
+                return forkJoin({
+                    article: this.http.get<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${article.id}`).pipe(
+                        timeout(10000),
+                        catchError(() => of(article)),
+                        takeUntil(this.destroy$)
+                    ),
+                    attachments: this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${article.id}/attachments`).pipe(
+                        timeout(10000),
+                        catchError(() => of([] as KnowledgeAttachment[])),
+                        takeUntil(this.destroy$)
+                    ),
+                }).pipe(
+                    map(result => ({ requestedId: article.id, ...result })),
+                    takeUntil(this.destroy$)
+                );
+            }),
+            takeUntil(this.destroy$)
+        ).subscribe(({ requestedId, article, attachments }) => {
+            if (this.selectedArticleId !== requestedId) return;
             this.selected = article;
             this.attachments = attachments;
             this.articleLoading = false;
+            this.cdr.markForCheck();
         });
-        this.searchSubscription = this.search$.pipe(debounceTime(250), distinctUntilChanged()).subscribe(search => {
-            const params = search.trim() ? new HttpParams().set('search', search.trim()) : undefined;
-            this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`, { params }).subscribe({
-                next: articles => this.applyArticles(articles),
-                error: () => { this.error = 'Не удалось выполнить поиск статей'; }
-            });
-        });
+
+        this.loadArticles();
     }
 
     ngOnDestroy(): void {
-        this.searchSubscription?.unsubscribe();
-        this.articleSubscription?.unsubscribe();
+        this.destroy$.next();
+        this.destroy$.complete();
     }
 
     loadArticles(): void {
         this.error = '';
-        this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`).subscribe({
-            next: articles => this.applyArticles(articles),
-            error: () => { this.error = 'Не удалось загрузить базу знаний'; }
-        });
+        this.cdr.markForCheck();
+        this.reload$.next();
     }
 
     private applyArticles(articles: KnowledgeArticle[]): void {
-        this.articles = articles;
-        if (this.selected) {
-            const selectedId = this.selectedArticleId ?? this.selected.id;
-            this.selected = articles.find(article => article.id === selectedId) ?? articles[0] ?? null;
-            this.selectedArticleId = this.selected?.id ?? null;
-        } else {
-            this.selected = articles[0] ?? null;
-            this.selectedArticleId = this.selected?.id ?? null;
+        const seen = new Set<string>();
+        this.articles = articles.filter(article => {
+            const key = article.isSystemArticle
+                ? `system:${article.title.trim().toLocaleLowerCase()}`
+                : `article:${article.id}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+        if (this.editorOpen) return;
+
+        const visible = this.getFilteredArticles(articles);
+        const selectedId = this.selectedArticleId;
+        const next = selectedId
+            ? visible.find(article => article.id === selectedId) ?? visible[0] ?? null
+            : visible[0] ?? null;
+
+        if (!next) {
+            this.selected = null;
+            this.selectedArticleId = null;
+            this.attachments = [];
+            this.articleLoading = false;
+            return;
         }
+
+        if (this.selectedArticleId === next.id) return;
+
+        this.openArticle(next);
     }
 
-    onSearchChange(): void { this.search$.next(this.query); }
-
-    selectCategory(category: string): void { this.selectedCategory = category; }
-
-    countByCategory(category: string): number {
-        if (category === 'Все') return this.articles.length;
-        return this.articles.filter(article => (article.category || 'Инструкции по системе') === category).length;
-    }
-
-    get filteredArticles(): KnowledgeArticle[] {
+    private getFilteredArticles(articles: KnowledgeArticle[]): KnowledgeArticle[] {
         const term = this.query.trim().toLocaleLowerCase();
-        return this.articles.filter(article => {
+        return articles.filter(article => {
             const category = article.category || 'Инструкции по системе';
             const categoryMatch = this.selectedCategory === 'Все' || category === this.selectedCategory;
             const textMatch = !term || article.title.toLocaleLowerCase().includes(term) || article.content.toLocaleLowerCase().includes(term);
@@ -323,23 +374,72 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         });
     }
 
-    selectArticle(article: KnowledgeArticle): void {
+    onSearchChange(): void { this.search$.next(this.query); }
+
+    selectCategory(category: string): void {
+        this.selectedCategory = category;
+        const visible = this.getFilteredArticles(this.articles);
+
+        if (!visible.length) {
+            this.selected = null;
+            this.selectedArticleId = null;
+            this.attachments = [];
+            this.articleLoading = false;
+            this.cdr.markForCheck();
+            return;
+        }
+
+        if (!visible.some(article => article.id === this.selectedArticleId)) {
+            this.openArticle(visible[0]);
+        } else {
+            this.cdr.markForCheck();
+        }
+    }
+
+    countByCategory(category: string): number {
+        if (category === 'Все') return this.articles.length;
+        return this.articles.filter(article => (article.category || 'Инструкции по системе') === category).length;
+    }
+
+    get filteredArticles(): KnowledgeArticle[] {
+        return this.getFilteredArticles(this.articles);
+    }
+
+    private openArticle(article: KnowledgeArticle): void {
+        if (this.selectedArticleId === article.id &&
+            (this.selected?.id === article.id || this.articleLoading)) {
+            return;
+        }
+
         this.editorOpen = false;
         this.selectedArticleId = article.id;
         this.selected = null;
         this.attachments = [];
         this.articleLoading = true;
         this.error = '';
-        this.articleSelection$.next(article);
+        this.cdr.markForCheck();
+        this.selectArticle$.next(article);
+    }
+
+    selectArticle(article: KnowledgeArticle): void {
+        this.openArticle(article);
     }
 
     loadAttachments(articleId: number): void {
-        this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${articleId}/attachments`).subscribe({
+        this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${articleId}/attachments`).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
             next: attachments => {
-                if (this.selectedArticleId === articleId) this.attachments = attachments;
+                if (this.selectedArticleId === articleId) {
+                    this.attachments = attachments;
+                    this.cdr.markForCheck();
+                }
             },
             error: () => {
-                if (this.selectedArticleId === articleId) this.attachments = [];
+                if (this.selectedArticleId === articleId) {
+                    this.attachments = [];
+                    this.cdr.markForCheck();
+                }
             }
         });
     }
@@ -372,14 +472,17 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
             ? this.http.put<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${this.editingId}`, body)
             : this.http.post<KnowledgeArticle>(`${this.baseUrl}/knowledge-base`, body);
 
-        request$.subscribe({
+        request$.pipe(takeUntil(this.destroy$)).subscribe({
             next: saved => {
                 this.notice = this.editingId ? 'Статья обновлена' : 'Статья создана';
                 this.editorOpen = false;
                 this.editingId = null;
-                this.loadArticles();
+                this.selectedArticleId = saved.id;
                 this.selected = saved;
+                this.articleLoading = false;
                 this.loadAttachments(saved.id);
+                this.loadArticles();
+                this.cdr.markForCheck();
                 if (this.importDrafts.length) {
                     const next = this.importDrafts.shift();
                     if (next) {
@@ -389,19 +492,31 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
                     }
                 }
             },
-            error: () => { this.error = 'Не удалось сохранить статью'; }
+            error: () => {
+                this.error = 'Не удалось сохранить статью';
+                this.cdr.markForCheck();
+            }
         });
     }
 
     deleteArticle(article: KnowledgeArticle): void {
         if (!window.confirm(`Удалить статью «${article.title}»?`)) return;
-        this.http.delete(`${this.baseUrl}/knowledge-base/${article.id}`).subscribe({
+        this.http.delete(`${this.baseUrl}/knowledge-base/${article.id}`).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
             next: () => {
                 this.notice = 'Статья удалена';
                 this.selected = null;
+                this.selectedArticleId = null;
+                this.attachments = [];
+                this.articleLoading = false;
                 this.loadArticles();
+                this.cdr.markForCheck();
             },
-            error: () => { this.error = 'Встроенную статью нельзя удалить'; }
+            error: () => {
+                this.error = 'Встроенную статью нельзя удалить';
+                this.cdr.markForCheck();
+            }
         });
     }
 
@@ -423,15 +538,24 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         for (const file of files) form.append('files', file, file.name);
         form.append('category', 'Инструкции по системе');
 
-        this.http.post<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base/import`, form).subscribe({
+        this.http.post<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base/import`, form).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
             next: imported => {
                 this.error = '';
+                const first = imported[0] ?? null;
+                this.selectedArticleId = first?.id ?? null;
+                this.selected = first;
+                this.articleLoading = false;
+                this.attachments = [];
+                if (first) this.loadAttachments(first.id);
                 this.loadArticles();
-                this.selected = imported[0] ?? null;
                 this.notice = `Импортировано статей: ${imported.length}`;
+                this.cdr.markForCheck();
             },
             error: (response) => {
                 this.error = response.error?.message || 'Не удалось импортировать файлы';
+                this.cdr.markForCheck();
             }
         });
     }
@@ -454,19 +578,25 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
         const form = new FormData();
         form.append('file', file, file.name);
-        this.http.post<KnowledgeAttachment>(`${this.baseUrl}/knowledge-base/${this.selected.id}/attachments`, form).subscribe({
+        this.http.post<KnowledgeAttachment>(`${this.baseUrl}/knowledge-base/${this.selected.id}/attachments`, form).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
             next: () => {
                 this.notice = 'Файл прикреплён';
                 if (this.selected) this.loadAttachments(this.selected.id);
+                this.cdr.markForCheck();
             },
-            error: (response) => { this.error = response.error?.message || 'Не удалось прикрепить файл'; }
+            error: (response) => {
+                this.error = response.error?.message || 'Не удалось прикрепить файл';
+                this.cdr.markForCheck();
+            }
         });
     }
 
     downloadAttachment(attachment: KnowledgeAttachment): void {
         this.http.get(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`, {
             responseType: 'blob'
-        }).subscribe({
+        }).pipe(takeUntil(this.destroy$)).subscribe({
             next: blob => {
                 const url = URL.createObjectURL(blob);
                 const anchor = document.createElement('a');
@@ -474,19 +604,29 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
                 anchor.download = attachment.fileName;
                 anchor.click();
                 URL.revokeObjectURL(url);
+                this.cdr.markForCheck();
             },
-            error: () => { this.error = 'Не удалось скачать вложение'; }
+            error: () => {
+                this.error = 'Не удалось скачать вложение';
+                this.cdr.markForCheck();
+            }
         });
     }
 
     deleteAttachment(attachment: KnowledgeAttachment): void {
         if (!window.confirm(`Удалить вложение «${attachment.fileName}»?`)) return;
-        this.http.delete(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`).subscribe({
+        this.http.delete(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
             next: () => {
                 this.notice = 'Вложение удалено';
                 this.loadAttachments(attachment.articleId);
+                this.cdr.markForCheck();
             },
-            error: () => { this.error = 'Не удалось удалить вложение'; }
+            error: () => {
+                this.error = 'Не удалось удалить вложение';
+                this.cdr.markForCheck();
+            }
         });
     }
 

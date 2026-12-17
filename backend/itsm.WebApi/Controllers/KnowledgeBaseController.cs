@@ -46,7 +46,19 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
             .Select(article => KnowledgeBaseArticleDto.FromEntity(article))
             .ToListAsync(ct);
 
-        return Ok(articles);
+        var seenSystemTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var uniqueArticles = articles
+            .Where(article =>
+            {
+                if (!article.IsSystemArticle)
+                    return true;
+
+                var title = article.Title.Trim();
+                return seenSystemTitles.Add(title);
+            })
+            .ToList();
+
+        return Ok(uniqueArticles);
     }
 
     [HttpGet("{id:int}")]
