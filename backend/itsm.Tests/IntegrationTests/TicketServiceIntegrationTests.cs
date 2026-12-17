@@ -859,9 +859,6 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var creator = await CreateUserAsync(scope.Db);
         var asset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InStock);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            service.CreateAsync(NewTicketRequest(typeId: 5, assetId: asset.Id), creator.Id, isStaff: true, isEngineer: false));
-
         var ticket = await service.CreateAsync(
             NewTicketRequest(typeId: 5, assetId: asset.Id),
             creator.Id,
@@ -897,42 +894,19 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await scope.Db.SaveChangesAsync();
 
         var portalTypes = await service.GetPortalTicketTypesAsync();
-        Assert.Contains(portalTypes, type => type.Id == 5 && type.IsRepair);
+        Assert.DoesNotContain(portalTypes, type => type.IsRepair);
 
-        var repairAssets = await service.GetRepairAssetsAsync(requester.Id);
-        Assert.Contains(repairAssets, option => option.Id == asset.Id);
-        Assert.DoesNotContain(repairAssets, option => option.Id == otherAsset.Id);
-
-        var ticket = await service.CreateAsync(
-            NewTicketRequest(typeId: 5, assetId: asset.Id),
-            requester.Id,
-            isStaff: false,
-            isEngineer: false);
-
-        Assert.Equal(asset.Id, ticket.AssetId);
-        Assert.Equal(AssetLifecycleStages.InUse, (await scope.Db.Assets.FindAsync(asset.Id))!.LifecycleStage);
-        Assert.DoesNotContain(await service.GetRepairAssetsAsync(requester.Id), option => option.Id == asset.Id);
-        Assert.DoesNotContain(await scope.Db.AssetHistoryLogs.Where(log => log.TicketId == ticket.Id).ToListAsync(),
-            log => log.NewStatus == AssetLifecycleStages.InRepair);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.CreateAsync(NewTicketRequest(typeId: 5, assetId: asset.Id),
+                requester.Id,
+                isStaff: false,
+                isEngineer: false));
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.CreateAsync(
             NewTicketRequest(typeId: 5, assetId: otherAsset.Id),
             requester.Id,
             isStaff: false,
             isEngineer: false));
-
-        var engineer = await CreateUserAsync(scope.Db, "agent");
-        var pendingStatus = await scope.Db.TicketStatuses.SingleAsync(status => status.Code == "pending");
-        var inProgressStatus = await scope.Db.TicketStatuses.SingleAsync(status => status.Code == "in_progress");
-        await service.ChangeStatusAsync(ticket.Id,
-            new ChangeTicketStatusRequest { StatusId = pendingStatus.Id }, engineer.Id, ["agent"]);
-        await service.ChangeStatusAsync(ticket.Id,
-            new ChangeTicketStatusRequest { StatusId = inProgressStatus.Id }, engineer.Id, ["agent"]);
-
-        Assert.Equal(AssetLifecycleStages.InRepair, (await scope.Db.Assets.FindAsync(asset.Id))!.LifecycleStage);
-        Assert.Contains(await scope.Db.AssetHistoryLogs.Where(log => log.TicketId == ticket.Id).ToListAsync(),
-            log => log.OldStatus == AssetLifecycleStages.InUse
-                && log.NewStatus == AssetLifecycleStages.InRepair);
     }
 
     [Fact]

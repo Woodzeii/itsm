@@ -16,7 +16,7 @@ describe('AssetsPageComponent backend integration', () => {
                 HttpWorkspaceApiService,
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: AuthService, useValue: { canRead: () => true } },
+                { provide: AuthService, useValue: { canRead: () => true, getRole: () => 'agent' } },
             ],
         }).compileComponents();
         http = TestBed.inject(HttpTestingController);
@@ -28,11 +28,17 @@ describe('AssetsPageComponent backend integration', () => {
         const fixture = TestBed.createComponent(AssetsPageComponent);
         fixture.detectChanges();
 
-        const assetsRequest = http.expectOne(`${environment.apiBaseUrl}/assets`);
+        const assetsRequest = http.expectOne(request =>
+            request.url === `${environment.apiBaseUrl}/assets`
+            && request.params.getAll('stages')?.join(',') === 'Purchased,InStock,InUse,InRepair');
         expect(assetsRequest.request.method).toBe('GET');
 
         const classesRequest = http.expectOne(`${environment.apiBaseUrl}/asset-classes`);
         expect(classesRequest.request.method).toBe('GET');
+
+        const usersRequest = http.expectOne(`${environment.apiBaseUrl}/users`);
+        expect(usersRequest.request.method).toBe('GET');
+        usersRequest.flush({ items: [], total: 0, page: 1, pageSize: 200 });
 
         for (const code of ['warehouses', 'locations', 'departments']) {
             const valuesRequest = http.expectOne(

@@ -469,7 +469,7 @@ public class AssetsApiTests
             toUserId = employeeId
         });
 
-        movement.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        movement.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [Fact]

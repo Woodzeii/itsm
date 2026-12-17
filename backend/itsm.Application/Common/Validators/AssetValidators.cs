@@ -71,6 +71,23 @@ public sealed class RegisterAssetMovementRequestValidator : AbstractValidator<Re
         RuleFor(request => request.MovementType)
             .Must(type => AssetMovementTypes.All.Contains(type))
             .WithMessage("Неизвестный тип движения актива.");
+        RuleFor(request => request.ToUserId)
+            .NotNull()
+            .GreaterThan(0)
+            .When(request => request.MovementType == AssetMovementTypes.Issue
+                || request.MovementType == AssetMovementTypes.Transfer)
+            .WithMessage("Для выдачи или передачи укажите сотрудника-получателя.");
+        RuleFor(request => request.ToWarehouseCode)
+            .NotEmpty()
+            .When(request => request.MovementType is AssetMovementTypes.Stocking
+                or AssetMovementTypes.Return
+                or AssetMovementTypes.Relocate)
+            .WithMessage("Укажите склад назначения.");
+        RuleFor(request => request)
+            .Must(request => request.ToLocationCode is not null
+                || request.ToDepartmentCode is not null)
+            .When(request => request.MovementType == AssetMovementTypes.MoveLocation)
+            .WithMessage("Укажите место или подразделение назначения.");
 
         RuleFor(request => request.Comment)
             .MaximumLength(2000);

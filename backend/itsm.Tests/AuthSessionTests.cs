@@ -107,8 +107,8 @@ public class AuthSessionTests
         session!.ActiveRole.Should().Be("agent");
         session.RequiresRoleSelection.Should().BeFalse();
 
-        // Активная роль agent не даёт доступа к админскому API.
-        (await client.GetAsync("/api/users")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        // Активная роль agent позволяет читать справочник пользователей без прав управления ими.
+        (await client.GetAsync("/api/users")).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
