@@ -66,6 +66,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
             <app-multi-select-dropdown
               [options]="statusOptions"
               [selectedValues]="selectedStatusCodes"
+              [defaultValues]="defaultStatusCodes"
               allLabel="Все статусы"
               activeLabel="Активные статусы"
               (selectedValuesChange)="onStatusSelectionChange($event)" />
@@ -307,6 +308,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     statusFilter = '';
     selectedStatusCodes: string[] = [];
     statusOptions: MultiSelectOption[] = [];
+    defaultStatusCodes: string[] = [];
     priorityFilter = '';
     commentText = '';
     internalComment = false;
@@ -461,9 +463,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         this.ticketsApi.getTicketLookups().subscribe({
             next: lookups => {
                 this.statusOptions = lookups.statuses.map(status => ({ value: status.code, label: status.name }));
-                this.selectedStatusCodes = lookups.statuses
+                this.defaultStatusCodes = lookups.statuses
                     .filter(status => status.code.toLocaleLowerCase() !== 'closed')
                     .map(status => status.code);
+                this.selectedStatusCodes = [...this.defaultStatusCodes];
                 this.load();
             },
             error: err => {

@@ -51,12 +51,12 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
         <section class="panel register">
           <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" (ngModelChange)="onAssetFiltersChange()" placeholder="Название или ID" /></label></header>
           <div class="registry-filters">
-            <label class="show-written-off"><input type="checkbox" [(ngModel)]="includeWrittenOff" (ngModelChange)="onAssetFiltersChange()" /> Показывать списанные</label>
             <app-multi-select-dropdown
               [options]="lifecycleStageOptionsForDropdown"
               [selectedValues]="selectedLifecycleStages"
+              [defaultValues]="defaultLifecycleStages"
               allLabel="Все этапы"
-              activeLabel="Этапы"
+              activeLabel="Активные этапы"
               (selectedValuesChange)="onLifecycleStagesChange($event)" />
           </div>
           <div class="asset-list">
@@ -182,8 +182,8 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     .danger { background:#fff0f0; color:#bb4141; } .quiet { background:#f2f4f7; color:#526070; }
     .asset-layout { display:grid; grid-template-columns:minmax(260px,340px) minmax(0,1fr); gap:15px; align-items:start; }
     .register { overflow:hidden; } .panel-head { min-height:64px; padding:12px 14px; border-bottom:1px solid #edf0f4; }
-    .registry-filters { display:flex; align-items:center; flex-wrap:nowrap; gap:12px; padding:10px 14px; border-bottom:1px solid #edf0f4; }
-    .registry-filters label.show-written-off { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; color:#647184; font-size:10px; }
+    .registry-filters { display:flex; align-items:center; padding:10px 14px; border-bottom:1px solid #edf0f4; }
+    .registry-filters app-multi-select-dropdown { width:100%; }
     .registry-filters select { min-width:170px; min-height:34px; }
     .panel-head small { color:#929baa; font-size:10px; }
     .search { display:flex; align-items:center; gap:5px; color:#8792a0; font-size:18px; }
@@ -251,10 +251,9 @@ export class AssetsPageComponent implements OnInit {
         { code: 'InRepair', name: 'В ремонте' },
         { code: 'Decommissioned', name: 'Списан' },
     ];
+    defaultLifecycleStages = ['Purchased', 'InStock', 'InUse', 'InRepair'];
     get lifecycleStageOptionsForDropdown(): MultiSelectOption[] {
-        return this.lifecycleStageOptions
-            .filter(stage => stage.code !== 'Decommissioned' || this.includeWrittenOff)
-            .map(stage => ({ value: stage.code, label: stage.name }));
+        return this.lifecycleStageOptions.map(stage => ({ value: stage.code, label: stage.name }));
     }
     selected: AssetDetails | null = null;
     query = '';
@@ -320,6 +319,7 @@ export class AssetsPageComponent implements OnInit {
         this.isEngineer = role
             ? role === 'agent' || role === 'admin' || role === 'tenant_owner'
             : this.auth.canRead();
+        this.selectedLifecycleStages = [...this.defaultLifecycleStages];
         this.workspace.getAssetClasses().subscribe({ next: classes => { this.assetClasses = classes; if (!this.draft.className && classes.length) this.onCreateClassChange(classes[0].name); }, error: err => this.error = `Не удалось загрузить классы активов: ${err.message}` });
         this.loadDictionaryValues('warehouses', values => this.warehouses = values);
         this.loadDictionaryValues('locations', values => this.locations = values);
@@ -499,15 +499,12 @@ export class AssetsPageComponent implements OnInit {
     }
 
     onAssetFiltersChange(): void {
-        if (!this.includeWrittenOff) {
-            this.selectedLifecycleStages = this.selectedLifecycleStages.filter(stage => stage !== 'Decommissioned');
-        }
         this.loadAssets();
     }
 
     onLifecycleStagesChange(stages: string[]): void {
         this.selectedLifecycleStages = stages ?? [];
-        if (this.selectedLifecycleStages.includes('Decommissioned')) this.includeWrittenOff = true;
+        this.includeWrittenOff = this.selectedLifecycleStages.includes('Decommissioned');
         this.loadAssets();
     }
 
