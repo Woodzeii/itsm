@@ -114,6 +114,21 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
         return Ok(KnowledgeBaseArticleDto.FromEntity(article));
     }
 
+    [HttpPost("{id:int}/restore")]
+    [Authorize(Roles = "admin")]
+    [EndpointSummary("Восстановить статью базы знаний")]
+    public async Task<ActionResult<KnowledgeBaseArticleDto>> Restore(int id, CancellationToken ct)
+    {
+        var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
+        if (article is null)
+            return NotFound();
+
+        article.IsPublished = true;
+        article.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return Ok(KnowledgeBaseArticleDto.FromEntity(article));
+    }
+
     [HttpDelete("{id:int}")]
     [Authorize(Roles = "admin")]
     [EndpointSummary("Удалить статью базы знаний")]
@@ -122,6 +137,8 @@ public sealed class KnowledgeBaseController(ItsmDbContext db) : ControllerBase
         var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
         if (article is null)
             return NotFound();
+        if (article.IsSystemArticle)
+            return Conflict(new { message = "Встроенную статью нельзя удалить. Её можно скрыть." });
 
         db.KnowledgeBaseArticles.Remove(article);
         await db.SaveChangesAsync(ct);

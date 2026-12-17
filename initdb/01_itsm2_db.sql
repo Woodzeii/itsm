@@ -151,7 +151,7 @@ CREATE TABLE "knowledge_base_articles" (
   "title" varchar NOT NULL,
   "content" text NOT NULL,
   "service_id" integer,
-  "tenant_id" integer NOT NULL DEFAULT 1,
+  "tenant_id" integer NOT NULL DEFAULT 0,
   "is_system_article" boolean NOT NULL DEFAULT false,
   "is_published" boolean DEFAULT true,
   "created_at" timestamptz DEFAULT (now()),

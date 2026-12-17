@@ -23,6 +23,57 @@ public class DatabaseSeeder : IDatabaseSeeder
         _logger = logger;
     }
 
+    public async Task SeedKnowledgeBaseAsync(CancellationToken ct = default)
+    {
+        var articles = new[]
+        {
+            new
+            {
+                Title = "Быстрый старт: обзор рабочего пространства Service Desk",
+                Content = "<h2>Обзор рабочего пространства Service Desk</h2><p>Рабочая область объединяет очередь заявок, активы, справочники, отчёты и настройки поддержки.</p><ol><li>Откройте раздел «Заявки» для просмотра очереди.</li><li>Используйте фильтры по статусу, приоритету, исполнителю и SLA.</li><li>Открывайте карточку заявки для просмотра истории, переписки и вложений.</li></ol>"
+            },
+            new
+            {
+                Title = "Работа с очередью заявок, статусами и SLA",
+                Content = "<h2>Очередь заявок, статусы и SLA</h2><p>Назначайте заявку исполнителю, меняйте статус и контролируйте сроки реакции и решения.</p><ul><li><strong>Новая</strong> — заявка принята в обработку.</li><li><strong>В работе</strong> — исполнение начато.</li><li><strong>Проверка</strong> — решение нужно подтвердить.</li><li><strong>Закрыта</strong> — заявка завершена.</li></ul><p>SLA учитывает рабочие графики и исключения календаря. Не закрывайте заявку без подтверждения результата.</p>"
+            },
+            new
+            {
+                Title = "Как оформить тикет на ремонт и провести движение актива",
+                Content = "<h2>Ремонт актива</h2><ol><li>Создайте заявка типа «Тикет на ремонт».</li><li>Укажите актив из реестра и опишите неисправность.</li><li>Зафиксируйте передачу актива в ремонт с помощью движения актива.</li><li>После возврата выполните движение обратно и обновите статус заявки.</li></ol>"
+            },
+            new
+            {
+                Title = "Портал самообслуживания: инструкция для сотрудников",
+                Content = "<h2>Портал самообслуживания</h2><ol><li>Авторизуйтесь в портале.</li><li>Выберите категорию запроса или создайте новую заявку.</li><li>Заполните описание и приложите полезные файлы.</li><li>Отслеживайте статус заявки и отвечайте исполнителю в переписке.</li></ol>"
+            },
+            new
+            {
+                Title = "Настройка эскалаций, форм и справочников (для администратора)",
+                Content = "<h2>Настройка административных разделов</h2><p>Администратор настраивает справочники, шаблоны форм и правила эскалации.</p><ul><li><strong>Справочники</strong> — значения для статусов, категорий и карточек активов.</li><li><strong>Формы</strong> — поля, обязательность и видимость для типов заявок.</li><li><strong>Эскалации</strong> — условия и ответственные при нарушении SLA.</li></ul>"
+            }
+        };
+
+        foreach (var seed in articles)
+        {
+            var exists = await _db.KnowledgeBaseArticles.IgnoreQueryFilters()
+                .AnyAsync(article => article.IsSystemArticle && article.Title == seed.Title, ct);
+            if (exists)
+                continue;
+
+            _db.KnowledgeBaseArticles.Add(new KnowledgeBaseArticle
+            {
+                Title = seed.Title,
+                Content = seed.Content,
+                TenantId = 0,
+                IsSystemArticle = true,
+                IsPublished = true
+            });
+        }
+
+        await _db.SaveChangesAsync(ct);
+    }
+
     public async Task SeedAsync(CancellationToken ct = default)
     {
         if (await _db.Users.AnyAsync(ct))

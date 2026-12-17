@@ -84,6 +84,10 @@ try
         var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
         db.Database.Migrate();
         Log.Information("Автомиграции: применены все pending-миграции");
+
+        var seeder = scope.ServiceProvider.GetRequiredService<IDatabaseSeeder>();
+        seeder.SeedKnowledgeBaseAsync().GetAwaiter().GetResult();
+        Log.Information("База знаний: встроенные системные статьи проверены");
     }
 
     // ===== Инициализация пользователей ПОСЛЕ миграций =====
