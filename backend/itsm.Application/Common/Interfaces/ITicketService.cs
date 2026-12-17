@@ -4,7 +4,11 @@ namespace itsm.Application.Common.Interfaces;
 
 public interface ITicketService
 {
-    Task<IReadOnlyList<TicketResponse>> GetQueueAsync(CancellationToken ct = default, string? search = null);
+    Task<IReadOnlyList<TicketResponse>> GetQueueAsync(
+        bool includeClosed = false,
+        string? statusCode = null,
+        string? search = null,
+        CancellationToken ct = default);
     Task<int?> ResolveTicketIdAsync(string ticketNumberOrId, CancellationToken ct = default);
     Task<IReadOnlyList<TicketResponse>> GetMyTicketsAsync(int userId, CancellationToken ct = default);
     Task<IReadOnlyList<PortalTicketTypeResponse>> GetPortalTicketTypesAsync(CancellationToken ct = default);

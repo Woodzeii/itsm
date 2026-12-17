@@ -59,11 +59,12 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       <div class="queue-layout">
         <section class="panel queue">
           <div class="filters">
-            <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" placeholder="Номер, тема или автор" /></label>
+            <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" (ngModelChange)="onQueueFiltersChange()" placeholder="Номер, тема или автор" /></label>
             <select aria-label="Фильтр по типу" [(ngModel)]="typeFilter"><option value="">Все типы</option>@for (type of types; track type) { <option>{{ type }}</option> }</select>
             <select aria-label="Фильтр по исполнителю" [(ngModel)]="assigneeFilter"><option value="">Все исполнители</option>@for (assignee of assignees; track assignee) { <option>{{ assignee }}</option> }</select>
-            <select aria-label="Фильтр по статусу" [(ngModel)]="statusFilter"><option value="">Все статусы</option>@for (status of statuses; track status) { <option>{{ status }}</option> }</select>
+            <select aria-label="Фильтр по статусу" [(ngModel)]="statusFilter" (ngModelChange)="onStatusFilterChange($event)"><option value="">Все статусы</option>@for (status of statuses; track status) { <option>{{ status }}</option> }</select>
             <select aria-label="Фильтр по критичности" [(ngModel)]="priorityFilter"><option value="">Вся критичность</option>@for (priority of priorities; track priority) { <option>{{ priority }}</option> }</select>
+            <label class="show-closed"><input type="checkbox" [(ngModel)]="includeClosed" (ngModelChange)="onQueueFiltersChange()" /> Показывать закрытые</label>
           </div>
           <div class="table-scroll"><table><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
             @for (ticket of filteredTickets; track ticket.id) {
@@ -299,6 +300,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     typeFilter = '';
     assigneeFilter = '';
     statusFilter = '';
+    includeClosed = false;
     priorityFilter = '';
     commentText = '';
     internalComment = false;
@@ -353,7 +355,13 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     get filteredTickets(): Ticket[] {
         const query = this.query.toLocaleLowerCase();
-        return this.tickets.filter(ticket => (!this.typeFilter || ticket.type === this.typeFilter) && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter) && (!this.statusFilter || ticket.status === this.statusFilter) && (!this.priorityFilter || ticket.priority === this.priorityFilter) && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
+        return this.tickets.filter(ticket =>
+            (this.includeClosed || this.statusFilter === 'Закрыта' || ticket.status !== 'Закрыта')
+            && (!this.typeFilter || ticket.type === this.typeFilter)
+            && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter)
+            && (!this.statusFilter || ticket.status === this.statusFilter)
+            && (!this.priorityFilter || ticket.priority === this.priorityFilter)
+            && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
     }
     get selectedTicketTypeIsRepair(): boolean {
         const selectedId = Number(this.newTicketTypeId);
@@ -982,7 +990,17 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         };
         this.loadHistory(ticket.id);
     }
-    private load(resetSelection = true): void { this.ticketsApi.getTickets().subscribe({ next: tickets => {
+    onQueueFiltersChange(): void {
+        this.load();
+    }
+    onStatusFilterChange(status: string): void {
+        this.statusFilter = status;
+        if (status === 'Закрыта') this.includeClosed = true;
+        this.load();
+    }
+    private load(resetSelection = true): void {
+        const statusCode = this.statusFilter === 'Закрыта' ? 'closed' : undefined;
+        this.ticketsApi.getTickets(this.includeClosed, statusCode, this.query).subscribe({ next: tickets => {
         this.tickets = tickets;
         if (resetSelection) this.selected = null;
         else if (this.selected) {

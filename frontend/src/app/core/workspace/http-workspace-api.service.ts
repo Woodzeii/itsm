@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { forkJoin, map, Observable, of, switchMap, throwError } from 'rxjs';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { WorkspaceApi } from './workspace-api';
 import { AssetLifecycle } from './workspace.models';
 import { environment } from '../../../environments/environment';
@@ -69,16 +69,24 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             params: { periodDays, timeZoneId },
         });
     }
-    getTickets() {
-        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`).pipe(
+    getTickets(includeClosed = false, statusCode?: string, search?: string) {
+        const params: Record<string, string | boolean> = {};
+        if (includeClosed) params['includeClosed'] = true;
+        if (statusCode) params['status'] = statusCode;
+        if (search?.trim()) params['search'] = search.trim();
+        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`, { params }).pipe(
             map(tickets => {
                 tickets.forEach(ticket => this.rememberLookups(ticket));
                 return tickets.map(toTicket);
             }),
         );
     }
-    getAssets() {
-        return this.http.get<BackendAsset[]>(`${this.baseUrl}/assets`).pipe(
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string) {
+        let params = new HttpParams();
+        if (includeWrittenOff) params = params.set('includeWrittenOff', 'true');
+        if (search?.trim()) params = params.set('search', search.trim());
+        for (const stage of stages ?? []) params = params.append('stages', stage);
+        return this.http.get<BackendAsset[]>(`${this.baseUrl}/assets`, { params }).pipe(
             map(assets => assets.map(asset => {
                 if (asset.assetClassName) {
                     if (asset.assetClassCode) {

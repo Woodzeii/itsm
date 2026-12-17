@@ -247,8 +247,32 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         });
     }
 
-    getTickets(): Observable<Ticket[]> { return of([...this.tickets]); }
-    getAssets(): Observable<AssetRecord[]> { return of(this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset)); }
+    getTickets(includeClosed = false, statusCode?: string, search?: string): Observable<Ticket[]> {
+        let tickets = [...this.tickets];
+        if (!includeClosed && !statusCode) tickets = tickets.filter(ticket => ticket.status !== 'Закрыта');
+        if (statusCode) {
+            const statusName = statusCode === 'closed' ? 'Закрыта' : statusCode;
+            tickets = tickets.filter(ticket => ticket.status === statusName);
+        }
+        if (search?.trim()) {
+            const term = search.trim().toLocaleLowerCase();
+            tickets = tickets.filter(ticket => `${ticket.ticketNumber ?? ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(term));
+        }
+        return of(tickets);
+    }
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string): Observable<AssetRecord[]> {
+        let assets = this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset);
+        if (!includeWrittenOff) assets = assets.filter(asset => asset.lifecycle !== 'Списан');
+        if (stages?.length) {
+            const stageNames = stages.map(stage => stage === 'Decommissioned' ? 'Списан' : stage);
+            assets = assets.filter(asset => !!asset.lifecycle && stageNames.includes(asset.lifecycle));
+        }
+        if (search?.trim()) {
+            const term = search.trim().toLocaleLowerCase();
+            assets = assets.filter(asset => `${asset.id} ${asset.name}`.toLocaleLowerCase().includes(term));
+        }
+        return of(assets);
+    }
     getRepairAssets(): Observable<AssetRecord[]> {
         const userId = this.auth.getUserId();
         return of(this.assets

@@ -48,7 +48,15 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
 
       <div class="asset-layout">
         <section class="panel register">
-          <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" placeholder="Название или ID" /></label></header>
+          <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" (ngModelChange)="onAssetFiltersChange()" placeholder="Название или ID" /></label></header>
+          <div class="registry-filters">
+            <label class="show-written-off"><input type="checkbox" [(ngModel)]="includeWrittenOff" (ngModelChange)="onAssetFiltersChange()" /> Показывать списанные</label>
+            <label>Этапы
+              <select name="lifecycleStages" multiple [(ngModel)]="selectedLifecycleStages" (ngModelChange)="onLifecycleStagesChange($event)">
+                @for (stage of lifecycleStageOptions; track stage.code) { <option [value]="stage.code" [disabled]="stage.code === 'Decommissioned' && !includeWrittenOff">{{ stage.name }}</option> }
+              </select>
+            </label>
+          </div>
           <div class="asset-list">
             @for (asset of filteredAssets; track asset.recordId || asset.id) {
               <button type="button" class="asset-row" [class.selected]="selected?.id === asset.id" (click)="select(asset)">
@@ -172,6 +180,9 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     .danger { background:#fff0f0; color:#bb4141; } .quiet { background:#f2f4f7; color:#526070; }
     .asset-layout { display:grid; grid-template-columns:minmax(260px,340px) minmax(0,1fr); gap:15px; align-items:start; }
     .register { overflow:hidden; } .panel-head { min-height:64px; padding:12px 14px; border-bottom:1px solid #edf0f4; }
+    .registry-filters { display:flex; align-items:center; gap:12px; padding:10px 14px; border-bottom:1px solid #edf0f4; }
+    .registry-filters label { display:flex; align-items:center; gap:6px; color:#647184; font-size:10px; }
+    .registry-filters select { min-width:170px; min-height:34px; }
     .panel-head small { color:#929baa; font-size:10px; }
     .search { display:flex; align-items:center; gap:5px; color:#8792a0; font-size:18px; }
     .search input { width:130px; height:31px; padding:0 8px; border:1px solid #e0e5eb; border-radius:5px; font-size:10px; }
@@ -229,6 +240,15 @@ export class AssetsPageComponent implements OnInit {
     locations: DictionaryValueDto[] = [];
     departments: DictionaryValueDto[] = [];
     users: UserRecord[] = [];
+    includeWrittenOff = false;
+    selectedLifecycleStages: string[] = [];
+    lifecycleStageOptions = [
+        { code: 'Purchased', name: 'Закуплен' },
+        { code: 'InStock', name: 'На складе' },
+        { code: 'InUse', name: 'В эксплуатации' },
+        { code: 'InRepair', name: 'В ремонте' },
+        { code: 'Decommissioned', name: 'Списан' },
+    ];
     selected: AssetDetails | null = null;
     query = '';
     tab: AssetTab = 'card';
@@ -257,7 +277,12 @@ export class AssetsPageComponent implements OnInit {
 
     get filteredAssets(): AssetRecord[] {
         const query = this.query.toLocaleLowerCase();
-        return this.assets.filter(asset => `${asset.id} ${asset.name} ${asset.owner} ${asset.className} ${asset.lifecycle}`.toLocaleLowerCase().includes(query));
+        return this.assets.filter(asset =>
+            (this.includeWrittenOff || asset.lifecycle !== 'Списан')
+            && (!this.selectedLifecycleStages.length
+                || this.selectedLifecycleStages.some(stage =>
+                    this.lifecycleStageOptions.find(option => option.code === stage)?.name === asset.lifecycle))
+            && `${asset.id} ${asset.name} ${asset.owner} ${asset.className} ${asset.lifecycle}`.toLocaleLowerCase().includes(query));
     }
     get activeAssetClasses(): AssetClassOption[] { return this.assetClasses.filter(assetClass => assetClass.active); }
     get activeWarehouses(): DictionaryValueDto[] { return this.warehouses.filter(value => !value.isArchived); }
@@ -466,8 +491,21 @@ export class AssetsPageComponent implements OnInit {
       return Object.fromEntries(Object.entries(attributes).map(([code, value]) => [code, String(value)]));
     }
 
+    onAssetFiltersChange(): void {
+        if (!this.includeWrittenOff) {
+            this.selectedLifecycleStages = this.selectedLifecycleStages.filter(stage => stage !== 'Decommissioned');
+        }
+        this.loadAssets();
+    }
+
+    onLifecycleStagesChange(stages: string[]): void {
+        this.selectedLifecycleStages = stages ?? [];
+        if (this.selectedLifecycleStages.includes('Decommissioned')) this.includeWrittenOff = true;
+        this.loadAssets();
+    }
+
     private loadAssets(selectId?: string): void {
-        this.workspace.getAssets().subscribe({
+        this.workspace.getAssets(this.includeWrittenOff, this.selectedLifecycleStages, this.query).subscribe({
             next: assets => {
                 this.assets = assets;
                 const target = selectId

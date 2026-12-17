@@ -11,14 +11,45 @@ namespace itsm.Infrastructure.Persistence.Services;
 public sealed class AssetService(ItsmDbContext db) : IAssetService
 {
     private const string ClosedStatusCode = "closed";
+    private static string? NormalizeLifecycleStage(string? stage)
+    {
+        if (string.IsNullOrWhiteSpace(stage)) return null;
+        var normalized = stage.Trim();
+        return normalized.ToUpperInvariant() switch
+        {
+            "PURCHASED" or "ZAKUPLEN" or "ЗАКУПЛЕН" => AssetLifecycleStages.Purchased,
+            "INSTOCK" or "NA_SKLADY" or "НА СКЛАДЕ" => AssetLifecycleStages.InStock,
+            "INUSE" or "V_EKSPLUATACII" or "В ЭКСПЛУАТАЦИИ" => AssetLifecycleStages.InUse,
+            "INREPAIR" or "V_REMONTY" or "В РЕМОНТЕ" => AssetLifecycleStages.InRepair,
+            "DECOMMISSIONED" or "WRITTEN_OFF" or "SPISAN" or "СПИСАН" => AssetLifecycleStages.Decommissioned,
+            _ => AssetLifecycleStages.All.Contains(normalized) ? normalized : null
+        };
+    }
 
     public async Task<IReadOnlyList<AssetDto>> GetAllAsync(
         string? assetClassCode,
         string? lifecycleStage,
         string? search,
+        bool includeWrittenOff = false,
+        IReadOnlyList<string>? stages = null,
         CancellationToken ct = default)
     {
         var query = db.Assets.AsNoTracking();
+
+        if (!includeWrittenOff)
+            query = query.Where(asset => asset.LifecycleStage != AssetLifecycleStages.Decommissioned);
+
+        if (stages is { Count: > 0 })
+        {
+            var normalizedStages = stages
+                .Select(NormalizeLifecycleStage)
+                .Where(stage => stage is not null)
+                .Cast<string>()
+                .Distinct()
+                .ToArray();
+            if (normalizedStages.Length > 0)
+                query = query.Where(asset => normalizedStages.Contains(asset.LifecycleStage));
+        }
 
         if (!string.IsNullOrWhiteSpace(assetClassCode))
             query = query.Where(asset => asset.AssetClass != null && asset.AssetClass.Code == assetClassCode);
