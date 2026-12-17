@@ -8,6 +8,7 @@ public interface ITicketService
         bool includeClosed = false,
         string? statusCode = null,
         string? search = null,
+        IReadOnlyList<string>? statusCodes = null,
         CancellationToken ct = default);
     Task<int?> ResolveTicketIdAsync(string ticketNumberOrId, CancellationToken ct = default);
     Task<IReadOnlyList<TicketResponse>> GetMyTicketsAsync(int userId, CancellationToken ct = default);

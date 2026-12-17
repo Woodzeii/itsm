@@ -12,6 +12,7 @@ import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
 import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption, UserRecord } from '../../core/workspace/workspace.models';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
+import { MultiSelectDropdownComponent, MultiSelectOption } from '../../shared/multi-select-dropdown/multi-select-dropdown';
 
 type SlaTimerKind = 'reaction' | 'resolution';
 type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached';
@@ -20,7 +21,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
 @Component({
     selector: 'app-ticket-queue',
     standalone: true,
-    imports: [CommonModule, FormsModule, RouterLink, DynamicTicketFormComponent],
+    imports: [CommonModule, FormsModule, RouterLink, DynamicTicketFormComponent, MultiSelectDropdownComponent],
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Service Desk / единая очередь</p><h1>Заявки</h1></div><div class="heading-actions"><button class="primary" type="button" (click)="openCreate()">+ Новая заявка</button><a class="secondary" routerLink="/admin/settings">Типы заявок и SLA</a></div></header>
@@ -62,9 +63,13 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
             <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" (ngModelChange)="onQueueFiltersChange()" placeholder="Номер, тема или автор" /></label>
             <select aria-label="Фильтр по типу" [(ngModel)]="typeFilter"><option value="">Все типы</option>@for (type of types; track type) { <option>{{ type }}</option> }</select>
             <select aria-label="Фильтр по исполнителю" [(ngModel)]="assigneeFilter"><option value="">Все исполнители</option>@for (assignee of assignees; track assignee) { <option>{{ assignee }}</option> }</select>
-            <select aria-label="Фильтр по статусу" [(ngModel)]="statusFilter" (ngModelChange)="onStatusFilterChange($event)"><option value="">Все статусы</option>@for (status of statuses; track status) { <option>{{ status }}</option> }</select>
+            <app-multi-select-dropdown
+              [options]="statusOptions"
+              [selectedValues]="selectedStatusCodes"
+              allLabel="Все статусы"
+              activeLabel="Активные статусы"
+              (selectedValuesChange)="onStatusSelectionChange($event)" />
             <select aria-label="Фильтр по критичности" [(ngModel)]="priorityFilter"><option value="">Вся критичность</option>@for (priority of priorities; track priority) { <option>{{ priority }}</option> }</select>
-            <label class="show-closed"><input type="checkbox" [(ngModel)]="includeClosed" (ngModelChange)="onQueueFiltersChange()" /> Показывать закрытые</label>
           </div>
           <div class="table-scroll"><table><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
             @for (ticket of filteredTickets; track ticket.id) {
@@ -300,7 +305,8 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     typeFilter = '';
     assigneeFilter = '';
     statusFilter = '';
-    includeClosed = false;
+    selectedStatusCodes: string[] = [];
+    statusOptions: MultiSelectOption[] = [];
     priorityFilter = '';
     commentText = '';
     internalComment = false;
@@ -356,10 +362,8 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     get filteredTickets(): Ticket[] {
         const query = this.query.toLocaleLowerCase();
         return this.tickets.filter(ticket =>
-            (this.includeClosed || this.statusFilter === 'Закрыта' || ticket.status !== 'Закрыта')
-            && (!this.typeFilter || ticket.type === this.typeFilter)
+            (!this.typeFilter || ticket.type === this.typeFilter)
             && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter)
-            && (!this.statusFilter || ticket.status === this.statusFilter)
             && (!this.priorityFilter || ticket.priority === this.priorityFilter)
             && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
     }
@@ -454,7 +458,19 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         this.dictionaryApi.getValues('warehouses', true).subscribe({
             next: values => { this.warehouses = values.filter(value => !value.isArchived); this.changeDetector.markForCheck(); },
         });
-        this.load();
+        this.ticketsApi.getTicketLookups().subscribe({
+            next: lookups => {
+                this.statusOptions = lookups.statuses.map(status => ({ value: status.code, label: status.name }));
+                this.selectedStatusCodes = lookups.statuses
+                    .filter(status => status.code.toLocaleLowerCase() !== 'closed')
+                    .map(status => status.code);
+                this.load();
+            },
+            error: err => {
+                this.error = err.message;
+                this.load();
+            },
+        });
         this.ticketsApi.getTicketStatusTransitions().subscribe({
             next: transitions => {
                 this.statusTransitions = transitions;
@@ -993,14 +1009,13 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     onQueueFiltersChange(): void {
         this.load();
     }
-    onStatusFilterChange(status: string): void {
-        this.statusFilter = status;
-        if (status === 'Закрыта') this.includeClosed = true;
+    onStatusSelectionChange(statusCodes: string[]): void {
+        this.selectedStatusCodes = statusCodes;
         this.load();
     }
     private load(resetSelection = true): void {
-        const statusCode = this.statusFilter === 'Закрыта' ? 'closed' : undefined;
-        this.ticketsApi.getTickets(this.includeClosed, statusCode, this.query).subscribe({ next: tickets => {
+        const includeClosed = this.selectedStatusCodes.includes('closed');
+        this.ticketsApi.getTickets(includeClosed, this.selectedStatusCodes, this.query).subscribe({ next: tickets => {
         this.tickets = tickets;
         if (resetSelection) this.selected = null;
         else if (this.selected) {

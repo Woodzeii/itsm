@@ -69,11 +69,11 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             params: { periodDays, timeZoneId },
         });
     }
-    getTickets(includeClosed = false, statusCode?: string, search?: string) {
-        const params: Record<string, string | boolean> = {};
-        if (includeClosed) params['includeClosed'] = true;
-        if (statusCode) params['status'] = statusCode;
-        if (search?.trim()) params['search'] = search.trim();
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string) {
+        let params = new HttpParams();
+        if (includeClosed) params = params.set('includeClosed', 'true');
+        for (const code of statusCodes ?? []) params = params.append('statusCodes', code);
+        if (search?.trim()) params = params.set('search', search.trim());
         return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`, { params }).pipe(
             map(tickets => {
                 tickets.forEach(ticket => this.rememberLookups(ticket));

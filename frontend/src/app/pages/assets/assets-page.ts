@@ -6,13 +6,14 @@ import { DictionaryApiService } from '../../core/dictionaries/dictionary.service
 import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { AssetClassAttributeOption, AssetClassOption, AssetDetails, AssetMovement, AssetRecord, UserRecord } from '../../core/workspace/workspace.models';
+import { MultiSelectDropdownComponent, MultiSelectOption } from '../../shared/multi-select-dropdown/multi-select-dropdown';
 
 type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
 
 @Component({
     selector: 'app-assets-page',
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, MultiSelectDropdownComponent],
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Рабочее пространство / Учёт активов</p><h1>Активы</h1></div><button class="primary" type="button" (click)="showCreate = !showCreate">＋ Новый актив</button></header>
@@ -51,11 +52,12 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
           <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" (ngModelChange)="onAssetFiltersChange()" placeholder="Название или ID" /></label></header>
           <div class="registry-filters">
             <label class="show-written-off"><input type="checkbox" [(ngModel)]="includeWrittenOff" (ngModelChange)="onAssetFiltersChange()" /> Показывать списанные</label>
-            <label>Этапы
-              <select name="lifecycleStages" multiple [(ngModel)]="selectedLifecycleStages" (ngModelChange)="onLifecycleStagesChange($event)">
-                @for (stage of lifecycleStageOptions; track stage.code) { <option [value]="stage.code" [disabled]="stage.code === 'Decommissioned' && !includeWrittenOff">{{ stage.name }}</option> }
-              </select>
-            </label>
+            <app-multi-select-dropdown
+              [options]="lifecycleStageOptionsForDropdown"
+              [selectedValues]="selectedLifecycleStages"
+              allLabel="Все этапы"
+              activeLabel="Этапы"
+              (selectedValuesChange)="onLifecycleStagesChange($event)" />
           </div>
           <div class="asset-list">
             @for (asset of filteredAssets; track asset.recordId || asset.id) {
@@ -180,8 +182,8 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     .danger { background:#fff0f0; color:#bb4141; } .quiet { background:#f2f4f7; color:#526070; }
     .asset-layout { display:grid; grid-template-columns:minmax(260px,340px) minmax(0,1fr); gap:15px; align-items:start; }
     .register { overflow:hidden; } .panel-head { min-height:64px; padding:12px 14px; border-bottom:1px solid #edf0f4; }
-    .registry-filters { display:flex; align-items:center; gap:12px; padding:10px 14px; border-bottom:1px solid #edf0f4; }
-    .registry-filters label { display:flex; align-items:center; gap:6px; color:#647184; font-size:10px; }
+    .registry-filters { display:flex; align-items:center; flex-wrap:nowrap; gap:12px; padding:10px 14px; border-bottom:1px solid #edf0f4; }
+    .registry-filters label.show-written-off { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; color:#647184; font-size:10px; }
     .registry-filters select { min-width:170px; min-height:34px; }
     .panel-head small { color:#929baa; font-size:10px; }
     .search { display:flex; align-items:center; gap:5px; color:#8792a0; font-size:18px; }
@@ -249,6 +251,11 @@ export class AssetsPageComponent implements OnInit {
         { code: 'InRepair', name: 'В ремонте' },
         { code: 'Decommissioned', name: 'Списан' },
     ];
+    get lifecycleStageOptionsForDropdown(): MultiSelectOption[] {
+        return this.lifecycleStageOptions
+            .filter(stage => stage.code !== 'Decommissioned' || this.includeWrittenOff)
+            .map(stage => ({ value: stage.code, label: stage.name }));
+    }
     selected: AssetDetails | null = null;
     query = '';
     tab: AssetTab = 'card';

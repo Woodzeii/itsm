@@ -247,12 +247,13 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         });
     }
 
-    getTickets(includeClosed = false, statusCode?: string, search?: string): Observable<Ticket[]> {
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string): Observable<Ticket[]> {
         let tickets = [...this.tickets];
-        if (!includeClosed && !statusCode) tickets = tickets.filter(ticket => ticket.status !== 'Закрыта');
-        if (statusCode) {
-            const statusName = statusCode === 'closed' ? 'Закрыта' : statusCode;
-            tickets = tickets.filter(ticket => ticket.status === statusName);
+        if (statusCodes?.length) {
+            const statusNames = statusCodes.map(code => code === 'closed' ? 'Закрыта' : code);
+            tickets = tickets.filter(ticket => statusNames.includes(ticket.status));
+        } else if (!includeClosed) {
+            tickets = tickets.filter(ticket => ticket.status !== 'Закрыта');
         }
         if (search?.trim()) {
             const term = search.trim().toLocaleLowerCase();

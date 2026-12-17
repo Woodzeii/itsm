@@ -30,10 +30,13 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         bool includeClosed = false,
         string? statusCode = null,
         string? search = null,
+        IReadOnlyList<string>? statusCodes = null,
         CancellationToken ct = default)
     {
         var query = TicketQuery();
-        if (!string.IsNullOrWhiteSpace(statusCode))
+        if (statusCodes is { Count: > 0 })
+            query = query.Where(ticket => statusCodes.Contains(ticket.Status.Code));
+        else if (!string.IsNullOrWhiteSpace(statusCode))
             query = query.Where(ticket => ticket.Status.Code == statusCode);
         else if (!includeClosed)
             query = query.Where(ticket => ticket.Status.Code != ClosedStatusCode);

@@ -48,7 +48,7 @@ import {
 export abstract class WorkspaceApi {
     abstract readonly supportsTicketTypeConfiguration: boolean;
     abstract getOverview(periodDays?: number, timeZoneId?: string): Observable<OverviewData>;
-    abstract getTickets(includeClosed?: boolean, statusCode?: string, search?: string): Observable<Ticket[]>;
+    abstract getTickets(includeClosed?: boolean, statusCodes?: string[], search?: string): Observable<Ticket[]>;
     abstract getAssets(includeWrittenOff?: boolean, stages?: string[], search?: string): Observable<AssetRecord[]>;
     abstract getAssetClasses(): Observable<AssetClassOption[]>;
     abstract getEscalations(): Observable<Escalation[]>;

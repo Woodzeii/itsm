@@ -22,8 +22,9 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         [FromQuery] bool includeClosed = false,
         [FromQuery] string? status = null,
         [FromQuery] string? search = null,
+        [FromQuery] string[]? statusCodes = null,
         CancellationToken ct = default)
-        => Ok(await service.GetQueueAsync(includeClosed, status, search, ct));
+        => Ok(await service.GetQueueAsync(includeClosed, status, search, statusCodes, ct));
 
     [HttpGet("mine")]
     [EndpointSummary("Получить заявки текущего пользователя")]
