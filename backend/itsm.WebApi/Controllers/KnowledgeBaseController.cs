@@ -64,33 +64,37 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes * 10 + 1024 * 1024)]
     [EndpointSummary("Импортировать файлы как статьи")]
     public async Task<ActionResult<IReadOnlyList<KnowledgeBaseArticleDto>>> Import(
-        [FromForm] IFormFile[] files,
+        [FromForm] IFormFile[]? files,
+        [FromForm] IFormFile? file,
         [FromForm] string? category,
         CancellationToken ct)
     {
-        if (files.Length == 0)
+        var selectedFiles = (files is { Length: > 0 } ? files.ToList() : new List<IFormFile>());
+        if (file is not null)
+            selectedFiles.Add(file);
+        if (selectedFiles.Count == 0)
             return BadRequest(new { message = "Не выбраны файлы" });
-        if (files.Length > 10)
+        if (selectedFiles.Count > 10)
             return BadRequest(new { message = "Можно импортировать не более 10 файлов" });
 
         var articles = new List<KnowledgeArticle>();
-        foreach (var file in files)
+        foreach (var selectedFile in selectedFiles)
         {
-            if (file.Length <= 0 || file.Length > MaxFileSizeBytes)
-                return BadRequest(new { message = $"Файл {file.FileName} должен быть меньше или равен 10 МБ" });
+            if (selectedFile.Length <= 0 || selectedFile.Length > MaxFileSizeBytes)
+                return BadRequest(new { message = $"Файл {selectedFile.FileName} должен быть меньше или равен 10 МБ" });
 
-            var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+            var extension = Path.GetExtension(selectedFile.FileName).ToLowerInvariant();
             if (extension is not ".md" and not ".txt" and not ".docx")
                 return BadRequest(new { message = $"Формат {extension} не поддерживается для импорта" });
 
-            await using var stream = file.OpenReadStream();
+            await using var stream = selectedFile.OpenReadStream();
             string content;
             if (extension == ".docx")
                 content = await ExtractDocxTextAsync(stream, ct);
             else
                 content = await ReadTextAsync(stream, ct);
 
-            var title = Path.GetFileNameWithoutExtension(file.FileName).Trim();
+            var title = Path.GetFileNameWithoutExtension(selectedFile.FileName).Trim();
             var article = new KnowledgeArticle
             {
                 Title = string.IsNullOrWhiteSpace(title) ? "Импортированная статья" : title,
