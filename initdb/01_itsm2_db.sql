@@ -151,9 +151,25 @@ CREATE TABLE "knowledge_base_articles" (
   "title" varchar NOT NULL,
   "content" text NOT NULL,
   "service_id" integer,
+  "tenant_id" integer NOT NULL DEFAULT 0,
+  "is_system_article" boolean NOT NULL DEFAULT false,
+  "category" varchar(100) NOT NULL DEFAULT 'Инструкции по системе',
+  "author_name" varchar(200) NOT NULL DEFAULT 'Система',
+  "created_by_user_id" integer,
   "is_published" boolean DEFAULT true,
   "created_at" timestamptz DEFAULT (now()),
   "updated_at" timestamptz DEFAULT (now())
+);
+
+CREATE TABLE "knowledge_base_article_attachments" (
+  "id" uuid PRIMARY KEY,
+  "article_id" integer NOT NULL,
+  "uploaded_by_id" integer NOT NULL,
+  "file_name" varchar(255) NOT NULL,
+  "storage_key" varchar(64) NOT NULL,
+  "content_type" varchar(255) NOT NULL,
+  "size_bytes" bigint NOT NULL,
+  "uploaded_at" timestamptz DEFAULT (now())
 );
 
 CREATE TABLE "ticket_messages" (

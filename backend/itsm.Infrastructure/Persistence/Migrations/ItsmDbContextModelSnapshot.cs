@@ -1185,7 +1185,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.ToTable("form_templates", "public");
                 });
 
-            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseArticle", b =>
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeArticle", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -1193,6 +1193,22 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnName("id");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AuthorName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasDefaultValue("Система")
+                        .HasColumnName("author_name");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasDefaultValue("Инструкции по системе")
+                        .HasColumnName("category");
 
                     b.Property<string>("Content")
                         .IsRequired()
@@ -1205,15 +1221,29 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("created_by_user_id");
+
                     b.Property<bool?>("IsPublished")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("is_published");
 
+                    b.Property<bool>("IsSystem")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_system_article");
+
                     b.Property<int?>("ServiceId")
                         .HasColumnType("integer")
                         .HasColumnName("service_id");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer")
+                        .HasColumnName("tenant_id");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -1229,10 +1259,71 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_knowledge_base_articles");
 
+                    b.HasIndex("CreatedByUserId")
+                        .HasDatabaseName("ix_knowledge_base_articles_created_by_user_id");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_knowledge_base_articles_tenant_id");
+
                     b.HasIndex("ServiceId")
                         .HasDatabaseName("ix_knowledge_base_articles_service_id");
 
                     b.ToTable("knowledge_base_articles", "public");
+                });
+
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseArticleAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ArticleId")
+                        .HasColumnType("integer")
+                        .HasColumnName("article_id");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("content_type");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("file_name");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("storage_key");
+
+                    b.Property<DateTimeOffset>("UploadedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("uploaded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("UploadedById")
+                        .HasColumnType("integer")
+                        .HasColumnName("uploaded_by_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_knowledge_base_article_attachments");
+
+                    b.HasIndex("ArticleId")
+                        .HasDatabaseName("ix_knowledge_base_article_attachments_article_id");
+
+                    b.HasIndex("UploadedById")
+                        .HasDatabaseName("ix_knowledge_base_article_attachments_uploaded_by_id");
+
+                    b.ToTable("knowledge_base_article_attachments", "public");
                 });
 
             modelBuilder.Entity("itsm.Domain.Entities.LoginAudit", b =>
@@ -3287,15 +3378,44 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.Navigation("TicketType");
                 });
 
-            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseArticle", b =>
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeArticle", b =>
                 {
+                    b.HasOne("itsm.Domain.Entities.User", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_knowledge_base_articles_users_created_by_user_id");
+
                     b.HasOne("itsm.Domain.Entities.ServiceCatalog", "Service")
                         .WithMany("KnowledgeBaseArticles")
                         .HasForeignKey("ServiceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_knowledge_base_articles_service_catalog_service_id");
 
+                    b.Navigation("CreatedBy");
+
                     b.Navigation("Service");
+                });
+
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseArticleAttachment", b =>
+                {
+                    b.HasOne("itsm.Domain.Entities.KnowledgeArticle", "Article")
+                        .WithMany("Attachments")
+                        .HasForeignKey("ArticleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_knowledge_base_article_attachments_knowledge_base_articles_");
+
+                    b.HasOne("itsm.Domain.Entities.User", "UploadedBy")
+                        .WithMany()
+                        .HasForeignKey("UploadedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_knowledge_base_article_attachments_users_uploaded_by_id");
+
+                    b.Navigation("Article");
+
+                    b.Navigation("UploadedBy");
                 });
 
             modelBuilder.Entity("itsm.Domain.Entities.LoginAudit", b =>
@@ -3762,6 +3882,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("itsm.Domain.Entities.FormTemplate", b =>
                 {
                     b.Navigation("Fields");
+                });
+
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeArticle", b =>
+                {
+                    b.Navigation("Attachments");
                 });
 
             modelBuilder.Entity("itsm.Domain.Entities.ServiceCatalog", b =>

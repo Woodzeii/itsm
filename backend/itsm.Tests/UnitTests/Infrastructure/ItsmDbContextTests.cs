@@ -16,7 +16,7 @@ public class ItsmDbContextTests
         using var context = new ItsmDbContext(options);
         var model = context.Model;
 
-        Assert.Equal(43, model.GetEntityTypes().Count());
+        Assert.Equal(44, model.GetEntityTypes().Count());
         Assert.Equal(
             new[] { nameof(TicketAssetMapping.TicketId), nameof(TicketAssetMapping.AssetId) },
             model.FindEntityType(typeof(TicketAssetMapping))!.FindPrimaryKey()!.Properties.Select(x => x.Name));
@@ -52,5 +52,61 @@ public class ItsmDbContextTests
         var users = await tenantThreeDb.Users.ToListAsync();
 
         Assert.Equal(new[] { "tenant-three" }, users.Select(user => user.Username));
+    }
+
+    [Fact]
+    public async Task KnowledgeArticles_IncludeSystemArticlesAndOnlyCurrentTenantUserArticles()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        var options = new DbContextOptionsBuilder<ItsmDbContext>()
+            .UseInMemoryDatabase(databaseName)
+            .Options;
+
+        var tenantOneContext = new TenantContext();
+        tenantOneContext.SetCurrentTenantId(1);
+        await using (var tenantOneDb = new ItsmDbContext(options, tenantOneContext))
+        {
+            await tenantOneDb.Database.EnsureCreatedAsync();
+            tenantOneDb.KnowledgeBaseArticles.AddRange(
+                new KnowledgeArticle
+                {
+                    Title = "System instruction",
+                    Content = "Shared",
+                    TenantId = 0,
+                    IsSystem = true
+                },
+                new KnowledgeArticle
+                {
+                    Title = "Tenant one",
+                    Content = "Private",
+                    TenantId = 1,
+                    IsSystem = false
+                },
+                new KnowledgeArticle
+                {
+                    Title = "Tenant three",
+                    Content = "Private",
+                    TenantId = 3,
+                    IsSystem = false
+                });
+            await tenantOneDb.SaveChangesAsync();
+
+            var visible = await tenantOneDb.KnowledgeBaseArticles
+                .OrderBy(article => article.Title)
+                .Select(article => article.Title)
+                .ToListAsync();
+
+            Assert.Equal(new[] { "System instruction", "Tenant one" }, visible);
+        }
+
+        var tenantThreeContext = new TenantContext();
+        tenantThreeContext.SetCurrentTenantId(3);
+        await using var tenantThreeDb = new ItsmDbContext(options, tenantThreeContext);
+        var tenantThreeVisible = await tenantThreeDb.KnowledgeBaseArticles
+            .OrderBy(article => article.Title)
+            .Select(article => article.Title)
+            .ToListAsync();
+
+        Assert.Equal(new[] { "System instruction", "Tenant three" }, tenantThreeVisible);
     }
 }

@@ -1,30 +1,491 @@
-import { Component } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Subject, Subscription, debounceTime, distinctUntilChanged } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { AuthService } from '../../core/auth/auth.service';
+
+interface KnowledgeArticle {
+    id: number;
+    title: string;
+    content: string;
+    serviceId: number | null;
+    tenantId: number;
+    isSystemArticle: boolean;
+    category: string;
+    authorName: string;
+    isPublished: boolean | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+interface KnowledgeImportDraft {
+    title: string;
+    content: string;
+    category: string;
+    fileName: string;
+}
+
+interface KnowledgeAttachment {
+    id: string;
+    articleId: number;
+    fileName: string;
+    contentType: string;
+    sizeBytes: number;
+    uploadedAt: string;
+}
 
 @Component({
     selector: 'app-knowledge-base',
     standalone: true,
+    imports: [CommonModule, FormsModule],
     template: `
     <section class="page">
-      <header>
-        <p class="eyebrow">Рабочее пространство</p>
-        <h1>База знаний</h1>
+      <header class="heading">
+        <div>
+          <p class="eyebrow">Рабочее пространство</p>
+          <h1>База знаний</h1>
+        </div>
+        @if (isAdmin) {
+          <div class="header-actions">
+            <button class="secondary" type="button" (click)="fileInput.click()">Импорт из файла</button>
+            <input #fileInput class="file-input" type="file" accept=".md,.txt,.docx" multiple (change)="importFiles($event)" />
+            <button class="primary" type="button" (click)="startCreate()">＋ Новая статья</button>
+          </div>
+        }
       </header>
-      <div class="empty-state">
-        <span class="icon" aria-hidden="true">i</span>
-        <h2>Раздел находится в наполнении</h2>
-        <p>Материалы базы знаний появятся здесь позже.</p>
+
+      @if (error) { <p class="message error">{{ error }}</p> }
+      @if (notice) { <p class="message success">{{ notice }}</p> }
+
+      <div class="kb-layout">
+        <aside class="panel navigation">
+          <label class="search">
+            <span aria-hidden="true">⌕</span>
+            <input [(ngModel)]="query" (ngModelChange)="onSearchChange()" placeholder="Поиск по названию или содержимому" aria-label="Поиск статей" />
+          </label>
+
+          <nav class="categories" aria-label="Категории статей">
+            @for (category of categories; track category) {
+              <button type="button" [class.active]="selectedCategory === category" (click)="selectCategory(category)">
+                {{ category }}
+                <span>{{ countByCategory(category) }}</span>
+              </button>
+            }
+          </nav>
+
+          <div class="article-list">
+            @for (article of filteredArticles; track article.id) {
+              <button type="button" class="article-row" [class.selected]="selected?.id === article.id" (click)="selectArticle(article)">
+                <span class="article-mark" [class.system]="article.isSystemArticle" aria-hidden="true">{{ article.isSystemArticle ? 'S' : 'A' }}</span>
+                <span class="article-name">
+                  <strong>{{ article.title }}</strong>
+                  <small>{{ article.category || 'Без категории' }}</small>
+                </span>
+                <span class="badge" [class.system-badge]="article.isSystemArticle">
+                  {{ article.isSystemArticle ? 'Системная' : 'Администратор' }}
+                </span>
+              </button>
+            }
+            @if (!filteredArticles.length) {
+              <p class="empty">Статьи не найдены</p>
+            }
+          </div>
+        </aside>
+
+        <main class="panel reader">
+          @if (editorOpen) {
+            <form class="editor" (ngSubmit)="saveArticle()">
+              <header class="editor-head">
+                <div>
+                  <p class="eyebrow">{{ editingId ? 'Редактирование статьи' : 'Новая статья' }}</p>
+                  <h2>{{ editingId ? 'Редактировать статью' : 'Создать статью' }}</h2>
+                </div>
+                <button class="quiet" type="button" (click)="closeEditor()">Отмена</button>
+              </header>
+              <label>Заголовок *<input name="title" [(ngModel)]="draft.title" required /></label>
+              <label>Категория
+                <select name="category" [(ngModel)]="draft.category">
+                  @for (category of writableCategories; track category) { <option [value]="category">{{ category }}</option> }
+                  <option value="Оборудование">Оборудование</option>
+                </select>
+              </label>
+              <label>Текст статьи (Markdown или Rich Text)
+                <textarea name="content" [(ngModel)]="draft.content" rows="18" required></textarea>
+              </label>
+              <div class="editor-actions">
+                <button class="primary" type="submit" [disabled]="!draft.title.trim() || !draft.content.trim()">Сохранить</button>
+                <button class="quiet" type="button" (click)="closeEditor()">Отмена</button>
+              </div>
+            </form>
+          } @else if (selected) {
+            <article>
+              <header class="article-head">
+                <div>
+                  <p class="eyebrow">{{ selected.category || 'Без категории' }}</p>
+                  <h2>{{ selected.title }}</h2>
+                </div>
+                @if (isAdmin) {
+                  <div class="article-actions">
+                    <button class="secondary" type="button" (click)="startEdit(selected)">Редактировать</button>
+                    @if (!selected.isSystemArticle) {
+                      <button class="danger" type="button" (click)="deleteArticle(selected)">Удалить</button>
+                    }
+                  </div>
+                }
+              </header>
+
+              <dl class="metadata">
+                <div><dt>Категория</dt><dd>{{ selected.category || 'Без категории' }}</dd></div>
+                <div><dt>Обновлено</dt><dd>{{ formatDate(selected.updatedAt) }}</dd></div>
+                <div><dt>Автор</dt><dd>{{ selected.authorName || (selected.isSystemArticle ? 'Система' : 'Администратор') }}</dd></div>
+              </dl>
+
+              <div class="article-content" [innerHTML]="renderContent(selected.content)"></div>
+
+              <section class="attachments">
+                <div class="attachments-head">
+                  <h3>Прикрепленные файлы</h3>
+                  @if (isAdmin) {
+                    <label class="attach-button">Прикрепить файл
+                      <input type="file" accept=".pdf,.docx,.xlsx" (change)="uploadAttachment($event)" />
+                    </label>
+                  }
+                </div>
+                @for (attachment of attachments; track attachment.id) {
+                  <div class="attachment-row">
+                    <button type="button" (click)="downloadAttachment(attachment)">↧ {{ attachment.fileName }}</button>
+                    @if (isAdmin) { <button type="button" class="attachment-delete" (click)="deleteAttachment(attachment)">Удалить</button> }
+                  </div>
+                }
+                @if (!attachments.length) { <p class="empty">К этой статье файлы не прикреплены</p> }
+              </section>
+            </article>
+          } @else {
+            <div class="select-empty">
+              <span aria-hidden="true">i</span>
+              <h2>Выберите статью</h2>
+              <p>Содержимое и прикрепленные файлы появятся здесь.</p>
+            </div>
+          }
+        </main>
       </div>
     </section>
   `,
     styles: [`
       :host { display: block; color: #202734; }
-      .page { max-width: 1100px; margin: auto; padding: 28px 32px 40px; }
-      .eyebrow { margin: 0 0 5px; color: #8b95a3; font-size: 11px; }
-      h1 { margin: 0; font-size: 24px; }
-      .empty-state { display: grid; justify-items: center; margin-top: 24px; padding: 64px 24px; border: 1px solid #e3e7ed; border-radius: 8px; background: #fff; text-align: center; }
-      .icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: #eef4ff; color: #3475d1; font-weight: 700; }
-      h2 { margin: 16px 0 6px; font-size: 17px; }
-      .empty-state p { margin: 0; color: #778291; font-size: 13px; }
-    `],
+      .page { max-width: 1500px; margin: auto; padding: 26px 28px 38px; }
+      .heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+      h1 { margin: 0; font-size: 24px; } h2 { margin: 0; font-size: 18px; }
+      .eyebrow { margin: 0 0 5px; color: #8993a1; font-size: 10px; }
+      .header-actions,.article-actions,.editor-actions { display: flex; gap: 8px; align-items: center; }
+      .file-input { display: none; }
+      button,input,select,textarea { font: inherit; }
+      .primary,.secondary,.danger,.quiet { min-height: 36px; padding: 0 12px; border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: 650; }
+      .primary { border: 0; background: #2563eb; color: #fff; } .secondary { border: 1px solid #dce3eb; background: #fff; color: #465264; }
+      .danger { border: 1px solid #f1d2d2; background: #fff5f5; color: #b83d3d; } .quiet { border: 0; background: #f2f4f7; color: #526070; }
+      .message { margin: 0 0 12px; padding: 9px 12px; border-radius: 5px; font-size: 11px; } .error { background: #fff1f1; color: #b73a3a; } .success { background: #eef8f2; color: #287253; }
+      .panel { min-width: 0; border: 1px solid #e2e7ed; border-radius: 8px; background: #fff; }
+      .kb-layout { display: grid; grid-template-columns: minmax(280px, 350px) minmax(0, 1fr); gap: 15px; align-items: start; }
+      .navigation { overflow: hidden; }
+      .search { height: 58px; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #edf0f4; color: #8792a0; }
+      .search input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #dde4ec; border-radius: 5px; font-size: 11px; }
+      .categories { display: grid; gap: 2px; padding: 8px; border-bottom: 1px solid #edf0f4; }
+      .categories button { height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 9px; border: 0; border-radius: 5px; background: #fff; color: #5d6877; text-align: left; cursor: pointer; font-size: 10px; }
+      .categories button.active { background: #edf4ff; color: #255eb3; font-weight: 700; } .categories button span { color: #98a2af; }
+      .article-list { max-height: 64vh; overflow: auto; }
+      .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 0; border-bottom: 1px solid #f0f2f5; background: #fff; text-align: left; cursor: pointer; }
+      .article-row:hover,.article-row.selected { background: #f5f8fc; } .article-row.selected { box-shadow: inset 3px 0 #3478d4; }
+      .article-mark { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 6px; background: #edf4ff; color: #2864bf; font-weight: 700; } .article-mark.system { background: #eff7f1; color: #307653; }
+      .article-name { min-width: 0; flex: 1; } .article-name strong,.article-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .article-name strong { color: #394352; font-size: 10px; } .article-name small { margin-top: 4px; color: #929baa; font-size: 9px; }
+      .badge { flex: 0 0 auto; padding: 4px 6px; border-radius: 4px; background: #f1f3f6; color: #778291; font-size: 8px; } .system-badge { background: #edf7ef; color: #2f7652; }
+      .reader { min-height: 620px; } .reader article { padding: 20px 24px 28px; }
+      .article-head,.editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #edf0f4; }
+      .metadata { display: flex; gap: 28px; margin: 14px 0 22px; } .metadata div { display: grid; gap: 3px; } .metadata dt { color: #929baa; font-size: 9px; } .metadata dd { margin: 0; color: #4d5968; font-size: 10px; }
+      .article-content { min-height: 260px; color: #394352; font-size: 13px; line-height: 1.65; } .article-content h2 { margin: 16px 0 8px; } .article-content h3 { margin: 14px 0 6px; }
+      .article-content p { margin: 8px 0; } .article-content ul,.article-content ol { padding-left: 22px; } .article-content strong { color: #252c36; }
+      .attachments { margin-top: 20px; padding-top: 14px; border-top: 1px solid #edf0f4; } .attachments h3 { margin: 0 0 8px; font-size: 12px; }
+      .attachments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .attach-button { position: relative; min-height: 30px; display: inline-flex; align-items: center; padding: 0 9px; border: 1px solid #dce3eb; border-radius: 5px; color: #465264; cursor: pointer; font-size: 10px; }
+      .attach-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+      .attachment-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f0f2f5; }
+      .attachment-row button { border: 0; background: transparent; color: #2864bf; cursor: pointer; font-size: 10px; }
+      .attachment-row .attachment-delete { color: #b83d3d; }
+      .empty { margin: 18px 12px; color: #929baa; font-size: 10px; text-align: center; }
+      .select-empty { min-height: 620px; display: grid; place-content: center; justify-items: center; text-align: center; } .select-empty span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: #eef4ff; color: #3475d1; font-weight: 700; }
+      .select-empty h2 { margin: 14px 0 5px; font-size: 15px; } .select-empty p { margin: 0; color: #929baa; font-size: 10px; }
+      .editor { padding: 20px 24px; } .editor label { display: grid; gap: 7px; margin-top: 14px; color: #626d7b; font-size: 10px; }
+      .editor input,.editor select,.editor textarea { width: 100%; box-sizing: border-box; border: 1px solid #dde4ec; border-radius: 5px; background: #fff; color: #303947; font-size: 12px; }
+      .editor input,.editor select { height: 38px; padding: 0 10px; } .editor textarea { padding: 10px; resize: vertical; } .editor-actions { margin-top: 14px; }
+      @media (max-width: 900px) { .kb-layout { grid-template-columns: 1fr; } .article-list { max-height: 280px; } .reader,.select-empty { min-height: 480px; } .metadata { flex-wrap: wrap; } }
+    `]
 })
-export class KnowledgeBaseComponent { }
+export class KnowledgeBaseComponent implements OnInit, OnDestroy {
+    private readonly http = inject(HttpClient);
+    private readonly auth = inject(AuthService);
+    private readonly baseUrl = environment.apiBaseUrl;
+    private readonly search$ = new Subject<string>();
+    private searchSubscription?: Subscription;
+
+    articles: KnowledgeArticle[] = [];
+    selected: KnowledgeArticle | null = null;
+    query = '';
+    selectedCategory = 'Все';
+    error = '';
+    notice = '';
+    editorOpen = false;
+    editingId: number | null = null;
+    draft = { title: '', category: 'Инструкции по системе', content: '' };
+    attachments: KnowledgeAttachment[] = [];
+    private importDrafts: KnowledgeImportDraft[] = [];
+
+    readonly categories = ['Все', 'Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
+    readonly writableCategories = ['Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
+
+    get isAdmin(): boolean { return this.auth.isKnowledgeBaseAdmin(); }
+
+    ngOnInit(): void {
+        this.loadArticles();
+        this.searchSubscription = this.search$.pipe(debounceTime(250), distinctUntilChanged()).subscribe(search => {
+            const params = search.trim() ? new HttpParams().set('search', search.trim()) : undefined;
+            this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`, { params }).subscribe({
+                next: articles => this.applyArticles(articles),
+                error: () => { this.error = 'Не удалось выполнить поиск статей'; }
+            });
+        });
+    }
+
+    ngOnDestroy(): void { this.searchSubscription?.unsubscribe(); }
+
+    loadArticles(): void {
+        this.error = '';
+        this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`).subscribe({
+            next: articles => this.applyArticles(articles),
+            error: () => { this.error = 'Не удалось загрузить базу знаний'; }
+        });
+    }
+
+    private applyArticles(articles: KnowledgeArticle[]): void {
+        this.articles = articles;
+        if (this.selected) {
+            this.selected = articles.find(article => article.id === this.selected?.id) ?? articles[0] ?? null;
+        } else {
+            this.selected = articles[0] ?? null;
+        }
+    }
+
+    onSearchChange(): void { this.search$.next(this.query); }
+
+    selectCategory(category: string): void { this.selectedCategory = category; }
+
+    countByCategory(category: string): number {
+        if (category === 'Все') return this.articles.length;
+        return this.articles.filter(article => (article.category || 'Инструкции по системе') === category).length;
+    }
+
+    get filteredArticles(): KnowledgeArticle[] {
+        const term = this.query.trim().toLocaleLowerCase();
+        return this.articles.filter(article => {
+            const category = article.category || 'Инструкции по системе';
+            const categoryMatch = this.selectedCategory === 'Все' || category === this.selectedCategory;
+            const textMatch = !term || article.title.toLocaleLowerCase().includes(term) || article.content.toLocaleLowerCase().includes(term);
+            return categoryMatch && textMatch;
+        });
+    }
+
+    selectArticle(article: KnowledgeArticle): void {
+        this.editorOpen = false;
+        this.http.get<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${article.id}`).subscribe({
+            next: loaded => {
+                this.selected = loaded;
+                this.loadAttachments(loaded.id);
+            },
+            error: () => { this.selected = article; this.loadAttachments(article.id); }
+        });
+    }
+
+    loadAttachments(articleId: number): void {
+        this.http.get<KnowledgeAttachment[]>(`${this.baseUrl}/knowledge-base/${articleId}/attachments`).subscribe({
+            next: attachments => { this.attachments = attachments; },
+            error: () => { this.attachments = []; }
+        });
+    }
+
+    startCreate(): void {
+        this.editingId = null;
+        this.draft = { title: '', category: 'Инструкции по системе', content: '' };
+        this.editorOpen = true;
+    }
+
+    startEdit(article: KnowledgeArticle): void {
+        this.editingId = article.id;
+        this.draft = { title: article.title, category: article.category || 'Инструкции по системе', content: article.content };
+        this.editorOpen = true;
+    }
+
+    closeEditor(): void { this.editorOpen = false; this.editingId = null; }
+
+    saveArticle(): void {
+        const body = {
+            title: this.draft.title.trim(),
+            content: this.draft.content,
+            serviceId: null,
+            isPublished: true,
+            category: this.draft.category,
+            isSystemArticle: false
+        };
+
+        const request$ = this.editingId
+            ? this.http.put<KnowledgeArticle>(`${this.baseUrl}/knowledge-base/${this.editingId}`, body)
+            : this.http.post<KnowledgeArticle>(`${this.baseUrl}/knowledge-base`, body);
+
+        request$.subscribe({
+            next: saved => {
+                this.notice = this.editingId ? 'Статья обновлена' : 'Статья создана';
+                this.editorOpen = false;
+                this.editingId = null;
+                this.loadArticles();
+                this.selected = saved;
+                this.loadAttachments(saved.id);
+                if (this.importDrafts.length) {
+                    const next = this.importDrafts.shift();
+                    if (next) {
+                        this.draft = { title: next.title, category: next.category, content: next.content };
+                        this.editorOpen = true;
+                        this.notice = `Черновик «${next.fileName}»: осталось сохранить ${this.importDrafts.length + 1}`;
+                    }
+                }
+            },
+            error: () => { this.error = 'Не удалось сохранить статью'; }
+        });
+    }
+
+    deleteArticle(article: KnowledgeArticle): void {
+        if (!window.confirm(`Удалить статью «${article.title}»?`)) return;
+        this.http.delete(`${this.baseUrl}/knowledge-base/${article.id}`).subscribe({
+            next: () => {
+                this.notice = 'Статья удалена';
+                this.selected = null;
+                this.loadArticles();
+            },
+            error: () => { this.error = 'Встроенную статью нельзя удалить'; }
+        });
+    }
+
+    importFiles(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const files = Array.from(input.files ?? []);
+        input.value = '';
+        if (!files.length) return;
+        if (files.length > 10) {
+            this.error = 'Можно импортировать не более 10 файлов';
+            return;
+        }
+        if (files.some(file => file.size <= 0 || file.size > 10 * 1024 * 1024)) {
+            this.error = 'Каждый файл должен быть меньше или равен 10 МБ';
+            return;
+        }
+
+        const form = new FormData();
+        for (const file of files) form.append('files', file, file.name);
+        form.append('category', 'Инструкции по системе');
+
+        this.http.post<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base/import`, form).subscribe({
+            next: imported => {
+                this.error = '';
+                this.loadArticles();
+                this.selected = imported[0] ?? null;
+                this.notice = `Импортировано статей: ${imported.length}`;
+            },
+            error: (response) => {
+                this.error = response.error?.message || 'Не удалось импортировать файлы';
+            }
+        });
+    }
+
+    uploadAttachment(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file || !this.selected) return;
+        if (file.size <= 0 || file.size > 10 * 1024 * 1024) {
+            this.error = 'Размер вложения должен быть от 1 байта до 10 МБ';
+            return;
+        }
+
+        const extension = file.name.split('.').pop()?.toLocaleLowerCase();
+        if (!['pdf', 'docx', 'xlsx'].includes(extension || '')) {
+            this.error = 'Для вложения доступны форматы PDF, DOCX и XLSX';
+            return;
+        }
+
+        const form = new FormData();
+        form.append('file', file, file.name);
+        this.http.post<KnowledgeAttachment>(`${this.baseUrl}/knowledge-base/${this.selected.id}/attachments`, form).subscribe({
+            next: () => {
+                this.notice = 'Файл прикреплён';
+                if (this.selected) this.loadAttachments(this.selected.id);
+            },
+            error: (response) => { this.error = response.error?.message || 'Не удалось прикрепить файл'; }
+        });
+    }
+
+    downloadAttachment(attachment: KnowledgeAttachment): void {
+        this.http.get(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`, {
+            responseType: 'blob'
+        }).subscribe({
+            next: blob => {
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = attachment.fileName;
+                anchor.click();
+                URL.revokeObjectURL(url);
+            },
+            error: () => { this.error = 'Не удалось скачать вложение'; }
+        });
+    }
+
+    deleteAttachment(attachment: KnowledgeAttachment): void {
+        if (!window.confirm(`Удалить вложение «${attachment.fileName}»?`)) return;
+        this.http.delete(`${this.baseUrl}/knowledge-base/${attachment.articleId}/attachments/${attachment.id}`).subscribe({
+            next: () => {
+                this.notice = 'Вложение удалено';
+                this.loadAttachments(attachment.articleId);
+            },
+            error: () => { this.error = 'Не удалось удалить вложение'; }
+        });
+    }
+
+    formatDate(value: string): string {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('ru-RU');
+    }
+
+    renderContent(content: string): string {
+        if (!content) return '';
+        if (/<[a-z][\s\S]*>/i.test(content)) return content;
+
+        return content
+            .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+            .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+            .replace(/^# (.+)$/gm, '<h2>$1</h2>')
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/^\* (.+)$/gm, '<li>$1</li>')
+            .replace(/(<li>.*<\/li>\n?)+/g, match => `<ul>${match}</ul>`)
+            .replace(/\n{2,}/g, '</p><p>')
+            .replace(/\n/g, '<br>')
+            .replace(/^/, '<p>')
+            .replace(/$/, '</p>');
+    }
+
+    private escapePlainTextToHtml(text: string): string {
+        const escaped = text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        return this.renderContent(escaped);
+    }
+}

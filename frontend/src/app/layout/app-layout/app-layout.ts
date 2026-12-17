@@ -506,6 +506,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
       admin: 'Администратор',
       tenant_owner: 'Владелец тенанта',
       agent: 'Инженер поддержки',
+      engineer: 'Инженер поддержки',
       manager: 'Руководитель',
       portal_user: 'Пользователь',
       tenant_admin: 'Администратор организации',
