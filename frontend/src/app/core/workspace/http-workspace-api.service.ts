@@ -1113,7 +1113,7 @@ interface BackendRepairAssetOption {
     name: string;
     assetClassCode: string;
     assetClassName: string;
-    assignedUserId: number;
+    assignedUserId: number | null;
 }
 
 interface BackendPortalTicketType {
@@ -1262,6 +1262,8 @@ const ASSET_MOVEMENT_TYPES: Record<string, string> = {
     'Перемещение между складами': 'relocate',
     'Выдача со склада': 'issue',
     'Возврат на склад': 'return',
+    'Передача другому сотруднику': 'transfer',
+    'Перемещение в другое место или подразделение': 'move_location',
 };
 
 const ASSET_LIFECYCLE_LABELS: Record<string, AssetLifecycle> = {

@@ -771,14 +771,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     createPortalTicket(request: PortalTicketRequest): Observable<Ticket> {
         const type = this.ticketTypes.find(item => item.name === request.type);
-        if (!type || (!type.portalAvailable && !type.repair)) return this.fail('Этот тип заявки недоступен на портале.');
-        if (type.repair) {
-            const asset = request.assetId ? this.assets.find(item => item.id === request.assetId || item.recordId === request.assetId) : undefined;
-            if (!asset || asset.lifecycle !== 'В эксплуатации' || asset.assignedUserId !== this.auth.getUserId())
-                return this.fail('Создать заявку на ремонт можно только для актива, закрепленного за вами.');
-            if (this.tickets.some(ticket => ticket.type === type.name && ticket.assetId === request.assetId && ticket.status !== 'Закрыта'))
-                return this.fail('Для этого актива уже есть незакрытая заявка на ремонт.');
-        }
+        if (!type || type.repair || !type.portalAvailable) return this.fail('Этот тип заявки недоступен на портале.');
         const ticket = this.createTicket({ ...request, requesterLogin: this.auth.getLogin() });
         const created = this.tickets[0];
         created.comments = [...(created.comments ?? []), ...(request.attachments?.length ? [{ id: this.id('comment'), author: request.requester, message: `${request.attachments.length} файл(а) приложено к заявке.`, createdAt: this.now(), internal: false, attachments: request.attachments.map(file => file.name) }] : [])];

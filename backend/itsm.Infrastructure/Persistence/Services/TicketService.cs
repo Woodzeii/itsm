@@ -57,9 +57,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     public async Task<IReadOnlyList<PortalTicketTypeResponse>> GetPortalTicketTypesAsync(CancellationToken ct = default) =>
         await db.TicketTypes
             .AsNoTracking()
-            .Where(type => !type.IsArchived && (type.IsPortalAvailable || type.Code == RepairTypeCode))
+            .Where(type => !type.IsArchived && type.IsPortalAvailable && type.Code != RepairTypeCode)
             .OrderBy(type => type.Id)
-            .Select(type => new PortalTicketTypeResponse(type.Id, type.Name, type.Code == RepairTypeCode))
+            .Select(type => new PortalTicketTypeResponse(type.Id, type.Name, false))
             .ToArrayAsync(ct);
 
     public async Task<IReadOnlyList<RepairAssetOptionResponse>> GetRepairAssetsAsync(
@@ -67,15 +67,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         CancellationToken ct = default) =>
         await db.Assets
             .AsNoTracking()
-            .Where(asset => asset.AssignedUserId == userId
-                && asset.LifecycleStage == AssetLifecycleStages.InUse
-                && asset.AssignedUser != null
-                && asset.AssignedUser.IsActive
-                && asset.AssetClass != null
-                && !db.Tickets.Any(ticket =>
-                    ticket.AssetId == asset.Id
-                    && ticket.Type.Code == RepairTypeCode
-                    && ticket.Status.Code != ClosedStatusCode))
+            .Where(asset => asset.AssetClass != null)
             .OrderBy(asset => asset.AssetClass!.Name)
             .ThenBy(asset => asset.Name)
             .Select(asset => new RepairAssetOptionResponse(
@@ -85,7 +77,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 asset.Name,
                 asset.AssetClass!.Code,
                 asset.AssetClass!.Name,
-                userId))
+                asset.AssignedUserId))
             .ToArrayAsync(ct);
 
     public async Task<TicketLookupsResponse> GetLookupsAsync(CancellationToken ct = default)
@@ -225,9 +217,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (isRepair && request.AssetId is null)
             throw new ArgumentException("Для заявки на ремонт необходимо указать актив.");
 
-        if (isRepair && !isEngineer
-            && (asset!.LifecycleStage != AssetLifecycleStages.InUse || asset.AssignedUserId != creatorId))
-            throw new UnauthorizedAccessException("Создать заявку на ремонт можно только для актива, закрепленного за вами.");
+        if (isRepair && !isStaff)
+            throw new UnauthorizedAccessException("Создать заявку на ремонт может только сотрудник службы поддержки.");
 
         if (isRepair && asset!.LifecycleStage is not (AssetLifecycleStages.InStock or AssetLifecycleStages.InUse))
             throw new InvalidOperationException("Заявку на ремонт можно создать только для актива на складе или в эксплуатации.");
@@ -297,7 +288,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         db.Tickets.Add(ticket);
         var assetHistory = new List<AssetHistoryLog>();
 
-        if (isRepair && isEngineer)
+        if (isRepair && isStaff)
         {
             var previousStage = asset!.LifecycleStage;
             asset.LifecycleStage = AssetLifecycleStages.InRepair;

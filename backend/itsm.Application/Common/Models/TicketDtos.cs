@@ -36,7 +36,7 @@ public sealed record RepairAssetOptionResponse(
     string Name,
     string AssetClassCode,
     string AssetClassName,
-    int AssignedUserId);
+    int? AssignedUserId);
 
 /// <summary>Пользователь, которого можно указать заявителем при создании заявки.</summary>
 public sealed record RequesterOptionResponse(

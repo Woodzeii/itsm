@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, inject } from '@angular/core';
 import { FormControl, FormRecord, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
-import { Subscription, forkJoin, map } from 'rxjs';
+import { Subscription, forkJoin } from 'rxjs';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { AssetClassOption, AssetRecord, FormFieldDefinition, TicketFormDefinition } from '../../core/workspace/workspace.models';
 
@@ -285,14 +285,10 @@ export class DynamicTicketFormComponent implements OnChanges {
         const requestVersion = ++this.assetOptionsRequestVersion;
         this.assetsLoading = true;
         this.assetsError = '';
-        const options$ = this.requesterAssetSelection
-            ? this.workspace.getRepairAssets().pipe(
-                map(assets => ({ assets, assetClasses: this.assetClassesFromAssets(assets) })),
-            )
-            : forkJoin({
-                assets: this.workspace.getAssets(),
-                assetClasses: this.workspace.getAssetClasses(),
-            });
+        const options$ = forkJoin({
+            assets: this.workspace.getRepairAssets(),
+            assetClasses: this.workspace.getAssetClasses(),
+        });
         options$.subscribe({
             next: ({ assets, assetClasses }) => {
                 if (requestVersion !== this.assetOptionsRequestVersion) return;
