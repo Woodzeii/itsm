@@ -457,14 +457,19 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (ticket.StatusId == targetStatus.Id)
             throw new InvalidOperationException("Заявка уже находится в указанном статусе.");
 
+        var isRepair = ticket.Type.Code == RepairTypeCode;
+        var canDirectlyCloseRepair = isRepair
+            && targetStatus.Code == ClosedStatusCode
+            && roleCodes.Any(role => role is "agent" or "admin" or "tenant_owner");
+
         var transition = await db.TicketStatusTransitions
             .FirstOrDefaultAsync(item => item.FromStatusId == ticket.StatusId && item.ToStatusId == targetStatus.Id, ct);
-        if (transition is null)
+        if (transition is null && !canDirectlyCloseRepair)
             throw new InvalidOperationException("Переход между указанными статусами не разрешен.");
-        if (transition.RequiredRoleCode is not null && !roleCodes.Contains(transition.RequiredRoleCode, StringComparer.Ordinal))
+        if (transition?.RequiredRoleCode is not null
+            && !roleCodes.Contains(transition.RequiredRoleCode, StringComparer.Ordinal)
+            && !canDirectlyCloseRepair)
             throw new UnauthorizedAccessException("Для перехода в этот статус недостаточно прав.");
-
-        var isRepair = ticket.Type.Code == RepairTypeCode;
         if (isRepair && targetStatus.Code == InProgressStatusCode)
         {
             var asset = await db.Assets.FirstOrDefaultAsync(item => item.Id == ticket.AssetId, ct)

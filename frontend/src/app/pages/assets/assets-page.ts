@@ -146,7 +146,9 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
               <form class="repair-form close-repair" (ngSubmit)="closeRepair()"><strong>{{ activeRepairTicket.id }} · {{ activeRepairTicket.title }}</strong><label>Результат ремонта<select name="repairResult" [(ngModel)]="repairResult" (ngModelChange)="onRepairResultChange()"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label>
                 @if (repairResult === 'В эксплуатацию') { <label>Сотрудник *<input name="repairUserSearch" list="repairUsers" [(ngModel)]="repairUserQuery" (ngModelChange)="selectRepairUser($event)" placeholder="Имя, логин или email" [required]="repairResult === 'В эксплуатацию'" /><datalist id="repairUsers">@for (user of activeUsers; track user.id) { <option [value]="userAutocompleteLabel(user)"></option> }</datalist></label> }
                 @if (repairResult === 'На склад') { <label>Склад *<select name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of activeWarehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
-                <label>Что ремонтировалось и что менялось *<textarea name="workDescription" [(ngModel)]="workDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!workDescription.trim() || (repairResult === 'В эксплуатацию' && !repairToUserId) || (repairResult === 'На склад' && !repairToWarehouseCode)">Закрыть тикет ремонта</button></form>
+                <label>Что ремонтировалось и что менялось *<textarea name="workDescription" [(ngModel)]="workDescription" required></textarea></label>
+                @if (closeRepairError) { <p class="message error">{{ closeRepairError }}</p> }
+                <button class="primary" type="submit">Закрыть тикет ремонта</button></form>
               }
               <div class="movement-list">@for (item of selected.movements; track item.id) {
                 <article><strong>{{ item.kind }}</strong><span>{{ item.from }} → {{ item.to }}</span><small>{{ item.createdAt }} · {{ item.actor }}</small></article>
@@ -239,6 +241,7 @@ export class AssetsPageComponent implements OnInit {
     repairResult: 'В эксплуатацию' | 'На склад' | 'Списать' = 'В эксплуатацию';
     repairToUserId: number | null = null;
     repairToWarehouseCode: string | null = null;
+    closeRepairError = '';
     movementUserQuery = '';
     repairUserQuery = '';
     draft = { id: '', serialNumber: '', name: '', type: '', className: '', owner: '', warehouse: '', warehouseCode: null as string | null, locationCode: null as string | null, departmentCode: null as string | null };
@@ -404,6 +407,19 @@ export class AssetsPageComponent implements OnInit {
 
     closeRepair(): void {
         if (!this.activeRepairTicket || !this.selected) return;
+        this.closeRepairError = '';
+        if (!this.workDescription.trim()) {
+            this.closeRepairError = 'Опишите, что ремонтировалось и что менялось.';
+            return;
+        }
+        if (this.repairResult === 'В эксплуатацию' && !this.repairToUserId) {
+            this.closeRepairError = 'Для возврата в эксплуатацию выберите сотрудника.';
+            return;
+        }
+        if (this.repairResult === 'На склад' && !this.repairToWarehouseCode) {
+            this.closeRepairError = 'Для возврата на склад выберите склад.';
+            return;
+        }
         this.workspace.closeRepairTicket(this.activeRepairTicket.id, {
             result: this.repairResult,
             workDescription: this.workDescription,

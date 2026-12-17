@@ -50,7 +50,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
               </label>
             }
             @if (loadingCreateForm) { <p class="empty wide">Загружаем схему формы...</p> }
-            @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" (validityChange)="createFormValid = $event" /> }
+            @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" [repairAssetSelection]="selectedTicketTypeIsRepair" (validityChange)="createFormValid = $event" /> }
             <footer class="create-actions"><button class="primary" type="submit" [disabled]="isSubmitting || loadingCreateForm || !selectedCreateForm || !createFormValid">Создать заявку</button><button class="secondary" type="button" (click)="showCreateForm = false">Отмена</button></footer>
           }
           @if (!loadingTypes && !ticketTypes.length) { <p class="notice error">Нет доступных типов заявок.</p> }
@@ -90,7 +90,9 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
                 <label>Результат ремонта<select name="result" [(ngModel)]="repairResult" (ngModelChange)="onRepairResultChange()"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label>
                 @if (repairResult === 'В эксплуатацию') { <label>Сотрудник *<input name="repairUserSearch" list="ticketRepairUsers" [(ngModel)]="repairUserQuery" (ngModelChange)="selectRepairUser($event)" placeholder="Имя, логин или email" required /><datalist id="ticketRepairUsers">@for (user of users; track user.id) { <option [value]="repairUserLabel(user)"></option> }</datalist></label> }
                 @if (repairResult === 'На склад') { <label>Склад *<select name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of warehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
-                <label>Что ремонтировалось и что менялось *<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!repairDescription.trim() || (repairResult === 'В эксплуатацию' && !repairToUserId) || (repairResult === 'На склад' && !repairToWarehouseCode)">Закрыть ремонт</button>
+                <label>Что ремонтировалось и что менялось *<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label>
+                @if (closeRepairError) { <p class="message error">{{ closeRepairError }}</p> }
+                <button class="primary" type="submit">Закрыть ремонт</button>
               </form>
             }
             <section class="history"><button type="button" class="activity-open" (click)="openActivityPanel('history')"><span>История заявки</span><span class="activity-open-action">Открыть полностью <span aria-hidden="true">↗</span></span></button><div class="history-scroll" #historyScroll (scroll)="onHistoryScroll($event)">
@@ -311,6 +313,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     repairUserQuery = '';
     users: UserRecord[] = [];
     warehouses: DictionaryValueDto[] = [];
+    closeRepairError = '';
     assigneeDraft = '';
     priorityDraft = '';
     ticketTypes: PortalTicketType[] = [];
@@ -351,6 +354,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     get filteredTickets(): Ticket[] {
         const query = this.query.toLocaleLowerCase();
         return this.tickets.filter(ticket => (!this.typeFilter || ticket.type === this.typeFilter) && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter) && (!this.statusFilter || ticket.status === this.statusFilter) && (!this.priorityFilter || ticket.priority === this.priorityFilter) && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
+    }
+    get selectedTicketTypeIsRepair(): boolean {
+        const selectedId = Number(this.newTicketTypeId);
+        return this.ticketTypes.some(type => type.id === selectedId && !!type.repair);
     }
     get nextStatus(): { name: string; statusId: number } | null {
         if (!this.selected?.statusId) return null;
@@ -511,10 +518,14 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         if (this.loadingTypes) return;
 
         this.loadingTypes = true;
-        this.ticketsApi.getPortalTicketTypes().subscribe({
-            next: types => {
-                this.ticketTypes = types;
-                this.newTicketTypeId = String(types[0]?.id ?? '');
+        this.ticketsApi.getTicketLookups().subscribe({
+            next: lookups => {
+                this.ticketTypes = lookups.types.map(type => ({
+                    id: type.id,
+                    name: type.name,
+                    repair: type.code.toLocaleLowerCase() === 'repair',
+                }));
+                this.newTicketTypeId = String(lookups.types[0]?.id ?? '');
                 this.loadingTypes = false;
                 this.loadCreateForm(this.newTicketTypeId);
                 this.changeDetector.markForCheck();
@@ -918,6 +929,22 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     closeRepair(): void {
         if (!this.selected) return;
+        this.closeRepairError = '';
+        if (!this.repairDescription.trim()) {
+            this.closeRepairError = 'Опишите, что ремонтировалось и что менялось.';
+            this.changeDetector.markForCheck();
+            return;
+        }
+        if (this.repairResult === 'В эксплуатацию' && !this.repairToUserId) {
+            this.closeRepairError = 'Для возврата в эксплуатацию выберите сотрудника.';
+            this.changeDetector.markForCheck();
+            return;
+        }
+        if (this.repairResult === 'На склад' && !this.repairToWarehouseCode) {
+            this.closeRepairError = 'Для возврата на склад выберите склад.';
+            this.changeDetector.markForCheck();
+            return;
+        }
         this.ticketsApi.closeRepairTicket(this.selected.id, {
             result: this.repairResult,
             workDescription: this.repairDescription,

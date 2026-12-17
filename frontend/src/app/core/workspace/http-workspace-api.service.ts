@@ -575,7 +575,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
 
-    private getTicketLookups() {
+    getTicketLookups() {
         return this.http.get<BackendTicketLookups>(`${this.baseUrl}/tickets/lookups`).pipe(
             map(lookups => {
                 for (const type of lookups.types) {

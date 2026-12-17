@@ -37,7 +37,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
             @else if (!portalTypes.length) { <p class="feedback error wide">Нет доступных типов заявок.</p> }
             <label>Тип заявки<select name="ticketType" required [(ngModel)]="typeId" (ngModelChange)="loadForm($event)"><option value="">Выберите тип заявки</option>@for (type of portalTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
             @if (formLoading) { <p class="empty wide">Загружаем схему формы...</p> }
-            @else if (selectedForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="priority" [requesterAssetSelection]="selectedRepairType" (validityChange)="dynamicFormValid = $event" /> }
+            @else if (selectedForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="priority" [requesterAssetSelection]="true" (validityChange)="dynamicFormValid = $event" /> }
             <footer class="form-footer"><button class="primary" type="submit" [disabled]="isSubmitting || formLoading || !selectedForm || !dynamicFormValid">Отправить заявку</button><button class="quiet" type="button" (click)="view = 'list'">Отмена</button></footer>
           </form>
         </section>
