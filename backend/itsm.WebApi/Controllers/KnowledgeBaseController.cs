@@ -61,6 +61,77 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         return Ok(uniqueArticles);
     }
 
+    [HttpGet("categories")]
+    [EndpointSummary("Получить разделы базы знаний")]
+    public async Task<ActionResult<IReadOnlyList<KnowledgeBaseCategoryDto>>> GetCategories(CancellationToken ct)
+    {
+        var tenantId = db.GetCurrentTenantId();
+        var categories = await db.KnowledgeBaseCategories
+            .OrderBy(item => item.Name)
+            .Select(item => new KnowledgeBaseCategoryDto(item.Id, item.Name))
+            .ToListAsync(ct);
+
+        var articleCategories = await db.KnowledgeBaseArticles
+            .Where(item => item.Category != null && item.Category != "")
+            .Select(item => item.Category)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var names = new HashSet<string>(categories.Select(item => item.Name), StringComparer.OrdinalIgnoreCase);
+        foreach (var name in new[] { "Инструкции по системе", "Регламенты ТП", "Оборудование" })
+            names.Add(name);
+        foreach (var name in articleCategories)
+        {
+            if (!string.IsNullOrWhiteSpace(name))
+                names.Add(name.Trim());
+        }
+
+        var result = categories
+            .Concat(names
+                .Where(name => categories.All(item => !string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
+                .Select((name, index) => new KnowledgeBaseCategoryDto(-(index + 1), name)))
+            .OrderBy(item => item.Name)
+            .ToList();
+
+        return Ok(result);
+    }
+
+    [HttpPost("categories")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
+    [EndpointSummary("Создать раздел базы знаний")]
+    public async Task<ActionResult<KnowledgeBaseCategoryDto>> CreateCategory(
+        [FromBody] KnowledgeBaseCategoryRequest request,
+        CancellationToken ct)
+    {
+        var name = request.Name?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            return BadRequest(new { message = "Название раздела обязательно" });
+        if (name.Length > 100)
+            return BadRequest(new { message = "Название раздела должно быть не длиннее 100 символов" });
+
+        var tenantId = db.GetCurrentTenantId();
+        var exists = await db.KnowledgeBaseCategories
+            .AnyAsync(item => item.TenantId == tenantId &&
+                              EF.Functions.ILike(item.Name, name), ct);
+        if (!exists)
+        {
+            exists = await db.KnowledgeBaseArticles
+                .AnyAsync(item => item.Category != null &&
+                                  EF.Functions.ILike(item.Category, name), ct);
+        }
+        if (exists)
+            return Conflict(new { message = "Раздел с таким названием уже существует" });
+
+        var category = new KnowledgeBaseCategory
+        {
+            TenantId = tenantId,
+            Name = name
+        };
+        db.KnowledgeBaseCategories.Add(category);
+        await db.SaveChangesAsync(ct);
+        return Ok(new KnowledgeBaseCategoryDto(category.Id, category.Name));
+    }
+
     [HttpGet("{id:int}")]
     [EndpointSummary("Получить статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> GetById(int id, CancellationToken ct)
@@ -70,7 +141,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("import")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxFileSizeBytes * 10 + 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes * 10 + 1024 * 1024)]
@@ -79,6 +150,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         [FromForm] IFormFile[]? files,
         [FromForm] IFormFile? file,
         [FromForm] string? category,
+        [FromForm] int? categoryId,
         CancellationToken ct)
     {
         var selectedFiles = (files is { Length: > 0 } ? files.ToList() : new List<IFormFile>());
@@ -88,6 +160,16 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
             return BadRequest(new { message = "Не выбраны файлы" });
         if (selectedFiles.Count > 10)
             return BadRequest(new { message = "Можно импортировать не более 10 файлов" });
+
+        var targetCategory = NormalizeCategory(category);
+        if (categoryId.HasValue)
+        {
+            var selectedCategory = await db.KnowledgeBaseCategories
+                .FirstOrDefaultAsync(item => item.Id == categoryId.Value, ct);
+            if (selectedCategory is null)
+                return BadRequest(new { message = "Выбранный раздел не найден" });
+            targetCategory = selectedCategory.Name;
+        }
 
         var articles = new List<KnowledgeArticle>();
         foreach (var selectedFile in selectedFiles)
@@ -118,7 +200,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
                 Content = extension == ".md" ? content : EscapeAndFormatText(content),
                 TenantId = db.GetCurrentTenantId(),
                 IsSystem = false,
-                Category = NormalizeCategory(category),
+                Category = targetCategory,
                 AuthorName = User.FindFirst("Login")?.Value ?? "Администратор",
                 IsPublished = true
             };
@@ -132,7 +214,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("{id:int}/attachments")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxFileSizeBytes + 64 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes + 64 * 1024)]
@@ -214,7 +296,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpDelete("{id:int}/attachments/{attachmentId:guid}")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [EndpointSummary("Удалить вложение статьи")]
     public async Task<IActionResult> DeleteAttachment(int id, Guid attachmentId, CancellationToken ct)
     {
@@ -230,7 +312,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [EndpointSummary("Создать статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Create(
         [FromBody] KnowledgeBaseArticleRequest request,
@@ -261,7 +343,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [EndpointSummary("Изменить статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Update(
         int id,
@@ -287,7 +369,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("{id:int}/archive")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [EndpointSummary("Архивировать статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Archive(int id, CancellationToken ct)
     {
@@ -302,7 +384,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpPost("{id:int}/restore")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [EndpointSummary("Восстановить статью базы знаний")]
     public async Task<ActionResult<KnowledgeBaseArticleDto>> Restore(int id, CancellationToken ct)
     {
@@ -317,7 +399,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     }
 
     [HttpDelete("{id:int}")]
-    [Authorize(Roles = "admin,tenant_owner")]
+    [Authorize(Roles = "admin,tenant_owner,engineer")]
     [EndpointSummary("Удалить статью базы знаний")]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
@@ -423,6 +505,10 @@ public sealed record KnowledgeBaseArticleRequest(
     bool? IsPublished,
     string? Category,
     bool IsSystemArticle = false);
+
+public sealed record KnowledgeBaseCategoryRequest(string? Name);
+
+public sealed record KnowledgeBaseCategoryDto(int Id, string Name);
 
 public sealed record KnowledgeBaseArticleDto(
     int Id,

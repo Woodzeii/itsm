@@ -28,6 +28,11 @@ interface KnowledgeImportDraft {
     fileName: string;
 }
 
+interface KnowledgeCategory {
+    id: number;
+    name: string;
+}
+
 interface KnowledgeAttachment {
     id: string;
     articleId: number;
@@ -50,8 +55,8 @@ interface KnowledgeAttachment {
         </div>
         @if (isAdmin) {
           <div class="header-actions">
-            <button class="secondary ghost" type="button" (click)="fileInput.click()"><span aria-hidden="true">⤓</span> Импорт из файла</button>
-            <input #fileInput class="file-input" type="file" accept=".md,.txt,.docx" multiple (change)="importFiles($event)" />
+            <button class="secondary ghost" type="button" (click)="openImportModal()"><span aria-hidden="true">⤓</span> Импорт из файла</button>
+            <button class="secondary ghost" type="button" (click)="openCategoryModal()">＋ Новый раздел</button>
             <button class="primary" type="button" (click)="startCreate()">＋ Новая статья</button>
           </div>
         }
@@ -59,6 +64,51 @@ interface KnowledgeAttachment {
 
       @if (error) { <p class="message error">{{ error }}</p> }
       @if (notice) { <p class="message success">{{ notice }}</p> }
+
+      @if (categoryModalOpen) {
+        <div class="kb-modal-backdrop" (click)="closeCategoryModal()">
+          <div class="kb-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+            <header><div><p class="eyebrow">База знаний</p><h2>Новый раздел</h2></div><button class="quiet" type="button" (click)="closeCategoryModal()">×</button></header>
+            <label>Название раздела *<input name="categoryName" [(ngModel)]="newCategoryName" maxlength="100" placeholder="Например: НФТ-02" /></label>
+            <footer>
+              <button class="quiet" type="button" (click)="closeCategoryModal()">Отмена</button>
+              <button class="primary" type="button" [disabled]="!newCategoryName.trim()" (click)="createCategory(false)">Создать раздел</button>
+            </footer>
+          </div>
+        </div>
+      }
+
+      @if (importModalOpen) {
+        <div class="kb-modal-backdrop" (click)="closeImportModal()">
+          <div class="kb-modal import-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+            <header><div><p class="eyebrow">Импорт документов</p><h2>Импортировать в раздел</h2></div><button class="quiet" type="button" (click)="closeImportModal()">×</button></header>
+            <label>Раздел
+              <select name="importCategory" [(ngModel)]="importCategoryName">
+                @for (category of categoryOptions; track category.id + ':' + category.name) { <option [value]="category.name">{{ category.name }}</option> }
+              </select>
+            </label>
+            <button class="inline-create" type="button" (click)="creatingCategoryInImport = !creatingCategoryInImport">＋ Создать новый раздел</button>
+            @if (creatingCategoryInImport) {
+              <div class="inline-category">
+                <input name="inlineCategoryName" [(ngModel)]="newCategoryName" maxlength="100" placeholder="Название раздела" />
+                <button class="secondary" type="button" [disabled]="!newCategoryName.trim()" (click)="createCategory(true)">Создать</button>
+              </div>
+            }
+            <label class="import-drop" (dragover)="$event.preventDefault()" (drop)="onImportDrop($event)">
+              <input type="file" accept=".md,.txt,.docx" multiple (change)="onImportFileChange($event)" />
+              <strong>Выберите файлы</strong>
+              <span>или перетащите сюда до 10 файлов (.md, .txt, .docx), максимум 10 МБ каждый</span>
+            </label>
+            @if (importFilesSelected.length) {
+              <div class="import-files">@for (file of importFilesSelected; track file.name + file.size) { <span>{{ file.name }}</span> }</div>
+            }
+            <footer>
+              <button class="quiet" type="button" (click)="closeImportModal()">Отмена</button>
+              <button class="primary" type="button" [disabled]="!importFilesSelected.length || !importCategoryName" (click)="importSelectedFiles()">Импортировать</button>
+            </footer>
+          </div>
+        </div>
+      }
 
       <div class="kb-layout">
         <aside class="panel navigation">
@@ -239,6 +289,17 @@ interface KnowledgeAttachment {
       .editor { padding: 20px 24px; } .editor label { display: grid; gap: 7px; margin-top: 14px; color: #626d7b; font-size: 10px; }
       .editor input,.editor select,.editor textarea { width: 100%; box-sizing: border-box; border: 1px solid #dde4ec; border-radius: 5px; background: #fff; color: #303947; font-size: 12px; }
       .editor input,.editor select { height: 38px; padding: 0 10px; } .editor textarea { padding: 10px; resize: vertical; } .editor-actions { margin-top: 14px; }
+      .kb-modal-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(20,29,42,.38); }
+      .kb-modal { width: min(520px, calc(100vw - 40px)); display: grid; gap: 14px; padding: 20px; border: 1px solid #dde4ec; border-radius: 9px; background: #fff; box-shadow: 0 18px 48px rgba(20,29,42,.22); }
+      .kb-modal header,.kb-modal footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .kb-modal header h2 { font-size: 17px; } .kb-modal footer { justify-content: flex-end; padding-top: 4px; }
+      .kb-modal label { display: grid; gap: 7px; color: #626d7b; font-size: 11px; }
+      .kb-modal input,.kb-modal select { height: 38px; box-sizing: border-box; border: 1px solid #dde4ec; border-radius: 5px; background: #fff; padding: 0 10px; color: #303947; font: inherit; }
+      .inline-create { justify-self: start; border: 0; background: transparent; color: #2563eb; cursor: pointer; font-size: 11px; }
+      .inline-category { display: grid; grid-template-columns: 1fr auto; gap: 8px; } .inline-category input { width: 100%; }
+      .import-drop { min-height: 150px; place-content: center; justify-items: center; border: 1px dashed #bcc8d6; border-radius: 8px; background: #f8fafc; cursor: pointer; text-align: center; }
+      .import-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; } .import-drop strong { color: #2f5f9f; } .import-drop span { color: #8792a0; font-size: 10px; }
+      .import-files { display: grid; gap: 4px; max-height: 100px; overflow: auto; color: #526070; font-size: 10px; }
       @media (max-width: 900px) { .kb-layout { grid-template-columns: 1fr; } .article-list { max-height: 280px; } .reader,.select-empty { min-height: 480px; } .metadata { flex-wrap: wrap; } }
     `]
 })
@@ -265,14 +326,22 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     editingId: number | null = null;
     draft = { title: '', category: 'Инструкции по системе', content: '' };
     attachments: KnowledgeAttachment[] = [];
+    categories: string[] = ['Все', 'Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
+    writableCategories: string[] = ['Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
+    categoryOptions: KnowledgeCategory[] = [];
+    categoryModalOpen = false;
+    importModalOpen = false;
+    newCategoryName = '';
+    importCategoryId: number | null = null;
+    importCategoryName = '';
+    importFilesSelected: File[] = [];
+    creatingCategoryInImport = false;
     private importDrafts: KnowledgeImportDraft[] = [];
-
-    readonly categories = ['Все', 'Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
-    readonly writableCategories = ['Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
 
     get isAdmin(): boolean { return this.auth.isKnowledgeBaseAdmin(); }
 
     ngOnInit(): void {
+        this.loadCategories();
         merge(
             this.reload$.pipe(map(() => this.query)),
             this.search$.pipe(debounceTime(250), distinctUntilChanged())
@@ -341,6 +410,94 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         this.error = '';
         this.cdr.markForCheck();
         this.reload$.next();
+    }
+
+    loadCategories(): void {
+        this.http.get<KnowledgeCategory[]>(`${this.baseUrl}/knowledge-base/categories`).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
+            next: categories => {
+                this.categoryOptions = categories;
+                this.categories = ['Все', ...categories.map(category => category.name)];
+                this.writableCategories = categories.map(category => category.name);
+                this.cdr.markForCheck();
+            },
+            error: () => {
+                this.categoryOptions = [
+                    { id: -1, name: 'Инструкции по системе' },
+                    { id: -2, name: 'Регламенты ТП' },
+                    { id: -3, name: 'Оборудование' }
+                ];
+                this.categories = ['Все', ...this.categoryOptions.map(category => category.name)];
+                this.writableCategories = this.categoryOptions.map(category => category.name);
+            }
+        });
+    }
+
+    openCategoryModal(): void {
+        this.newCategoryName = '';
+        this.categoryModalOpen = true;
+    }
+
+    closeCategoryModal(): void {
+        this.categoryModalOpen = false;
+        this.newCategoryName = '';
+    }
+
+    openImportModal(): void {
+        this.importFilesSelected = [];
+        this.creatingCategoryInImport = false;
+        this.newCategoryName = '';
+        this.importCategoryName = this.selectedCategory !== 'Все'
+            ? this.selectedCategory
+            : (this.categoryOptions[0]?.name ?? 'Инструкции по системе');
+        this.importModalOpen = true;
+    }
+
+    closeImportModal(): void {
+        this.importModalOpen = false;
+        this.importFilesSelected = [];
+        this.creatingCategoryInImport = false;
+        this.newCategoryName = '';
+    }
+
+    createCategory(selectAfterCreation: boolean): void {
+        const name = this.newCategoryName.trim();
+        if (!name) {
+            this.error = 'Название раздела обязательно';
+            return;
+        }
+        if (this.categoryOptions.some(category => category.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+            this.error = 'Раздел с таким названием уже существует';
+            return;
+        }
+
+        this.http.post<KnowledgeCategory>(`${this.baseUrl}/knowledge-base/categories`, { name }).pipe(
+            takeUntil(this.destroy$)
+        ).subscribe({
+            next: category => {
+                this.categoryOptions = [...this.categoryOptions, category]
+                    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+                this.categories = ['Все', ...this.categoryOptions.map(item => item.name)];
+                this.writableCategories = this.categoryOptions.map(item => item.name);
+                this.notice = `Раздел «${category.name}» создан`;
+                this.error = '';
+                this.newCategoryName = '';
+                if (selectAfterCreation) {
+                    this.importCategoryName = category.name;
+                    this.creatingCategoryInImport = false;
+                } else {
+                    this.selectedCategory = category.name;
+                    this.categoryModalOpen = false;
+                    this.loadArticles();
+                }
+                this.cdr.markForCheck();
+            },
+            error: response => {
+                this.error = response.error?.message || 'Не удалось создать раздел';
+                this.cdr.markForCheck();
+            }
+        });
     }
 
     private applyArticles(articles: KnowledgeArticle[]): void {
@@ -530,11 +687,18 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         });
     }
 
-    importFiles(event: Event): void {
+    onImportFileChange(event: Event): void {
         const input = event.target as HTMLInputElement;
-        const files = Array.from(input.files ?? []);
+        this.setImportFiles(Array.from(input.files ?? []));
         input.value = '';
-        if (!files.length) return;
+    }
+
+    onImportDrop(event: DragEvent): void {
+        event.preventDefault();
+        this.setImportFiles(Array.from(event.dataTransfer?.files ?? []));
+    }
+
+    private setImportFiles(files: File[]): void {
         if (files.length > 10) {
             this.error = 'Можно импортировать не более 10 файлов';
             return;
@@ -543,16 +707,30 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
             this.error = 'Каждый файл должен быть меньше или равен 10 МБ';
             return;
         }
+        if (files.some(file => !['.md', '.txt', '.docx'].includes(file.name.toLocaleLowerCase().slice(file.name.lastIndexOf('.'))))) {
+            this.error = 'Поддерживаются только файлы .md, .txt и .docx';
+            return;
+        }
+        this.error = '';
+        this.importFilesSelected = files;
+        this.cdr.markForCheck();
+    }
+
+    importSelectedFiles(): void {
+        if (!this.importFilesSelected.length || !this.importCategoryName) return;
 
         const form = new FormData();
-        for (const file of files) form.append('files', file, file.name);
-        form.append('category', 'Инструкции по системе');
+        for (const file of this.importFilesSelected) form.append('files', file, file.name);
+        form.append('category', this.importCategoryName);
 
         this.http.post<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base/import`, form).pipe(
             takeUntil(this.destroy$)
         ).subscribe({
             next: imported => {
                 this.error = '';
+                this.importModalOpen = false;
+                this.importFilesSelected = [];
+                this.selectedCategory = this.importCategoryName;
                 const first = imported[0] ?? null;
                 this.selectedArticleId = first?.id ?? null;
                 this.selected = first;

@@ -296,7 +296,7 @@ export class AuthService {
 
     isKnowledgeBaseAdmin(): boolean {
         const role = this.getRole();
-        return role === 'admin' || role === 'tenant_owner';
+        return role === 'admin' || role === 'tenant_owner' || role === 'engineer';
     }
 
     isPortalUser(): boolean {

@@ -1262,11 +1262,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.HasIndex("CreatedByUserId")
                         .HasDatabaseName("ix_knowledge_base_articles_created_by_user_id");
 
-                    b.HasIndex("TenantId")
-                        .HasDatabaseName("ix_knowledge_base_articles_tenant_id");
-
                     b.HasIndex("ServiceId")
                         .HasDatabaseName("ix_knowledge_base_articles_service_id");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_knowledge_base_articles_tenant_id");
 
                     b.ToTable("knowledge_base_articles", "public");
                 });
@@ -1324,6 +1324,44 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_knowledge_base_article_attachments_uploaded_by_id");
 
                     b.ToTable("knowledge_base_article_attachments", "public");
+                });
+
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_knowledge_base_categories");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_knowledge_base_categories_tenant_id");
+
+                    b.HasIndex("TenantId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_knowledge_base_categories_tenant_id_name");
+
+                    b.ToTable("knowledge_base_categories", "public");
                 });
 
             modelBuilder.Entity("itsm.Domain.Entities.LoginAudit", b =>
@@ -2874,6 +2912,14 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_two_factor_enabled");
 
+                    b.Property<DateTimeOffset?>("LockedUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("locked_until");
+
+                    b.Property<int?>("ManagerId")
+                        .HasColumnType("integer")
+                        .HasColumnName("manager_id");
+
                     b.Property<bool>("MustChangePassword")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -2885,14 +2931,6 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("must_configure_two_factor");
-
-                    b.Property<DateTimeOffset?>("LockedUntil")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("locked_until");
-
-                    b.Property<int?>("ManagerId")
-                        .HasColumnType("integer")
-                        .HasColumnName("manager_id");
 
                     b.Property<string>("ObjectSid")
                         .HasColumnType("text")
