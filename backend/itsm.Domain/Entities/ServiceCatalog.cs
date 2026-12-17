@@ -13,5 +13,5 @@ public class ServiceCatalog : IMultiTenant
     public ICollection<ServiceCatalog> Children { get; set; } = new List<ServiceCatalog>();
     public ICollection<FormTemplate> FormTemplates { get; set; } = new List<FormTemplate>();
     public ICollection<Ticket> Tickets { get; set; } = new List<Ticket>();
-    public ICollection<KnowledgeBaseArticle> KnowledgeBaseArticles { get; set; } = new List<KnowledgeBaseArticle>();
+    public ICollection<KnowledgeArticle> KnowledgeBaseArticles { get; set; } = new List<KnowledgeArticle>();
 }

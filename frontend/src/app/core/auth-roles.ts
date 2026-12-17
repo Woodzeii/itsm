@@ -151,6 +151,7 @@ export const SystemRoles = {
   TENANT_OWNER: 'tenant_owner',
   TENANT_ADMIN: 'tenant_admin',
   AGENT: 'agent',
+  ENGINEER: 'engineer',
   MANAGER: 'manager',
   PORTAL_USER: 'portal_user'
 } as const;
@@ -166,7 +167,9 @@ export const RolePermissions = {
     'manage_roles',
     'manage_tenants',
     'view_audit_log',
-    'manage_system_settings'
+    'manage_system_settings',
+    'view_knowledge_base',
+    'manage_knowledge_base'
   ],
   [SystemRoles.TENANT_OWNER]: [
     'view_dashboard',
@@ -183,6 +186,11 @@ export const RolePermissions = {
     'view_audit_log'
   ],
   [SystemRoles.AGENT]: [
+    'view_dashboard',
+    'manage_tickets',
+    'view_knowledge_base'
+  ],
+  [SystemRoles.ENGINEER]: [
     'view_dashboard',
     'manage_tickets',
     'view_knowledge_base'
