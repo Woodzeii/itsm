@@ -44,12 +44,12 @@ interface KnowledgeAttachment {
     <section class="page">
       <header class="heading">
         <div>
-          <p class="eyebrow">Рабочее пространство</p>
+          <p class="eyebrow">Рабочее пространство / База знаний</p>
           <h1>База знаний</h1>
         </div>
         @if (isAdmin) {
           <div class="header-actions">
-            <button class="secondary" type="button" (click)="fileInput.click()">Импорт из файла</button>
+            <button class="secondary ghost" type="button" (click)="fileInput.click()"><span aria-hidden="true">⤓</span> Импорт из файла</button>
             <input #fileInput class="file-input" type="file" accept=".md,.txt,.docx" multiple (change)="importFiles($event)" />
             <button class="primary" type="button" (click)="startCreate()">＋ Новая статья</button>
           </div>
@@ -78,13 +78,11 @@ interface KnowledgeAttachment {
           <div class="article-list">
             @for (article of filteredArticles; track article.id) {
               <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" (click)="selectArticle(article)">
-                <span class="article-mark" [class.system]="article.isSystemArticle" aria-hidden="true">{{ article.isSystemArticle ? 'S' : 'A' }}</span>
                 <span class="article-name">
                   <strong>{{ article.title }}</strong>
-                  <small>{{ article.category || 'Без категории' }}</small>
-                </span>
-                <span class="badge" [class.system-badge]="article.isSystemArticle">
-                  {{ article.isSystemArticle ? 'Системная' : 'Администратор' }}
+                  @if (selectedCategory === 'Все') {
+                    <small>{{ article.category || 'Без категории' }}</small>
+                  }
                 </span>
               </button>
             }
@@ -125,12 +123,11 @@ interface KnowledgeAttachment {
             <article>
               <header class="article-head">
                 <div>
-                  <p class="eyebrow">{{ selected.category || 'Без категории' }}</p>
                   <h2>{{ selected.title }}</h2>
                 </div>
                 @if (isAdmin) {
                   <div class="article-actions">
-                    <button class="secondary" type="button" (click)="startEdit(selected)">Редактировать</button>
+                    <button class="secondary ghost" type="button" (click)="startEdit(selected)"><span aria-hidden="true">✎</span> Редактировать</button>
                     @if (!selected.isSystemArticle) {
                       <button class="danger" type="button" (click)="deleteArticle(selected)">Удалить</button>
                     }
@@ -138,19 +135,21 @@ interface KnowledgeAttachment {
                 }
               </header>
 
-              <dl class="metadata">
-                <div><dt>Категория</dt><dd>{{ selected.category || 'Без категории' }}</dd></div>
-                <div><dt>Обновлено</dt><dd>{{ formatDate(selected.updatedAt) }}</dd></div>
-                <div><dt>Автор</dt><dd>{{ selected.authorName || (selected.isSystemArticle ? 'Система' : 'Администратор') }}</dd></div>
-              </dl>
+              <p class="metadata">
+                Категория: {{ selected.category || 'Без категории' }}
+                <span aria-hidden="true">•</span>
+                Обновлено: {{ formatDate(selected.updatedAt) }}
+                <span aria-hidden="true">•</span>
+                Автор: {{ selected.authorName || (selected.isSystemArticle ? 'Система' : 'Администратор') }}
+              </p>
 
               <div class="article-content" [innerHTML]="renderContent(selected.content)"></div>
 
               <section class="attachments">
                 <div class="attachments-head">
-                  <h3>Прикрепленные файлы</h3>
+                  <h3>Прикреплённые файлы ({{ attachments.length }})</h3>
                   @if (isAdmin) {
-                    <label class="attach-button">Прикрепить файл
+                    <label class="attach-button"><span aria-hidden="true">＋</span> Прикрепить файл
                       <input type="file" accept=".pdf,.docx,.xlsx" (change)="uploadAttachment($event)" />
                     </label>
                   }
@@ -161,7 +160,7 @@ interface KnowledgeAttachment {
                     @if (isAdmin) { <button type="button" class="attachment-delete" (click)="deleteAttachment(attachment)">Удалить</button> }
                   </div>
                 }
-                @if (!attachments.length) { <p class="empty">К этой статье файлы не прикреплены</p> }
+                @if (!attachments.length) { <p class="attachments-empty">Файлы не прикреплены</p> }
               </section>
             </article>
           } @else {
@@ -186,6 +185,7 @@ interface KnowledgeAttachment {
       button,input,select,textarea { font: inherit; }
       .primary,.secondary,.danger,.quiet { min-height: 36px; padding: 0 12px; border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: 650; }
       .primary { border: 0; background: #2563eb; color: #fff; } .secondary { border: 1px solid #dce3eb; background: #fff; color: #465264; }
+      .secondary.ghost { border-color: transparent; background: transparent; color: #526070; } .secondary.ghost:hover { background: #f3f5f8; }
       .danger { border: 1px solid #f1d2d2; background: #fff5f5; color: #b83d3d; } .quiet { border: 0; background: #f2f4f7; color: #526070; }
       .message { margin: 0 0 12px; padding: 9px 12px; border-radius: 5px; font-size: 11px; } .error { background: #fff1f1; color: #b73a3a; } .success { background: #eef8f2; color: #287253; }
       .panel { min-width: 0; border: 1px solid #e2e7ed; border-radius: 8px; background: #fff; }
@@ -193,28 +193,29 @@ interface KnowledgeAttachment {
       .navigation { overflow: hidden; }
       .search { height: 58px; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #edf0f4; color: #8792a0; }
       .search input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #dde4ec; border-radius: 5px; font-size: 11px; }
-      .categories { display: grid; gap: 2px; padding: 8px; border-bottom: 1px solid #edf0f4; }
-      .categories button { height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 9px; border: 0; border-radius: 5px; background: #fff; color: #5d6877; text-align: left; cursor: pointer; font-size: 10px; }
-      .categories button.active { background: #edf4ff; color: #255eb3; font-weight: 700; } .categories button span { color: #98a2af; }
+      .categories { display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 12px; border-bottom: 1px solid #edf0f4; }
+      .categories button { min-height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; background: #f6f7f9; color: #5d6877; cursor: pointer; font-size: 10px; }
+      .categories button.active { border-bottom: 2px solid #3478d4; border-radius: 999px 999px 4px 4px; background: #f8fafc; color: #255eb3; font-weight: 700; } .categories button span { color: #98a2af; }
       .article-list { max-height: 64vh; overflow: auto; }
-      .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 0; border-bottom: 1px solid #f0f2f5; background: #fff; text-align: left; cursor: pointer; }
+      .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; padding: 10px 12px; border: 0; border-bottom: 1px solid #f0f2f5; background: #fff; text-align: left; cursor: pointer; }
       .article-row:hover,.article-row.selected { background: #f5f8fc; } .article-row.selected { box-shadow: inset 3px 0 #3478d4; }
-      .article-mark { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 6px; background: #edf4ff; color: #2864bf; font-weight: 700; } .article-mark.system { background: #eff7f1; color: #307653; }
-      .article-name { min-width: 0; flex: 1; } .article-name strong,.article-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .article-name strong { color: #394352; font-size: 10px; } .article-name small { margin-top: 4px; color: #929baa; font-size: 9px; }
-      .badge { flex: 0 0 auto; padding: 4px 6px; border-radius: 4px; background: #f1f3f6; color: #778291; font-size: 8px; } .system-badge { background: #edf7ef; color: #2f7652; }
+      .article-name { width: 100%; min-width: 0; } .article-name strong,.article-name small { display: block; }
+      .article-name strong { color: #394352; font-size: 11px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .article-name small { margin-top: 4px; color: #929baa; font-size: 9px; }
       .reader { min-height: 620px; } .reader article { padding: 20px 24px 28px; }
       .article-head,.editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #edf0f4; }
-      .metadata { display: flex; gap: 28px; margin: 14px 0 22px; } .metadata div { display: grid; gap: 3px; } .metadata dt { color: #929baa; font-size: 9px; } .metadata dd { margin: 0; color: #4d5968; font-size: 10px; }
-      .article-content { min-height: 260px; color: #394352; font-size: 13px; line-height: 1.65; } .article-content h2 { margin: 16px 0 8px; } .article-content h3 { margin: 14px 0 6px; }
+      .metadata { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 18px; color: #64748b; font-size: 10px; line-height: 1.5; }
+      .article-content { color: #394352; font-size: 13px; line-height: 1.65; } .article-content h2 { margin: 16px 0 8px; } .article-content h3 { margin: 14px 0 6px; }
       .article-content p { margin: 8px 0; } .article-content ul,.article-content ol { padding-left: 22px; } .article-content strong { color: #252c36; }
-      .attachments { margin-top: 20px; padding-top: 14px; border-top: 1px solid #edf0f4; } .attachments h3 { margin: 0 0 8px; font-size: 12px; }
+      .attachments { margin-top: 18px; padding-top: 10px; border-top: 1px solid #edf0f4; } .attachments h3 { margin: 0; font-size: 12px; }
       .attachments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .attach-button { position: relative; min-height: 30px; display: inline-flex; align-items: center; padding: 0 9px; border: 1px solid #dce3eb; border-radius: 5px; color: #465264; cursor: pointer; font-size: 10px; }
+      .attach-button { position: relative; min-height: 30px; display: inline-flex; align-items: center; gap: 4px; padding: 0 9px; border: 1px solid transparent; border-radius: 5px; color: #526070; cursor: pointer; font-size: 10px; }
+      .attach-button:hover { background: #f3f5f8; }
       .attach-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
       .attachment-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f0f2f5; }
       .attachment-row button { border: 0; background: transparent; color: #2864bf; cursor: pointer; font-size: 10px; }
       .attachment-row .attachment-delete { color: #b83d3d; }
+      .attachments-empty { margin: 8px 0 0; color: #929baa; font-size: 10px; }
       .empty { margin: 18px 12px; color: #929baa; font-size: 10px; text-align: center; }
       .select-empty { min-height: 620px; display: grid; place-content: center; justify-items: center; text-align: center; } .select-empty span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: #eef4ff; color: #3475d1; font-weight: 700; }
       .select-empty h2 { margin: 14px 0 5px; font-size: 15px; } .select-empty p { margin: 0; color: #929baa; font-size: 10px; }
