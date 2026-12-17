@@ -392,16 +392,12 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         for (const file of files) form.append('files', file, file.name);
         form.append('category', 'Инструкции по системе');
 
-        this.http.post<KnowledgeImportDraft[]>(`${this.baseUrl}/knowledge-base/import`, form).subscribe({
-            next: drafts => {
+        this.http.post<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base/import`, form).subscribe({
+            next: imported => {
                 this.error = '';
-                this.importDrafts = drafts.slice(1);
-                const first = drafts[0];
-                if (!first) return;
-                this.editingId = null;
-                this.draft = { title: first.title, category: first.category, content: first.content };
-                this.editorOpen = true;
-                this.notice = `Импортировано черновиков: ${drafts.length}. Проверьте файл «${first.fileName}» и сохраните статью.`;
+                this.loadArticles();
+                this.selected = imported[0] ?? null;
+                this.notice = `Импортировано статей: ${imported.length}`;
             },
             error: (response) => {
                 this.error = response.error?.message || 'Не удалось импортировать файлы';

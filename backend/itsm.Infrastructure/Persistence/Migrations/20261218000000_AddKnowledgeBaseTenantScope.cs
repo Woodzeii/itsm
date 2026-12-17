@@ -92,6 +92,12 @@ namespace itsm.Infrastructure.Persistence.Migrations
                 maxLength: 200,
                 nullable: false,
                 defaultValue: "Система");
+            migrationBuilder.AddColumn<int>(
+                name: "created_by_user_id",
+                schema: "public",
+                table: "knowledge_base_articles",
+                type: "integer",
+                nullable: true);
 
             migrationBuilder.Sql(
                 """
@@ -124,6 +130,20 @@ namespace itsm.Infrastructure.Persistence.Migrations
                 schema: "public",
                 table: "knowledge_base_articles",
                 column: "tenant_id");
+            migrationBuilder.CreateIndex(
+                name: "ix_knowledge_base_articles_created_by_user_id",
+                schema: "public",
+                table: "knowledge_base_articles",
+                column: "created_by_user_id");
+            migrationBuilder.AddForeignKey(
+                name: "fk_knowledge_base_articles_users_created_by_user_id",
+                schema: "public",
+                table: "knowledge_base_articles",
+                column: "created_by_user_id",
+                principalSchema: "public",
+                principalTable: "users",
+                principalColumn: "id",
+                onDelete: ReferentialAction.Restrict);
         }
 
         /// <inheritdoc />
@@ -135,6 +155,20 @@ namespace itsm.Infrastructure.Persistence.Migrations
 
             migrationBuilder.DropIndex(
                 name: "ix_knowledge_base_articles_tenant_id",
+                schema: "public",
+                table: "knowledge_base_articles");
+
+            migrationBuilder.DropForeignKey(
+                name: "fk_knowledge_base_articles_users_created_by_user_id",
+                schema: "public",
+                table: "knowledge_base_articles");
+            migrationBuilder.DropIndex(
+                name: "ix_knowledge_base_articles_created_by_user_id",
+                schema: "public",
+                table: "knowledge_base_articles");
+
+            migrationBuilder.DropColumn(
+                name: "created_by_user_id",
                 schema: "public",
                 table: "knowledge_base_articles");
 

@@ -1201,7 +1201,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.ToTable("form_templates", "public");
                 });
 
-            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseArticle", b =>
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeArticle", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -1215,13 +1215,17 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("content");
 
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("created_by_user_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
-                    b.Property<bool>("IsSystemArticle")
+                    b.Property<bool>("IsSystem")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
@@ -3304,7 +3308,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.Navigation("TicketType");
                 });
 
-            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeBaseArticle", b =>
+            modelBuilder.Entity("itsm.Domain.Entities.KnowledgeArticle", b =>
                 {
                     b.HasOne("itsm.Domain.Entities.ServiceCatalog", "Service")
                         .WithMany("KnowledgeBaseArticles")

@@ -11,6 +11,6 @@ public class KnowledgeBaseArticleAttachment
     public long SizeBytes { get; set; }
     public DateTimeOffset UploadedAt { get; set; } = DateTimeOffset.UtcNow;
 
-    public KnowledgeBaseArticle Article { get; set; } = null!;
+    public KnowledgeArticle Article { get; set; } = null!;
     public User UploadedBy { get; set; } = null!;
 }

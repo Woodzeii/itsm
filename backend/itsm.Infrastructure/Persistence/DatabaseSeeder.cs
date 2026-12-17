@@ -57,16 +57,16 @@ public class DatabaseSeeder : IDatabaseSeeder
         foreach (var seed in articles)
         {
             var exists = await _db.KnowledgeBaseArticles.IgnoreQueryFilters()
-                .AnyAsync(article => article.IsSystemArticle && article.Title == seed.Title, ct);
+                .AnyAsync(article => article.IsSystem && article.Title == seed.Title, ct);
             if (exists)
                 continue;
 
-            _db.KnowledgeBaseArticles.Add(new KnowledgeBaseArticle
+            _db.KnowledgeBaseArticles.Add(new KnowledgeArticle
             {
                 Title = seed.Title,
                 Content = seed.Content,
                 TenantId = 0,
-                IsSystemArticle = true,
+                IsSystem = true,
                 IsPublished = true
             });
         }

@@ -21,6 +21,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     [EndpointSummary("Получить список статей базы знаний")]
     public async Task<ActionResult<IReadOnlyList<KnowledgeBaseArticleDto>>> GetAll(
         [FromQuery] string? search,
+        [FromQuery] string? category,
         [FromQuery] bool includeArchived = false,
         CancellationToken ct = default)
     {
@@ -28,6 +29,9 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
 
         if (!includeArchived)
             query = query.Where(article => article.IsPublished == true);
+
+        if (!string.IsNullOrWhiteSpace(category) && category != "Все")
+            query = query.Where(article => article.Category == category.Trim());
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -58,8 +62,8 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxFileSizeBytes * 10 + 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSizeBytes * 10 + 1024 * 1024)]
-    [EndpointSummary("Импортировать файлы в черновики статей")]
-    public async Task<ActionResult<IReadOnlyList<KnowledgeBaseImportDraft>>> Import(
+    [EndpointSummary("Импортировать файлы как статьи")]
+    public async Task<ActionResult<IReadOnlyList<KnowledgeBaseArticleDto>>> Import(
         [FromForm] IFormFile[] files,
         [FromForm] string? category,
         CancellationToken ct)
@@ -69,7 +73,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         if (files.Length > 10)
             return BadRequest(new { message = "Можно импортировать не более 10 файлов" });
 
-        var drafts = new List<KnowledgeBaseImportDraft>();
+        var articles = new List<KnowledgeArticle>();
         foreach (var file in files)
         {
             if (file.Length <= 0 || file.Length > MaxFileSizeBytes)
@@ -87,14 +91,23 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
                 content = await ReadTextAsync(stream, ct);
 
             var title = Path.GetFileNameWithoutExtension(file.FileName).Trim();
-            drafts.Add(new KnowledgeBaseImportDraft(
-                string.IsNullOrWhiteSpace(title) ? "Импортированная статья" : title,
-                extension == ".md" ? content : EscapeAndFormatText(content),
-                NormalizeCategory(category),
-                file.FileName));
+            var article = new KnowledgeArticle
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? "Импортированная статья" : title,
+                Content = extension == ".md" ? content : EscapeAndFormatText(content),
+                TenantId = db.GetCurrentTenantId(),
+                IsSystem = false,
+                Category = NormalizeCategory(category),
+                AuthorName = User.FindFirst("Login")?.Value ?? "Администратор",
+                IsPublished = true
+            };
+            if (TryGetUserId(out var creatorId))
+                article.CreatedByUserId = creatorId;
+            articles.Add(article);
         }
-
-        return Ok(drafts);
+        db.KnowledgeBaseArticles.AddRange(articles);
+        await db.SaveChangesAsync(ct);
+        return Ok(articles.Select(KnowledgeBaseArticleDto.FromEntity).ToList());
     }
 
     [HttpPost("{id:int}/attachments")]
@@ -205,17 +218,19 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         if (string.IsNullOrWhiteSpace(request.Title))
             return BadRequest(new { message = "Название статьи обязательно" });
 
-        var article = new KnowledgeBaseArticle
+        var article = new KnowledgeArticle
         {
             Title = request.Title.Trim(),
             Content = request.Content ?? string.Empty,
             ServiceId = request.ServiceId,
             IsPublished = request.IsPublished,
             TenantId = request.IsSystemArticle ? 0 : db.GetCurrentTenantId(),
-            IsSystemArticle = request.IsSystemArticle,
+            IsSystem = request.IsSystemArticle,
             Category = NormalizeCategory(request.Category),
             AuthorName = request.IsSystemArticle ? "Система" : (User.FindFirst("Login")?.Value ?? "Администратор")
         };
+        if (TryGetUserId(out var creatorId))
+            article.CreatedByUserId = creatorId;
 
         db.KnowledgeBaseArticles.Add(article);
         await db.SaveChangesAsync(ct);
@@ -236,7 +251,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
         if (article is null)
             return NotFound();
-        if (article.IsSystemArticle && !User.IsInRole("admin"))
+        if (article.IsSystem && !User.IsInRole("admin"))
             return Forbid();
 
         article.Title = request.Title.Trim();
@@ -288,7 +303,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         var article = await db.KnowledgeBaseArticles.FirstOrDefaultAsync(item => item.Id == id, ct);
         if (article is null)
             return NotFound();
-        if (article.IsSystemArticle)
+        if (article.IsSystem)
             return Conflict(new { message = "Встроенную статью нельзя удалить. Её можно скрыть." });
 
         db.KnowledgeBaseArticles.Remove(article);
@@ -363,21 +378,25 @@ public sealed record KnowledgeBaseArticleDto(
     int? ServiceId,
     int TenantId,
     bool IsSystemArticle,
+    bool IsSystem,
     string Category,
     string AuthorName,
+    int? CreatedByUserId,
     bool? IsPublished,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
 {
-    public static KnowledgeBaseArticleDto FromEntity(KnowledgeBaseArticle article) => new(
+    public static KnowledgeBaseArticleDto FromEntity(KnowledgeArticle article) => new(
         article.Id,
         article.Title,
         article.Content,
         article.ServiceId,
         article.TenantId,
-        article.IsSystemArticle,
+        article.IsSystem,
+        article.IsSystem,
         article.Category,
         article.AuthorName,
+        article.CreatedByUserId,
         article.IsPublished,
         article.CreatedAt,
         article.UpdatedAt);
