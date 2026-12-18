@@ -1111,7 +1111,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         var escalationRule = await db.EscalationRules
             .FirstOrDefaultAsync(rule => rule.TicketTypeId == ticket.TypeId, ct);
-        if (escalationRule is not null && (!escalationRule.IsActive || !escalationRule.OnManual))
+        if (escalationRule is null)
+            throw new InvalidOperationException("Конфигурационная ошибка эскалации: для типа заявки не настроено правило и не выбран руководитель поддержки.");
+        if (!escalationRule.IsActive || !escalationRule.OnManual)
             throw new UnauthorizedAccessException("Ручная эскалация отключена для этого типа заявки.");
 
         var escalation = await CreateEscalationAsync(ticket, "OnManual", actorId, ct);
@@ -1137,13 +1139,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 && db.EscalationRules.Any(rule =>
                     rule.TicketTypeId == ticket.TypeId
                     && rule.IsActive
-                    && rule.OnSlaBreach
-                    && rule.ManagerUserId != null
-                    && db.Users.Any(manager =>
-                        manager.Id == rule.ManagerUserId
-                        && manager.IsActive
-                        && manager.RoleMappings.Any(mapping =>
-                            mapping.Role.Code == "agent" || mapping.Role.Code == "manager"))))
+                    && rule.OnSlaBreach))
             .OrderBy(ticket => ticket.Id)
             .Take(100)
             .ToListAsync(ct);
@@ -1204,60 +1200,44 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         var fromCriticalityId = ticket.CriticalityLevelId;
         var toCriticalityId = nextCriticality?.Id ?? fromCriticalityId;
-        var notifiedUserIds = new List<int>();
-        if (reason == "OnSlaBreach:resolution")
+        var escalationRule = await db.EscalationRules
+            .FirstOrDefaultAsync(rule => rule.TicketTypeId == ticket.TypeId, ct);
+        var isAutomatic = reason == "OnSlaBreach:resolution";
+        var isManual = reason == "OnManual";
+        if (!isAutomatic && !isManual)
+            throw new InvalidOperationException($"Неизвестный сценарий эскалации: '{reason}'.");
+        if (escalationRule is null
+            || !escalationRule.IsActive
+            || (isAutomatic ? !escalationRule.OnSlaBreach : !escalationRule.OnManual))
         {
-            var escalationRule = await db.EscalationRules
-                .FirstOrDefaultAsync(rule => rule.TicketTypeId == ticket.TypeId, ct);
-            var managerUserId = escalationRule?.ManagerUserId;
-            if (escalationRule is null || !escalationRule.IsActive || !escalationRule.OnSlaBreach || managerUserId is null)
-                throw new InvalidOperationException("Для автоматической эскалации не выбран активный руководитель.");
-
-            var isEligibleManager = await db.Users.AnyAsync(user =>
-                user.Id == managerUserId
-                && user.IsActive
-                && user.RoleMappings.Any(mapping =>
-                    mapping.Role.Code == "agent" || mapping.Role.Code == "manager"), ct);
-            if (!isEligibleManager)
-                throw new InvalidOperationException("Выбранный руководитель больше не является активным инженером или менеджером.");
-
-            notifiedUserIds.Add(managerUserId.Value);
-            if (toCriticalityId == fromCriticalityId)
-            {
-                var administrators = await db.UserRoleMappings
-                    .Where(mapping =>
-                        (mapping.Role.Code == "admin"
-                            || mapping.Role.Code == "tenant_admin"
-                            || mapping.Role.Code == "tenant_owner")
-                        && mapping.User.IsActive)
-                    .Select(mapping => mapping.UserId)
-                    .Distinct()
-                    .ToListAsync(ct);
-                notifiedUserIds.AddRange(administrators);
-            }
+            throw new InvalidOperationException("Для типа заявки не настроено активное правило эскалации.");
         }
-        else
+
+        if (escalationRule.ManagerUserId is not int supportHeadId)
+            throw new InvalidOperationException("Конфигурационная ошибка эскалации: для типа заявки не выбран руководитель поддержки.");
+
+        var isValidSupportHead = await db.Users.AnyAsync(user =>
+            user.Id == supportHeadId
+            && user.TenantId == ticket.TenantId
+            && user.IsActive
+            && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"), ct);
+        if (!isValidSupportHead)
+            throw new InvalidOperationException("Конфигурационная ошибка эскалации: выбранный руководитель поддержки должен быть активным инженером ТП в этом тенанте.");
+
+        var notifiedUserIds = new List<int> { supportHeadId };
+        if (toCriticalityId == fromCriticalityId)
         {
-            var headSetting = await db.ServiceDeskHeadSettings
-                .Include(setting => setting.User)
-                .FirstOrDefaultAsync(setting => setting.Id == 1, ct);
-            if (headSetting is null || !headSetting.User.IsActive)
-                throw new InvalidOperationException("Не настроен активный руководитель службы поддержки.");
-
-            var isHeadAnAgent = await db.UserRoleMappings
-                .AnyAsync(mapping => mapping.UserId == headSetting.UserId && mapping.Role.Code == "agent", ct);
-            if (!isHeadAnAgent)
-                throw new InvalidOperationException("Руководитель службы поддержки больше не является инженером.");
-
-            notifiedUserIds = await db.UserRoleMappings
-                .Where(mapping => (mapping.Role.Code == "admin" || mapping.Role.Code == "tenant_owner")
-                                  && mapping.User.IsActive)
+            var administrators = await db.UserRoleMappings
+                .Where(mapping =>
+                    (mapping.Role.Code == "admin"
+                        || mapping.Role.Code == "tenant_admin"
+                        || mapping.Role.Code == "tenant_owner")
+                    && mapping.User.TenantId == ticket.TenantId
+                    && mapping.User.IsActive)
                 .Select(mapping => mapping.UserId)
                 .Distinct()
-                .OrderBy(userId => userId)
                 .ToListAsync(ct);
-            if (!notifiedUserIds.Contains(headSetting.UserId))
-                notifiedUserIds.Add(headSetting.UserId);
+            notifiedUserIds.AddRange(administrators);
         }
 
         notifiedUserIds = notifiedUserIds.Distinct().OrderBy(userId => userId).ToList();
@@ -1849,11 +1829,11 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (request.ManagerUserId is int managerUserId
             && !await db.Users.AnyAsync(user =>
                 user.Id == managerUserId
+                && user.TenantId == db.GetCurrentTenantId()
                 && user.IsActive
-                && user.RoleMappings.Any(mapping =>
-                    mapping.Role.Code == "agent" || mapping.Role.Code == "manager"), ct))
+                && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"), ct))
         {
-            throw new ArgumentException("Выбранный руководитель должен быть активным инженером технической поддержки или менеджером.");
+            throw new ArgumentException("Выбранный руководитель должен быть активным инженером ТП этого тенанта.");
         }
 
         var rule = await db.EscalationRules
@@ -1883,8 +1863,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var users = await db.Users
             .AsNoTracking()
             .Where(user => user.IsActive
-                && user.RoleMappings.Any(mapping =>
-                    mapping.Role.Code == "agent" || mapping.Role.Code == "manager"))
+                && user.TenantId == db.GetCurrentTenantId()
+                && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"))
             .OrderBy(user => user.FullName)
             .Select(user => new
             {
