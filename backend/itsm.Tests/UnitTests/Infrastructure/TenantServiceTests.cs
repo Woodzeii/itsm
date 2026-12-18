@@ -58,6 +58,45 @@ public class TenantServiceTests
         admin.PasswordHash.Should().Be("hashed:Passw0rd1");
         admin.RoleMappings.Select(mapping => mapping.Role.Code).Should().Contain("tenant_owner")
             .And.NotContain("admin");
+
+        var dictionaries = await db.Dictionaries.IgnoreQueryFilters()
+            .Where(dictionary => dictionary.TenantId == tenant.Id)
+            .Include(dictionary => dictionary.Values)
+            .OrderBy(dictionary => dictionary.Code)
+            .ToListAsync();
+        dictionaries.Select(dictionary => new { dictionary.Code, dictionary.Name, dictionary.IsSystem })
+            .Should().BeEquivalentTo(new[]
+            {
+                new { Code = "departments", Name = "Подразделения", IsSystem = true },
+                new { Code = "locations", Name = "Места", IsSystem = true },
+                new { Code = "warehouses", Name = "Склады", IsSystem = true }
+            });
+        dictionaries.SelectMany(dictionary => dictionary.Values.Select(value => new { dictionary.Code, value.Name }))
+            .Should().BeEquivalentTo(new[]
+            {
+                new { Code = "departments", Name = "Департамент IT" },
+                new { Code = "locations", Name = "Головной офис" },
+                new { Code = "warehouses", Name = "Основной склад" }
+            });
+    }
+
+    [Fact]
+    public async Task SeedAllTenants_AddsMissingDefaultsIdempotently()
+    {
+        var (_, db) = Create();
+
+        await SystemDictionarySeeder.SeedAllTenantsAsync(db);
+        await SystemDictionarySeeder.SeedAllTenantsAsync(db);
+
+        var dictionaries = await db.Dictionaries.IgnoreQueryFilters()
+            .Where(dictionary => dictionary.TenantId == 1)
+            .Include(dictionary => dictionary.Values)
+            .ToListAsync();
+        dictionaries.Should().HaveCount(3);
+        dictionaries.SelectMany(dictionary => dictionary.Values)
+            .Count(value => value.Name == "Головной офис").Should().Be(1);
+        dictionaries.SelectMany(dictionary => dictionary.Values)
+            .Count(value => value.Name == "Департамент IT").Should().Be(1);
     }
 
     [Fact]

@@ -5,6 +5,8 @@ import { Router } from '@angular/router';
 import { AdminService } from '../../core/admin/admin.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { CreateAdminUserRequest, RoleSummary, UserSummary } from '../../core/admin/admin.models';
+import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
+import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 
 @Component({
@@ -54,8 +56,13 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
                 </div>
               }
             </label>
-            <label>Департамент
-              <input name="department" [(ngModel)]="form.department" required />
+            <label>Подразделение
+              <select name="department" [(ngModel)]="form.department">
+                <option [ngValue]="null">Не указано</option>
+                @for (department of departmentValues; track department.code) {
+                  <option [ngValue]="department.name">{{ department.name }}</option>
+                }
+              </select>
               @if (getFieldErrors('department').length > 0) {
                 <div class="field-errors">
                   @for (err of getFieldErrors('department'); track err) {
@@ -165,10 +172,12 @@ export class UserCreateComponent implements OnInit {
     private readonly admin = inject(AdminService);
     private readonly auth = inject(AuthService);
     private readonly tenantSettingsApi = inject(HttpWorkspaceApiService);
+    private readonly dictionaryApi = inject(DictionaryApiService);
     private readonly router = inject(Router);
 
     managers: UserSummary[] = [];
     roles: RoleSummary[] = [];
+    departmentValues: DictionaryValueDto[] = [];
     saving = false;
     error = '';
     notice = '';
@@ -208,6 +217,10 @@ export class UserCreateComponent implements OnInit {
                 this.selectedRoleId = this.form.roleIds[0] ?? null;
             },
             error: err => this.error = err.message || 'Не удалось загрузить справочник ролей.',
+        });
+        this.dictionaryApi.getValues('departments').subscribe({
+            next: values => this.departmentValues = values.filter(value => !value.isArchived),
+            error: err => this.error = err.message || 'Не удалось загрузить подразделения.',
         });
     }
 
@@ -324,6 +337,6 @@ export class UserCreateComponent implements OnInit {
     }
 
     private emptyForm(): CreateAdminUserRequest {
-        return { fullName: '', email: '', username: '', department: '', managerId: null, tenantId: null, initialPassword: '', isActive: true, roleIds: [] };
+        return { fullName: '', email: '', username: '', department: null, managerId: null, tenantId: null, initialPassword: '', isActive: true, roleIds: [] };
     }
 }
