@@ -102,7 +102,7 @@ export abstract class WorkspaceApi {
     abstract getRequesters(): Observable<RequesterOption[]>;
     abstract createPortalTicket(request: PortalTicketRequest): Observable<Ticket>;
     abstract addPortalComment(ticketId: string, message: string, attachments: File[]): Observable<TicketComment>;
-    abstract reviewPortalTicket(ticketId: string, accepted: boolean): Observable<Ticket>;
+    abstract reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string): Observable<Ticket>;
     abstract createPortalAccount(request: CreatePortalAccountRequest): Observable<string>;
     abstract getTenants(): Observable<TenantRecord[]>;
     abstract getTenant(tenantId: number): Observable<TenantRecord>;

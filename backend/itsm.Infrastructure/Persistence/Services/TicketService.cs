@@ -22,6 +22,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
     private const string RepairTypeCode = "repair";
     private const string ClosedStatusCode = "closed";
+    private const string ReviewStatusCode = "review";
+    private const string PendingStatusCode = "pending";
     private const string EscalatedStatusCode = "escalated";
     private const string InProgressStatusCode = "in_progress";
     private const long MaxAttachmentSizeBytes = 10 * 1024 * 1024;
@@ -455,6 +457,54 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         return ToResponse(updatedTicket);
     }
 
+    public async Task<TicketResponse?> ReviewPortalTicketAsync(
+        int id,
+        ReviewPortalTicketRequest request,
+        int actorId,
+        CancellationToken ct = default)
+    {
+        var ticket = await TicketQuery().FirstOrDefaultAsync(item => item.Id == id, ct);
+        if (ticket is null)
+            return null;
+
+        if (ticket.CreatorId != actorId && ticket.RequesterId != actorId)
+            throw new UnauthorizedAccessException("Можно проверять только собственные заявки.");
+        if (ticket.Status.Code != ReviewStatusCode)
+            throw new InvalidOperationException("Заявку можно проверить только в статусе «Проверка».");
+
+        var targetStatusCode = request.Accepted ? ClosedStatusCode : PendingStatusCode;
+        var targetStatusId = await db.TicketStatuses
+            .Where(status => status.TenantId == ticket.TenantId && status.Code == targetStatusCode)
+            .Select(status => (int?)status.Id)
+            .FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException($"Статус '{targetStatusCode}' не найден.");
+
+        var updated = await ChangeStatusAsync(
+            id,
+            new ChangeTicketStatusRequest { StatusId = targetStatusId },
+            actorId,
+            ["portal_user"],
+            ct);
+        if (updated is null)
+            return null;
+
+        if (!request.Accepted && !string.IsNullOrWhiteSpace(request.Comment))
+        {
+            await CreateMessageAsync(
+                id,
+                new CreateTicketMessageRequest
+                {
+                    MessageBody = request.Comment.Trim(),
+                    IsInternal = false
+                },
+                actorId,
+                isStaff: false,
+                ct);
+        }
+
+        return updated;
+    }
+
     public async Task<TicketResponse?> ChangeStatusAsync(
         int id,
         ChangeTicketStatusRequest request,
@@ -471,6 +521,15 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (ticket.StatusId == targetStatus.Id)
             throw new InvalidOperationException("Заявка уже находится в указанном статусе.");
 
+        var isPortalOnly = roleCodes.Count == 1
+            && roleCodes.Contains("portal_user", StringComparer.Ordinal);
+        var isPortalReviewTransition = isPortalOnly
+            && (ticket.CreatorId == actorId || ticket.RequesterId == actorId)
+            && ticket.Status.Code == ReviewStatusCode
+            && targetStatus.Code is ClosedStatusCode or PendingStatusCode;
+        if (isPortalOnly && !isPortalReviewTransition)
+            throw new UnauthorizedAccessException("Пользователь портала может проверять только собственные заявки в статусе «Проверка».");
+
         var isRepair = ticket.Type.Code == RepairTypeCode;
         var canDirectlyCloseRepair = isRepair
             && targetStatus.Code == ClosedStatusCode
@@ -478,11 +537,12 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         var transition = await db.TicketStatusTransitions
             .FirstOrDefaultAsync(item => item.FromStatusId == ticket.StatusId && item.ToStatusId == targetStatus.Id, ct);
-        if (transition is null && !canDirectlyCloseRepair)
+        if (transition is null && !canDirectlyCloseRepair && !isPortalReviewTransition)
             throw new InvalidOperationException("Переход между указанными статусами не разрешен.");
         if (transition?.RequiredRoleCode is not null
             && !roleCodes.Contains(transition.RequiredRoleCode, StringComparer.Ordinal)
-            && !canDirectlyCloseRepair)
+            && !canDirectlyCloseRepair
+            && !isPortalReviewTransition)
             throw new UnauthorizedAccessException("Для перехода в этот статус недостаточно прав.");
         if (isRepair && targetStatus.Code == InProgressStatusCode)
         {

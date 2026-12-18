@@ -1187,6 +1187,79 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
+    public async Task PortalRequesterCanCloseOwnReviewedTicketAndTransitionIsAudited()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var reviewStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "review")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var closedStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "closed")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var ticket = await CreateTicketAsync(scope.Db, requester.Id, statusId: reviewStatusId);
+
+        var updated = await service.ReviewPortalTicketAsync(
+            ticket.Id,
+            new ReviewPortalTicketRequest { Accepted = true },
+            requester.Id);
+
+        Assert.Equal("Закрыта", updated!.StatusName);
+        Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
+            log.TicketId == ticket.Id
+            && log.FieldName == "statusId"
+            && log.OldValue == reviewStatusId.ToString()
+            && log.NewValue == closedStatusId.ToString()));
+    }
+
+    [Fact]
+    public async Task PortalRequesterCanReturnOwnReviewedTicketWithPublicComment()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var reviewStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "review")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var ticket = await CreateTicketAsync(scope.Db, requester.Id, statusId: reviewStatusId);
+
+        var updated = await service.ReviewPortalTicketAsync(
+            ticket.Id,
+            new ReviewPortalTicketRequest { Accepted = false, Comment = "Нужно исправить." },
+            requester.Id);
+
+        Assert.Equal("Ожидает выполнения", updated!.StatusName);
+        var comment = await scope.Db.TicketMessages.SingleAsync(message => message.TicketId == ticket.Id);
+        Assert.Equal("Нужно исправить.", comment.MessageBody);
+        Assert.False(comment.IsInternal);
+    }
+
+    [Fact]
+    public async Task PortalRequesterCannotReviewAnotherUsersTicket()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var otherUser = await CreateUserAsync(scope.Db);
+        var reviewStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "review")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var ticket = await CreateTicketAsync(scope.Db, requester.Id, statusId: reviewStatusId);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.ReviewPortalTicketAsync(
+                ticket.Id,
+                new ReviewPortalTicketRequest { Accepted = true },
+                otherUser.Id));
+        Assert.Equal(reviewStatusId, (await scope.Db.Tickets.SingleAsync(item => item.Id == ticket.Id)).StatusId);
+    }
+
+    [Fact]
     public async Task AssignmentAcceptsOnlyActiveSupportEngineers()
     {
         await using var scope = await fixture.CreateScopeAsync();

@@ -89,7 +89,7 @@ export class WorkspaceService {
     getRequesters() { return this.api.getRequesters(); }
     createPortalTicket(request: PortalTicketRequest) { return this.api.createPortalTicket(request); }
     addPortalComment(ticketId: string, message: string, attachments: File[]) { return this.api.addPortalComment(ticketId, message, attachments); }
-    reviewPortalTicket(ticketId: string, accepted: boolean) { return this.api.reviewPortalTicket(ticketId, accepted); }
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string) { return this.api.reviewPortalTicket(ticketId, accepted, comment); }
     createPortalAccount(request: CreatePortalAccountRequest) { return this.api.createPortalAccount(request); }
     getTenants() { return this.api.getTenants(); }
     getTenant(tenantId: number) { return this.api.getTenant(tenantId); }

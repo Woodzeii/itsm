@@ -32,6 +32,7 @@ import {
     OverviewData,
     PortalTicketType,
     PortalTicketRequest,
+    PortalSlaVisibility,
     RequesterOption,
     RepairCloseRequest,
     ReportSummary,
@@ -456,6 +457,9 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             map(settings => toAdminSettings(settings)),
         );
     }
+    getPortalSlaVisibility() {
+        return this.http.get<PortalSlaVisibility>(`${this.baseUrl}/sla-settings/portal-visibility`);
+    }
     saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) {
         return this.http.put<BackendServiceDeskSettings>(
             `${this.baseUrl}/service-desk-settings`,
@@ -609,8 +613,13 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             .post<{ id: string }>(`${this.baseUrl}/tickets/${ticketId}/attachments`, formData)
             .pipe(map(upload => upload.id));
     }
-    reviewPortalTicket(_ticketId: string, _accepted: boolean) {
-        return this.unsupported<Ticket>('portal ticket review');
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string) {
+        const body = comment?.trim()
+            ? { accepted, comment: comment.trim() }
+            : { accepted };
+        return this.http
+            .post<BackendTicket>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketId)}/review`, body)
+            .pipe(map(toTicket));
     }
     createPortalAccount(request: CreatePortalAccountRequest) {
         const username = request.username.trim();

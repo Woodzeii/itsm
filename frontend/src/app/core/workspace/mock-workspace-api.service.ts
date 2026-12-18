@@ -809,12 +809,22 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         return this.addTicketComment(ticketId, { author: ticket.requester, message, internal: false }, attachments);
     }
 
-    reviewPortalTicket(ticketId: string, accepted: boolean): Observable<Ticket> {
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string): Observable<Ticket> {
         const ticket = this.findTicket(ticketId);
         if (ticket.requesterLogin !== this.auth.getLogin()) return this.fail('Доступны только собственные заявки.');
         if (ticket.status !== 'Проверка') return this.fail('Заявку можно проверить только в статусе «Проверка».');
         const statusName = accepted ? 'Закрыта' : 'Ожидает выполнения';
         const statusId = this.settings.statuses.findIndex(status => status.name === statusName) + 1;
+        if (!accepted && comment?.trim()) {
+            ticket.comments = [...(ticket.comments ?? []), {
+                id: this.id('comment'),
+                author: ticket.requester,
+                message: comment.trim(),
+                createdAt: this.now(),
+                internal: false,
+                attachments: [],
+            }];
+        }
         return this.changeTicketStatus(ticketId, statusId);
     }
 

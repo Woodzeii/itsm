@@ -63,6 +63,21 @@ public class ServiceDeskSettingsApiTests
     }
 
     [Fact]
+    public async Task PortalUserCanReadPortalSlaVisibilityButNotInternalSlaSettings()
+    {
+        var portalUser = CreateClient("a.anna", "portal_user");
+
+        var visibilityResponse = await portalUser.GetAsync("/api/sla-settings/portal-visibility");
+        visibilityResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var internalSettingsResponse = await portalUser.GetAsync("/api/sla-settings");
+        internalSettingsResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var updateVisibilityResponse = await portalUser.PutAsJsonAsync(
+            "/api/sla-settings/portal-visibility",
+            new { showReactionTime = false, showResolutionTime = false });
+        updateVisibilityResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
     public async Task PasswordPolicyMinimumLengthBelowEightIsRejected()
     {
         var owner = CreateClient("tenant.owner", "tenant_owner");

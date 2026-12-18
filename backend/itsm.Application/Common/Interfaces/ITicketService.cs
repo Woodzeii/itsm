@@ -20,6 +20,7 @@ public interface ITicketService
     Task<TicketResponse> CreateAsync(CreateTicketRequest request, int creatorId, bool isStaff, bool isEngineer, CancellationToken ct = default);
     Task<TicketResponse?> UpdateAsync(int id, UpdateTicketRequest request, int actorId, CancellationToken ct = default);
     Task<TicketResponse?> ChangeStatusAsync(int id, ChangeTicketStatusRequest request, int actorId, IReadOnlyCollection<string> roleCodes, CancellationToken ct = default);
+    Task<TicketResponse?> ReviewPortalTicketAsync(int id, ReviewPortalTicketRequest request, int actorId, CancellationToken ct = default);
     Task<TicketResponse?> AssignAsync(int id, AssignTicketRequest request, int actorId, CancellationToken ct = default);
     Task<AutoAssignResponse?> AutoAssignAsync(int id, int actorId, CancellationToken ct = default);
     Task<AssignmentSettingResponse> GetAssignmentSettingAsync(CancellationToken ct = default);

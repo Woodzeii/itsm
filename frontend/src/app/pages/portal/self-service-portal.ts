@@ -3,7 +3,7 @@ import { ChangeDetectorRef, Component, OnInit, ViewChild, inject } from '@angula
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { AdminSettings, PortalTicketRequest, Ticket, TicketAttachment, TicketFormDefinition, PortalTicketType } from '../../core/workspace/workspace.models';
+import { PortalSlaVisibility, PortalTicketRequest, Ticket, TicketAttachment, TicketFormDefinition, PortalTicketType } from '../../core/workspace/workspace.models';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
@@ -37,7 +37,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
             @else if (!portalTypes.length) { <p class="feedback error wide">Нет доступных типов заявок.</p> }
             <label>Тип заявки<select name="ticketType" required [(ngModel)]="typeId" (ngModelChange)="loadForm($event)"><option value="">Выберите тип заявки</option>@for (type of portalTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
             @if (formLoading) { <p class="empty wide">Загружаем схему формы...</p> }
-            @else if (selectedForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="priority" [requesterAssetSelection]="true" (validityChange)="dynamicFormValid = $event" /> }
+            @else if (selectedForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedForm" [criticalities]="criticalities" [defaultPriority]="priority" [requesterAssetSelection]="true" (validityChange)="dynamicFormValid = $event" /> }
             <footer class="form-footer"><button class="primary" type="submit" [disabled]="isSubmitting || formLoading || !selectedForm || !dynamicFormValid">Отправить заявку</button><button class="quiet" type="button" (click)="view = 'list'">Отмена</button></footer>
           </form>
         </section>
@@ -50,14 +50,14 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
             <div class="ticket-header"><div><p>{{ active.type }} · {{ active.createdOn || active.createdAt }}</p><h2>{{ active.title }}</h2></div><span class="status">{{ active.status }}</span></div>
             <div class="ticket-meta"><span>Критичность <strong>{{ active.priority }}</strong></span><span>Исполнитель <strong>{{ active.assignee || 'Назначается' }}</strong></span></div>
             @if (activeFormDefinition && fieldsForTicket(active).length) { <section class="ticket-form-values"><h3>Поля формы</h3>@for (field of fieldsForTicket(active); track field.id) { <div><small>{{ field.name }}</small><strong>{{ field.value }}</strong></div> }</section> }
-            @if (settings?.portalSlaFields?.includes('Время реакции')) { <p class="sla-line">Время реакции: <strong>{{ active.reactionSla || 'ожидается' }}</strong></p> }
-            @if (settings?.portalSlaFields?.includes('Время решения')) { <p class="sla-line">Время решения: <strong>{{ active.resolutionSla || active.slaRemaining }}</strong></p> }
+            @if (portalSlaVisibility?.showReactionTime) { <p class="sla-line">Время реакции: <strong>{{ active.reactionSla || 'ожидается' }}</strong></p> }
+            @if (portalSlaVisibility?.showResolutionTime) { <p class="sla-line">Время решения: <strong>{{ active.resolutionSla || active.slaRemaining }}</strong></p> }
             <section class="conversation"><h3>Переписка</h3>@if (loadingComments) { <p class="empty">Загрузка сообщений...</p> }@for (comment of publicComments; track comment.id) { <article><strong>{{ comment.author }}</strong><p>{{ comment.message }}</p><small>{{ comment.createdAt }}</small>@if (comment.attachmentRecords?.length) { @for (attachment of comment.attachmentRecords; track attachment.id) { <button class="attachment" type="button" (click)="downloadAttachment(attachment)">📎 {{ attachment.fileName }}</button> } }@else { @for (file of comment.attachments; track file) { <span class="attachment">📎 {{ file }}</span> } }</article> }
               <form (ngSubmit)="sendComment()"><textarea name="reply" [(ngModel)]="reply" placeholder="Напишите сообщение" required></textarea><label class="file-label">Прикрепить файлы<input type="file" multiple (change)="pickCommentFiles($event)" /></label><button class="primary" type="submit" [disabled]="isSendingComment || !reply.trim()">Отправить сообщение</button></form>
             </section>
           </article>
           <aside class="actions-panel"><h3>Действия</h3>
-            @if (active.status === 'Проверка') { <p>Исполнитель завершил работу. Проверьте результат.</p><button class="primary full" type="button" (click)="review(true)">Закрыть заявку</button><button class="outline full" type="button" (click)="review(false)">Вернуть на доработку</button> }
+            @if (active.status === 'Проверка') { <p>Исполнитель завершил работу. Проверьте результат.</p><button class="primary full" type="button" [disabled]="isReviewing" (click)="review(true)">{{ isReviewing ? 'Сохранение…' : 'Закрыть заявку' }}</button><button class="outline full" type="button" [disabled]="isReviewing" (click)="review(false)">Вернуть на доработку</button> }
             @if (active.status !== 'Закрыта' && active.status !== 'Эскалирована') { <button class="outline full" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Отправка…' : 'Повысить критичность и эскалировать' }}</button> }
             @if (active.status === 'Закрыта') { <p>Заявка закрыта. Повторное открытие не предусмотрено.</p> }
           </aside></div>
@@ -117,7 +117,7 @@ export class SelfServicePortalComponent implements OnInit {
     active: Ticket | null = null;
     activeFormDefinition: TicketFormDefinition | null = null;
     ticketTypes: PortalTicketType[] = [];
-    settings: AdminSettings | null = null;
+    portalSlaVisibility: PortalSlaVisibility | null = null;
     typeId = '';
     priority = '';
     selectedForm: TicketFormDefinition | null = null;
@@ -132,6 +132,7 @@ export class SelfServicePortalComponent implements OnInit {
     loadingComments = false;
     isSendingComment = false;
     isEscalating = false;
+    isReviewing = false;
     private commentFileInput?: HTMLInputElement;
     private formRequestVersion = 0;
 
@@ -162,9 +163,9 @@ export class SelfServicePortalComponent implements OnInit {
             },
         });
         this.priority = 'Средний';
-        this.workspace.getAdminSettings().subscribe({
-            next: settings => { this.settings = settings; this.changeDetector.markForCheck(); },
-            error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
+        this.portalApi.getPortalSlaVisibility().subscribe({
+            next: visibility => { this.portalSlaVisibility = visibility; this.changeDetector.markForCheck(); },
+            error: err => { this.error = this.apiError(err, 'Не удалось загрузить видимость SLA.'); this.changeDetector.markForCheck(); },
         });
     }
 
@@ -334,15 +335,26 @@ export class SelfServicePortalComponent implements OnInit {
     }
 
     review(accepted: boolean): void {
-        if (!this.active) return;
-        this.workspace.reviewPortalTicket(this.active.id, accepted).subscribe({
+        if (!this.active || this.active.status !== 'Проверка' || this.isReviewing) return;
+        const ticketId = this.active.ticketNumber || this.active.id;
+        const comment = !accepted ? this.reply.trim() : '';
+        this.isReviewing = true;
+        this.error = '';
+        this.notice = '';
+        this.workspace.reviewPortalTicket(ticketId, accepted, comment || undefined).subscribe({
             next: ticket => {
-                this.active = ticket;
+                this.active = { ...ticket, comments: this.active?.comments ?? [] };
                 this.tickets = this.tickets.map(item => item.id === ticket.id ? ticket : item);
+                if (!accepted && comment) this.reply = '';
                 this.notice = accepted ? 'Заявка закрыта.' : 'Заявка возвращена в работу.';
+                this.isReviewing = false;
                 this.changeDetector.markForCheck();
             },
-            error: err => { this.error = err.message; this.changeDetector.markForCheck(); },
+            error: err => {
+                this.error = this.apiError(err, 'Не удалось проверить заявку.');
+                this.isReviewing = false;
+                this.changeDetector.markForCheck();
+            },
         });
     }
 
