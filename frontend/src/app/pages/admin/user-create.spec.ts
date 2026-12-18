@@ -5,6 +5,7 @@ import { AdminService } from '../../core/admin/admin.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { CreateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
+import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 import { UserCreateComponent } from './user-create';
 
 describe('UserCreateComponent', () => {
@@ -50,6 +51,10 @@ describe('UserCreateComponent', () => {
                 { provide: AdminService, useValue: admin },
                 { provide: AuthService, useValue: { getTenantId: () => null, getRole: () => 'admin' } },
                 { provide: HttpWorkspaceApiService, useValue: tenantSettingsApi },
+                { provide: DictionaryApiService, useValue: { getValues: () => of([
+                    { dictionaryCode: 'departments', code: 'it_department', name: 'Департамент IT', isArchived: false, sortOrder: 1 },
+                    { dictionaryCode: 'departments', code: 'archived', name: 'Архивное подразделение', isArchived: true, sortOrder: 2 },
+                ]) } },
             ],
         }).compileComponents();
         router = TestBed.inject(Router);
@@ -105,6 +110,17 @@ describe('UserCreateComponent', () => {
         expect(component.error).toBe('Логин уже существует');
         expect(component.saving).toBe(false);
         expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('offers active dictionary departments and allows an unassigned department', () => {
+        const fixture = TestBed.createComponent(UserCreateComponent);
+        fixture.detectChanges();
+
+        const select = fixture.nativeElement.querySelector('select[name="department"]') as HTMLSelectElement;
+        const optionLabels = Array.from(select.options).map(option => option.textContent?.trim());
+
+        expect(optionLabels).toEqual(['Не указано', 'Департамент IT']);
+        expect(fixture.componentInstance.form.department).toBeNull();
     });
 
     it('blocks admin role selection when the tenant policy disables it', () => {

@@ -96,6 +96,9 @@ try
         var seeder = scope.ServiceProvider.GetRequiredService<IDatabaseSeeder>();
         seeder.SeedKnowledgeBaseAsync().GetAwaiter().GetResult();
         Log.Information("База знаний: встроенные системные статьи проверены");
+
+        SystemDictionarySeeder.SeedAllTenantsAsync(db).GetAwaiter().GetResult();
+        Log.Information("Системные справочники проверены для всех тенантов");
     }
 
     // ===== Инициализация пользователей ПОСЛЕ миграций =====

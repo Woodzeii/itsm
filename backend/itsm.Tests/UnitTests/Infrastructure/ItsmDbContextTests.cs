@@ -16,13 +16,23 @@ public class ItsmDbContextTests
         using var context = new ItsmDbContext(options);
         var model = context.Model;
 
-        Assert.Equal(44, model.GetEntityTypes().Count());
+        Assert.Equal(45, model.GetEntityTypes().Count());
         Assert.Equal(
             new[] { nameof(TicketAssetMapping.TicketId), nameof(TicketAssetMapping.AssetId) },
             model.FindEntityType(typeof(TicketAssetMapping))!.FindPrimaryKey()!.Properties.Select(x => x.Name));
         Assert.Equal(
             "jsonb",
             model.FindEntityType(typeof(Ticket))!.FindProperty(nameof(Ticket.CustomFieldsData))!.GetColumnType());
+        var categoryEntity = model.FindEntityType(typeof(KnowledgeBaseCategory))!;
+        Assert.Equal("knowledge_base_categories", categoryEntity.GetTableName());
+        Assert.Equal(
+            new[] { nameof(KnowledgeBaseCategory.Id) },
+            categoryEntity.FindPrimaryKey()!.Properties.Select(x => x.Name));
+        Assert.Contains(
+            categoryEntity.GetIndexes(),
+            index => index.Properties.Select(property => property.Name)
+                .SequenceEqual(new[] { nameof(KnowledgeBaseCategory.TenantId), nameof(KnowledgeBaseCategory.Name) })
+                && index.IsUnique);
     }
 
     [Fact]

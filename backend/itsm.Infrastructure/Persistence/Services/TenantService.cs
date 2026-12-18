@@ -178,6 +178,7 @@ public class TenantService : ITenantService
 
         _db.Tenants.Add(tenant);
         await _db.SaveChangesAsync(ct);
+        await SystemDictionarySeeder.SeedTenantAsync(_db, tenant.Id, ct);
 
         var ticketTypes = new[]
         {

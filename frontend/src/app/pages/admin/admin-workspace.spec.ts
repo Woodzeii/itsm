@@ -143,7 +143,12 @@ describe('AdminWorkspaceComponent user list', () => {
                 },
                 {
                     provide: DictionaryApiService,
-                    useValue: { getAll: () => of([]) },
+                    useValue: {
+                        getAll: () => of([]),
+                        getValues: () => of([
+                            { dictionaryCode: 'departments', code: 'it_department', name: 'Департамент IT', isArchived: false, sortOrder: 1 },
+                        ]),
+                    },
                 },
                 {
                     provide: AdminService,
@@ -623,10 +628,26 @@ describe('AdminWorkspaceComponent user list', () => {
 
         const editCells = fixture.nativeElement.querySelectorAll('.edit-row td') as NodeListOf<Element>;
         expect(Array.from(editCells, cell => cell.getAttribute('data-label'))).toEqual([
-            'ФИО', 'Email', 'Username', 'Департамент', 'Руководитель', 'Статус', 'Роли', '2FA', 'Действия',
+            'ФИО', 'Email', 'Username', 'Подразделение', 'Руководитель', 'Статус', 'Роли', '2FA', 'Действия',
         ]);
         expect(fixture.nativeElement.querySelector('.edit-row input[name="fullName"]')).not.toBeNull();
         expect(fixture.nativeElement.querySelector('.edit-row select[name="managerId"]')).not.toBeNull();
+    });
+
+    it('keeps a legacy department visible in the edit selector', async () => {
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const legacyUser = { ...user, department: 'Legacy Department' };
+        fixture.componentInstance.usersList = [legacyUser];
+        fixture.componentInstance.editUser(legacyUser);
+        fixture.detectChanges();
+
+        const select = fixture.nativeElement.querySelector('.edit-row select[name="department"]') as HTMLSelectElement;
+        const optionLabels = Array.from(select.options).map(option => option.textContent?.trim());
+        expect(optionLabels).toContain('Legacy Department');
+        expect(optionLabels).toContain('Департамент IT');
     });
 
     it('shows only the user name until a mobile card is expanded', async () => {

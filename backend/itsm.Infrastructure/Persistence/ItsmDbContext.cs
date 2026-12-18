@@ -39,6 +39,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
     public DbSet<ReleaseTicketMapping> ReleaseTicketMappings => Set<ReleaseTicketMapping>();
     public DbSet<TicketApproval> TicketApprovals => Set<TicketApproval>();
     public DbSet<KnowledgeArticle> KnowledgeBaseArticles => Set<KnowledgeArticle>();
+    public DbSet<KnowledgeBaseCategory> KnowledgeBaseCategories => Set<KnowledgeBaseCategory>();
     public DbSet<KnowledgeBaseArticleAttachment> KnowledgeBaseArticleAttachments => Set<KnowledgeBaseArticleAttachment>();
     public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
@@ -479,6 +480,17 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.IsPublished).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
+        });
+
+        modelBuilder.Entity<KnowledgeBaseCategory>(entity =>
+        {
+            entity.ToTable("knowledge_base_categories");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.TenantId).IsRequired();
+            entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasIndex(x => x.TenantId);
+            entity.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
         });
 
         modelBuilder.Entity<KnowledgeBaseArticleAttachment>(entity =>
