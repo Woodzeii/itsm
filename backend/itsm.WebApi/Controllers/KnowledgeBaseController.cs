@@ -78,8 +78,6 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
             .ToListAsync(ct);
 
         var names = new HashSet<string>(categories.Select(item => item.Name), StringComparer.OrdinalIgnoreCase);
-        foreach (var name in new[] { "Инструкции по системе", "Регламенты ТП", "Оборудование" })
-            names.Add(name);
         foreach (var name in articleCategories)
         {
             if (!string.IsNullOrWhiteSpace(name))

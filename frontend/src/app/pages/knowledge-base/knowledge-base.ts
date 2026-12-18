@@ -324,10 +324,10 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     notice = '';
     editorOpen = false;
     editingId: number | null = null;
-    draft = { title: '', category: 'Инструкции по системе', content: '' };
+    draft = { title: '', category: '', content: '' };
     attachments: KnowledgeAttachment[] = [];
-    categories: string[] = ['Все', 'Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
-    writableCategories: string[] = ['Инструкции по системе', 'Регламенты ТП', 'Оборудование'];
+    categories: string[] = ['Все'];
+    writableCategories: string[] = [];
     categoryOptions: KnowledgeCategory[] = [];
     categoryModalOpen = false;
     importModalOpen = false;
@@ -423,13 +423,9 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
                 this.cdr.markForCheck();
             },
             error: () => {
-                this.categoryOptions = [
-                    { id: -1, name: 'Инструкции по системе' },
-                    { id: -2, name: 'Регламенты ТП' },
-                    { id: -3, name: 'Оборудование' }
-                ];
-                this.categories = ['Все', ...this.categoryOptions.map(category => category.name)];
-                this.writableCategories = this.categoryOptions.map(category => category.name);
+                this.categoryOptions = [];
+                this.categories = ['Все'];
+                this.writableCategories = [];
             }
         });
     }
@@ -613,13 +609,13 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
     startCreate(): void {
         this.editingId = null;
-        this.draft = { title: '', category: 'Инструкции по системе', content: '' };
+        this.draft = { title: '', category: this.writableCategories[0] ?? '', content: '' };
         this.editorOpen = true;
     }
 
     startEdit(article: KnowledgeArticle): void {
         this.editingId = article.id;
-        this.draft = { title: article.title, category: article.category || 'Инструкции по системе', content: article.content };
+        this.draft = { title: article.title, category: article.category || this.writableCategories[0] || '', content: article.content };
         this.editorOpen = true;
     }
 
