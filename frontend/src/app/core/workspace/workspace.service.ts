@@ -22,6 +22,7 @@ import {
     TicketFormDefinition,
     TicketType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     SystemRoleOption,
     UserRecord,
 } from './workspace.models';
@@ -32,8 +33,8 @@ export class WorkspaceService {
 
     get supportsTicketTypeConfiguration() { return this.api.supportsTicketTypeConfiguration; }
     getOverview(periodDays?: number, timeZoneId?: string) { return this.api.getOverview(periodDays, timeZoneId); }
-    getTickets() { return this.api.getTickets(); }
-    getAssets() { return this.api.getAssets(); }
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string) { return this.api.getTickets(includeClosed, statusCodes, search); }
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string) { return this.api.getAssets(includeWrittenOff, stages, search); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
     acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }
@@ -84,6 +85,7 @@ export class WorkspaceService {
     }
     getPortalTickets() { return this.api.getPortalTickets(); }
     getPortalTicketTypes() { return this.api.getPortalTicketTypes(); }
+    getRepairAssets() { return this.api.getRepairAssets(); }
     getRequesters() { return this.api.getRequesters(); }
     createPortalTicket(request: PortalTicketRequest) { return this.api.createPortalTicket(request); }
     addPortalComment(ticketId: string, message: string, attachments: File[]) { return this.api.addPortalComment(ticketId, message, attachments); }
@@ -91,6 +93,8 @@ export class WorkspaceService {
     createPortalAccount(request: CreatePortalAccountRequest) { return this.api.createPortalAccount(request); }
     getTenants() { return this.api.getTenants(); }
     getTenant(tenantId: number) { return this.api.getTenant(tenantId); }
+    resetTenantOwnerPassword(tenantId: number) { return this.api.resetTenantOwnerPassword(tenantId); }
+    resetTenantOwnerMfa(tenantId: number) { return this.api.resetTenantOwnerMfa(tenantId); }
     createTenant(request: CreateTenantRequest) { return this.api.createTenant(request); }
     updateTenant(tenantId: number, request: UpdateTenantRequest) { return this.api.updateTenant(tenantId, request); }
     setTenantActive(tenantId: number, isActive: boolean) { return this.api.setTenantActive(tenantId, isActive); }

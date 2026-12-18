@@ -39,6 +39,7 @@ import {
     TicketType,
     TicketFormType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     CreateUserRequest,
     SystemRoleOption,
     UserRecord,
@@ -47,8 +48,8 @@ import {
 export abstract class WorkspaceApi {
     abstract readonly supportsTicketTypeConfiguration: boolean;
     abstract getOverview(periodDays?: number, timeZoneId?: string): Observable<OverviewData>;
-    abstract getTickets(): Observable<Ticket[]>;
-    abstract getAssets(): Observable<AssetRecord[]>;
+    abstract getTickets(includeClosed?: boolean, statusCodes?: string[], search?: string): Observable<Ticket[]>;
+    abstract getAssets(includeWrittenOff?: boolean, stages?: string[], search?: string): Observable<AssetRecord[]>;
     abstract getAssetClasses(): Observable<AssetClassOption[]>;
     abstract getEscalations(): Observable<Escalation[]>;
     abstract acceptEscalation(ticketRef: string): Observable<void>;
@@ -97,6 +98,7 @@ export abstract class WorkspaceApi {
     abstract downloadReportCsv(reportType: string, from: string | undefined, to: string | undefined): Observable<Blob>;
     abstract getPortalTickets(): Observable<Ticket[]>;
     abstract getPortalTicketTypes(): Observable<PortalTicketType[]>;
+    abstract getRepairAssets(): Observable<AssetRecord[]>;
     abstract getRequesters(): Observable<RequesterOption[]>;
     abstract createPortalTicket(request: PortalTicketRequest): Observable<Ticket>;
     abstract addPortalComment(ticketId: string, message: string, attachments: File[]): Observable<TicketComment>;
@@ -104,6 +106,8 @@ export abstract class WorkspaceApi {
     abstract createPortalAccount(request: CreatePortalAccountRequest): Observable<string>;
     abstract getTenants(): Observable<TenantRecord[]>;
     abstract getTenant(tenantId: number): Observable<TenantRecord>;
+    abstract resetTenantOwnerPassword(tenantId: number): Observable<ResetTenantOwnerPasswordResponse>;
+    abstract resetTenantOwnerMfa(tenantId: number): Observable<{ message: string }>;
     abstract createTenant(request: CreateTenantRequest): Observable<TenantRecord>;
     abstract updateTenant(tenantId: number, request: UpdateTenantRequest): Observable<TenantRecord>;
     abstract setTenantActive(tenantId: number, isActive: boolean): Observable<TenantRecord>;

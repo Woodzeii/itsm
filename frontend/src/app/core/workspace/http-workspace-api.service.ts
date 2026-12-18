@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { forkJoin, map, Observable, of, switchMap, throwError } from 'rxjs';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { WorkspaceApi } from './workspace-api';
 import { AssetLifecycle } from './workspace.models';
 import { environment } from '../../../environments/environment';
@@ -45,6 +45,7 @@ import {
     Ticket,
     TicketType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     TenantAdminCreationPolicy,
     CreateUserRequest,
     SystemRoleOption,
@@ -68,16 +69,24 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             params: { periodDays, timeZoneId },
         });
     }
-    getTickets() {
-        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`).pipe(
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string) {
+        let params = new HttpParams();
+        if (includeClosed) params = params.set('includeClosed', 'true');
+        for (const code of statusCodes ?? []) params = params.append('statusCodes', code);
+        if (search?.trim()) params = params.set('search', search.trim());
+        return this.http.get<BackendTicket[]>(`${this.baseUrl}/tickets`, { params }).pipe(
             map(tickets => {
                 tickets.forEach(ticket => this.rememberLookups(ticket));
                 return tickets.map(toTicket);
             }),
         );
     }
-    getAssets() {
-        return this.http.get<BackendAsset[]>(`${this.baseUrl}/assets`).pipe(
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string) {
+        let params = new HttpParams();
+        if (includeWrittenOff) params = params.set('includeWrittenOff', 'true');
+        if (search?.trim()) params = params.set('search', search.trim());
+        for (const stage of stages ?? []) params = params.append('stages', stage);
+        return this.http.get<BackendAsset[]>(`${this.baseUrl}/assets`, { params }).pipe(
             map(assets => assets.map(asset => {
                 if (asset.assetClassName) {
                     if (asset.assetClassCode) {
@@ -525,7 +534,30 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
     getPortalTicketTypes() {
-        return this.http.get<PortalTicketType[]>(`${this.baseUrl}/tickets/portal-types`);
+        return this.http.get<BackendPortalTicketType[]>(`${this.baseUrl}/tickets/portal-types`).pipe(
+            map(types => types.map(type => ({
+                id: type.id,
+                name: type.name,
+                ...(type.isRepair ? { repair: true } : {}),
+            } satisfies PortalTicketType))),
+        );
+    }
+    getRepairAssets() {
+        return this.http.get<BackendRepairAssetOption[]>(`${this.baseUrl}/tickets/repair-assets`).pipe(
+            map(assets => assets.map(asset => ({
+                id: asset.inventoryNumber ?? '',
+                recordId: String(asset.id),
+                name: asset.name,
+                owner: '',
+                status: 'В эксплуатации',
+                type: asset.assetClassName,
+                className: asset.assetClassName,
+                assetClassCode: asset.assetClassCode,
+                inventoryNumber: asset.inventoryNumber ?? undefined,
+                serialNumber: asset.serialNumber ?? undefined,
+                assignedUserId: asset.assignedUserId,
+            } satisfies AssetRecord))),
+        );
     }
     getRequesters() {
         return this.http.get<RequesterOption[]>(`${this.baseUrl}/tickets/requesters`);
@@ -551,7 +583,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
         );
     }
 
-    private getTicketLookups() {
+    getTicketLookups() {
         return this.http.get<BackendTicketLookups>(`${this.baseUrl}/tickets/lookups`).pipe(
             map(lookups => {
                 for (const type of lookups.types) {
@@ -604,6 +636,13 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     }
     getTenants() { return this.http.get<TenantRecord[]>(`${this.baseUrl}/tenants`); }
     getTenant(tenantId: number) { return this.http.get<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}`); }
+    resetTenantOwnerPassword(tenantId: number) {
+        return this.http.post<ResetTenantOwnerPasswordResponse>(
+            `${this.baseUrl}/tenants/${tenantId}/owner/reset-password`, {});
+    }
+    resetTenantOwnerMfa(tenantId: number) {
+        return this.http.post<{ message: string }>(`${this.baseUrl}/tenants/${tenantId}/owner/reset-mfa`, {});
+    }
     createTenant(request: CreateTenantRequest) { return this.http.post<TenantRecord>(`${this.baseUrl}/tenants`, request); }
     updateTenant(tenantId: number, request: UpdateTenantRequest) { return this.http.put<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}`, request); }
     setTenantActive(tenantId: number, isActive: boolean) { return this.http.patch<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}/status`, { isActive }); }
@@ -1075,6 +1114,22 @@ interface BackendAsset {
     attributes?: Record<string, string> | null;
 }
 
+interface BackendRepairAssetOption {
+    id: number;
+    inventoryNumber?: string | null;
+    serialNumber?: string | null;
+    name: string;
+    assetClassCode: string;
+    assetClassName: string;
+    assignedUserId: number | null;
+}
+
+interface BackendPortalTicketType {
+    id: number;
+    name: string;
+    isRepair?: boolean;
+}
+
 interface BackendAssetDetail {
     asset: BackendAsset;
     history?: {
@@ -1215,6 +1270,8 @@ const ASSET_MOVEMENT_TYPES: Record<string, string> = {
     'Перемещение между складами': 'relocate',
     'Выдача со склада': 'issue',
     'Возврат на склад': 'return',
+    'Передача другому сотруднику': 'transfer',
+    'Перемещение в другое место или подразделение': 'move_location',
 };
 
 const ASSET_LIFECYCLE_LABELS: Record<string, AssetLifecycle> = {

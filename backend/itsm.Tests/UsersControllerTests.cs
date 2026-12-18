@@ -7,9 +7,11 @@ using itsm.Domain.Entities;
 using itsm.Infrastructure.Persistence;
 using itsm.Infrastructure.Persistence.Services;
 using itsm.WebApi.Controllers;
+using itsm.WebApi.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace itsm.Tests;
@@ -36,7 +38,7 @@ public class UsersControllerTests
 
         var hasher = new Mock<IPasswordHasher>();
         var service = new UserAdminService(db, hasher.Object);
-        var controller = new UsersController(service)
+        var controller = new UsersController(service, Options.Create(new DeploymentOptions()))
         {
             ControllerContext = new ControllerContext
             {

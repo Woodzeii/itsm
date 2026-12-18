@@ -34,7 +34,7 @@ export interface CreateAdminUserRequest {
     username: string;
     email: string;
     fullName: string;
-    department: string;
+    department: string | null;
     managerId: number | null;
     tenantId: number | null;
     initialPassword: string;

@@ -45,6 +45,7 @@ import {
     Ticket,
     TicketType,
     TenantRecord,
+    ResetTenantOwnerPasswordResponse,
     SystemRoleOption,
     UserRecord,
 } from './workspace.models';
@@ -65,7 +66,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
 
     private readonly assets: AssetDetails[] = [
-        { id: 'LT-00231', name: 'Ноутбук Lenovo ThinkPad', owner: 'Анна Белова', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Ноутбук', type: 'Ноутбук', warehouse: 'Основной склад', location: 'Офис, этаж 3', department: 'Сервис-деск', attributes: { manufacturer: 'Lenovo', model: 'ThinkPad T14', serial_number: 'SN-LT-231' }, history: [{ id: 'ah1', event: 'Выдан со склада', actor: 'Иван Петров', createdAt: '2026-09-28 09:10', details: 'Основной склад → Анна Белова' }], movements: [], relatedTickets: [] },
+        { id: 'LT-00231', name: 'Ноутбук Lenovo ThinkPad', owner: 'Анна Белова', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Ноутбук', type: 'Ноутбук', assetClassCode: 'laptop', assignedUserId: 3, serialNumber: 'SN-LT-231', history: [{ id: 'ah1', event: 'Выдан со склада', actor: 'Иван Петров', createdAt: '2026-09-28 09:10', details: 'Основной склад → Анна Белова' }], movements: [], relatedTickets: [] },
         { id: 'SRV-00084', name: 'Сервер приложений CRM', owner: 'ИТ-инфраструктура', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Сервер', type: 'Сервер', warehouse: 'Основной склад', location: 'Серверная 1', department: 'ИТ-инфраструктура', attributes: { manufacturer: 'Dell', model: 'PowerEdge R650', rack: 'R1' }, history: [], movements: [], relatedTickets: [] },
         { id: 'MON-00142', name: 'Монитор Dell U2722D', owner: 'Анна Белова', status: 'В эксплуатации', lifecycle: 'В эксплуатации', className: 'Монитор', type: 'Монитор', warehouse: 'Основной склад', location: 'Офис, этаж 3', department: 'Дизайн', attributes: { manufacturer: 'Dell', model: 'U2722D', diagonal: '27' }, history: [], movements: [], relatedTickets: [] },
         { id: 'LIC-00097', name: 'Лицензия Figma Professional', owner: 'Дизайн-команда', status: 'Истекает через 14 дней', lifecycle: 'В эксплуатации', className: 'Лицензия', type: 'Лицензия', warehouse: '—', location: 'Облачная лицензия', department: 'Дизайн', attributes: { vendor: 'Figma', expiry_date: '2026-10-24' }, history: [], movements: [], relatedTickets: [] },
@@ -101,17 +102,35 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
     private readonly auth = inject(AuthService);
     private tenants: TenantRecord[] = [
-        { 
+        {
             id: 1, code: 'nocode', name: 'Nocode', isActive: true, createdAt: '2026-01-15T10:00:00Z',
-            maxUsers: 50, maxAssets: 500, maxTickets: 5000, maxStorageBytes: 5_368_709_120,
-            isBlocked: false, currentUserCount: 12, currentAssetCount: 120, currentTicketCount: 1250, currentStorageBytes: 1_073_741_824,
-            usersPercentage: 24, assetsPercentage: 24, ticketsPercentage: 25, storagePercentage: 20
+            maxUsers: 50, maxAssets: 500, maxTickets: 5000,
+            isBlocked: false, currentUserCount: 12, currentAssetCount: 120, currentTicketCount: 1250,
+            inactiveUserCount: 2, blockedUserCount: 0, lockedActiveUserCount: 0, activeUsersWithMfa: 9, mfaCoveragePercentage: 75,
+            openTicketCount: 48, closedTicketCount: 1202, overdueSlaTicketCount: 3,
+            ticketsCreatedLast7Days: 26, ticketsCreatedLast30Days: 104, lastActivityAt: '2026-02-01T10:00:00Z',
+            ticketStatusCounts: [
+                { code: 'new', name: 'Открыта', count: 12 },
+                { code: 'in_progress', name: 'В работе', count: 36 },
+                { code: 'closed', name: 'Закрыта', count: 1202 },
+            ],
+            firstAdmin: { userId: 1, login: 'owner.nocode', fullName: 'Владелец Nocode', email: 'owner@nocode.local', role: 'tenant_owner', isActive: true, isBlocked: false, isMfaEnabled: true },
+            usersPercentage: 24, assetsPercentage: 24, ticketsPercentage: 25
         },
-        { 
+        {
             id: 2, code: 'demo', name: 'Демонстрационный тенант', isActive: true, createdAt: '2026-02-01T14:30:00Z',
-            maxUsers: 100, maxAssets: 1000, maxTickets: 10000, maxStorageBytes: 10_737_418_240,
-            isBlocked: false, currentUserCount: 25, currentAssetCount: 300, currentTicketCount: 2500, currentStorageBytes: 2_147_483_648,
-            usersPercentage: 25, assetsPercentage: 30, ticketsPercentage: 25, storagePercentage: 20
+            maxUsers: 100, maxAssets: 1000, maxTickets: 10000,
+            isBlocked: false, currentUserCount: 25, currentAssetCount: 300, currentTicketCount: 2500,
+            inactiveUserCount: 3, blockedUserCount: 1, lockedActiveUserCount: 1, activeUsersWithMfa: 10, mfaCoveragePercentage: 40,
+            openTicketCount: 96, closedTicketCount: 2404, overdueSlaTicketCount: 8,
+            ticketsCreatedLast7Days: 54, ticketsCreatedLast30Days: 218, lastActivityAt: '2026-02-02T14:00:00Z',
+            ticketStatusCounts: [
+                { code: 'new', name: 'Открыта', count: 38 },
+                { code: 'in_progress', name: 'В работе', count: 58 },
+                { code: 'closed', name: 'Закрыта', count: 2404 },
+            ],
+            firstAdmin: { userId: 2, login: 'owner.demo', fullName: 'Владелец Demo', email: 'owner@demo.local', role: 'tenant_owner', isActive: true, isBlocked: false, isMfaEnabled: false },
+            usersPercentage: 25, assetsPercentage: 30, ticketsPercentage: 25
         },
     ];
 
@@ -228,8 +247,39 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         });
     }
 
-    getTickets(): Observable<Ticket[]> { return of([...this.tickets]); }
-    getAssets(): Observable<AssetRecord[]> { return of(this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset)); }
+    getTickets(includeClosed = false, statusCodes?: string[], search?: string): Observable<Ticket[]> {
+        let tickets = [...this.tickets];
+        if (statusCodes?.length) {
+            const statusNames = statusCodes.map(code => code === 'closed' ? 'Закрыта' : code);
+            tickets = tickets.filter(ticket => statusNames.includes(ticket.status));
+        } else if (!includeClosed) {
+            tickets = tickets.filter(ticket => ticket.status !== 'Закрыта');
+        }
+        if (search?.trim()) {
+            const term = search.trim().toLocaleLowerCase();
+            tickets = tickets.filter(ticket => `${ticket.ticketNumber ?? ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(term));
+        }
+        return of(tickets);
+    }
+    getAssets(includeWrittenOff = false, stages?: string[], search?: string): Observable<AssetRecord[]> {
+        let assets = this.assets.map(({ history, movements, relatedTickets, ...asset }) => asset);
+        if (!includeWrittenOff) assets = assets.filter(asset => asset.lifecycle !== 'Списан');
+        if (stages?.length) {
+            const stageNames = stages.map(stage => stage === 'Decommissioned' ? 'Списан' : stage);
+            assets = assets.filter(asset => !!asset.lifecycle && stageNames.includes(asset.lifecycle));
+        }
+        if (search?.trim()) {
+            const term = search.trim().toLocaleLowerCase();
+            assets = assets.filter(asset => `${asset.id} ${asset.name}`.toLocaleLowerCase().includes(term));
+        }
+        return of(assets);
+    }
+    getRepairAssets(): Observable<AssetRecord[]> {
+        const userId = this.auth.getUserId();
+        return of(this.assets
+            .filter(asset => asset.assignedUserId === userId && asset.lifecycle === 'В эксплуатации')
+            .map(({ history, movements, relatedTickets, ...asset }) => asset));
+    }
     getAssetClasses(): Observable<AssetClassOption[]> { return of(this.assetClasses.filter(assetClass => assetClass.active).map(assetClass => ({ ...assetClass, attributes: assetClass.attributes.map(attribute => ({ ...attribute, options: [...attribute.options] })) }))); }
     getEscalations(): Observable<Escalation[]> { return of([...this.escalations]); }
     acceptEscalation(ticketRef: string): Observable<void> {
@@ -283,7 +333,19 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         if (!status) return this.fail('Указан несуществующий статус заявки.');
         const ticket = this.findTicket(ticketId);
         if (!this.settings.statusTransitions[ticket.status]?.includes(status)) return this.fail(`Недопустимый переход: ${ticket.status} → ${status}`);
+        const repairAsset = ticket.type === 'Тикет на ремонт' && status === 'В работе' && ticket.assetId
+            ? this.findAsset(ticket.assetId)
+            : null;
+        if (repairAsset && !['На складе', 'В эксплуатации'].includes(repairAsset.lifecycle ?? '')
+            && repairAsset.lifecycle !== 'В ремонте')
+            return this.fail('Перед началом ремонта актив должен быть на складе или в эксплуатации.');
         ticket.status = status;
+        if (repairAsset && repairAsset.lifecycle !== 'В ремонте') {
+            const previousStage = repairAsset.lifecycle;
+            repairAsset.lifecycle = 'В ремонте';
+            repairAsset.status = 'В ремонте';
+            this.addAssetHistory(repairAsset, 'Этап изменен: В ремонте', 'Инженер ТП', `${previousStage} → В ремонте · Заявка ${ticket.id}`);
+        }
         if (status === 'Закрыта') ticket.closedOn = new Date().toISOString().slice(0, 10);
         this.recordTicketHistory(ticket, `Статус изменен: ${status}`, 'Инженер ТП');
         return of(ticket);
@@ -716,8 +778,8 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     getPortalTicketTypes(): Observable<PortalTicketType[]> {
         return of(this.ticketTypes
-            .filter(type => type.portalAvailable && !type.repair)
-            .map((type, index) => ({ id: index + 1, name: type.name })));
+            .filter(type => type.portalAvailable || type.repair)
+            .map((type, index) => ({ id: index + 1, name: type.name, repair: type.repair })));
     }
 
     getRequesters(): Observable<RequesterOption[]> {
@@ -734,7 +796,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
 
     createPortalTicket(request: PortalTicketRequest): Observable<Ticket> {
         const type = this.ticketTypes.find(item => item.name === request.type);
-        if (!type?.portalAvailable || type.repair) return this.fail('Этот тип заявки недоступен на портале.');
+        if (!type || type.repair || !type.portalAvailable) return this.fail('Этот тип заявки недоступен на портале.');
         const ticket = this.createTicket({ ...request, requesterLogin: this.auth.getLogin() });
         const created = this.tickets[0];
         created.comments = [...(created.comments ?? []), ...(request.attachments?.length ? [{ id: this.id('comment'), author: request.requester, message: `${request.attachments.length} файл(а) приложено к заявке.`, createdAt: this.now(), internal: false, attachments: request.attachments.map(file => file.name) }] : [])];
@@ -780,6 +842,21 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         return of({ ...tenant });
     }
 
+    resetTenantOwnerPassword(tenantId: number): Observable<ResetTenantOwnerPasswordResponse> {
+        if (this.settings.tenantMode !== 'saas') return this.fail('Управление тенантами доступно только в SaaS-поставке.');
+        const tenant = this.tenants.find(item => item.id === tenantId);
+        if (!tenant?.firstAdmin) return this.fail('Владелец тенанта не найден.');
+        return of({ tenantId, ownerUserId: tenant.firstAdmin.userId, temporaryPassword: 'Mock-Temporary-Password-9!' });
+    }
+
+    resetTenantOwnerMfa(tenantId: number): Observable<{ message: string }> {
+        if (this.settings.tenantMode !== 'saas') return this.fail('Управление тенантами доступно только в SaaS-поставке.');
+        const tenant = this.tenants.find(item => item.id === tenantId);
+        if (!tenant?.firstAdmin) return this.fail('Владелец тенанта не найден.');
+        tenant.firstAdmin = { ...tenant.firstAdmin, isMfaEnabled: false };
+        return of({ message: 'MFA владельца сброшена.' });
+    }
+
     createTenant(request: CreateTenantRequest): Observable<TenantRecord> {
         if (this.settings.tenantMode !== 'saas') return this.fail('Управление тенантами доступно только в SaaS-поставке.');
         const name = request.name.trim();
@@ -794,16 +871,35 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             maxUsers: request.maxUsers ?? 100,
             maxAssets: request.maxAssets ?? 1000,
             maxTickets: request.maxTickets ?? 10000,
-            maxStorageBytes: request.maxStorageBytes ?? 10_737_418_240,
             isBlocked: false,
             currentUserCount: 0,
             currentAssetCount: 0,
             currentTicketCount: 0,
-            currentStorageBytes: 0,
+            inactiveUserCount: 0,
+            blockedUserCount: 0,
+            lockedActiveUserCount: 0,
+            activeUsersWithMfa: 0,
+            mfaCoveragePercentage: 0,
+            openTicketCount: 0,
+            closedTicketCount: 0,
+            overdueSlaTicketCount: 0,
+            ticketsCreatedLast7Days: 0,
+            ticketsCreatedLast30Days: 0,
+            lastActivityAt: null,
+            ticketStatusCounts: [],
             usersPercentage: 0,
             assetsPercentage: 0,
             ticketsPercentage: 0,
-            storagePercentage: 0,
+            firstAdmin: {
+                userId: 0,
+                login: request.firstAdminLogin,
+                fullName: request.firstAdminFullName,
+                email: request.firstAdminEmail,
+                role: 'tenant_owner',
+                isActive: true,
+                isBlocked: false,
+                isMfaEnabled: false,
+            },
         };
         this.tenants.unshift(tenant);
         return of({ ...tenant });
@@ -814,17 +910,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         const tenant = this.tenants.find(t => t.id === tenantId);
         if (!tenant) return this.fail('Тенант не найден.');
         
-        if (request.name) tenant.name = request.name;
         if (request.maxUsers) tenant.maxUsers = request.maxUsers;
         if (request.maxAssets) tenant.maxAssets = request.maxAssets;
         if (request.maxTickets) tenant.maxTickets = request.maxTickets;
-        if (request.maxStorageBytes) tenant.maxStorageBytes = request.maxStorageBytes;
         
         // Пересчитываем проценты
         tenant.usersPercentage = tenant.maxUsers > 0 ? (tenant.currentUserCount / tenant.maxUsers) * 100 : 0;
         tenant.assetsPercentage = tenant.maxAssets > 0 ? (tenant.currentAssetCount / tenant.maxAssets) * 100 : 0;
         tenant.ticketsPercentage = tenant.maxTickets > 0 ? (tenant.currentTicketCount / tenant.maxTickets) * 100 : 0;
-        tenant.storagePercentage = tenant.maxStorageBytes > 0 ? (tenant.currentStorageBytes / tenant.maxStorageBytes) * 100 : 0;
         
         return of({ ...tenant });
     }

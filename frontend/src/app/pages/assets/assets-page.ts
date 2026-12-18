@@ -1,18 +1,20 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
-import { AssetClassAttributeOption, AssetClassOption, AssetDetails, AssetMovement, AssetRecord } from '../../core/workspace/workspace.models';
+import { AssetClassAttributeOption, AssetClassOption, AssetDetails, AssetMovement, AssetRecord, UserRecord } from '../../core/workspace/workspace.models';
+import { MultiSelectDropdownComponent, MultiSelectOption } from '../../shared/multi-select-dropdown/multi-select-dropdown';
+import { Subject, Subscription, catchError, map, of, switchMap } from 'rxjs';
 
 type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
 
 @Component({
     selector: 'app-assets-page',
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, MultiSelectDropdownComponent],
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Рабочее пространство / Учёт активов</p><h1>Активы</h1></div><button class="primary" type="button" (click)="showCreate = !showCreate">＋ Новый актив</button></header>
@@ -48,7 +50,16 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
 
       <div class="asset-layout">
         <section class="panel register">
-          <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" placeholder="Название или ID" /></label></header>
+          <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" (ngModelChange)="onAssetFiltersChange()" placeholder="Название или ID" /></label></header>
+          <div class="registry-filters">
+            <app-multi-select-dropdown
+              [options]="lifecycleStageOptionsForDropdown"
+              [selectedValues]="selectedLifecycleStages"
+              [defaultValues]="defaultLifecycleStages"
+              allLabel="Все этапы"
+              activeLabel="Активные этапы"
+              (selectedValuesChange)="onLifecycleStagesChange($event)" />
+          </div>
           <div class="asset-list">
             @for (asset of filteredAssets; track asset.recordId || asset.id) {
               <button type="button" class="asset-row" [class.selected]="selected?.id === asset.id" (click)="select(asset)">
@@ -76,6 +87,8 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
                 <label>Идентификатор<input name="assetId" [(ngModel)]="edit.id" [disabled]="!!selected.id" [placeholder]="selected.id ? '' : 'Присвоить инвентарный номер'" /></label>
                 <label>Наименование<input name="assetName" [(ngModel)]="edit.name" required /></label>
                 <label>Этап жизненного цикла<input [value]="selected.lifecycle" disabled /></label>
+                <label>Закреплён за<input [value]="selected.owner && selected.owner !== '—' ? selected.owner : 'Не закреплён'" disabled /></label>
+                <label>Склад<input [value]="selected.warehouse || (selected.lifecycle === 'На складе' ? 'Не указан' : '—')" disabled /></label>
                 <label>Место<select name="locationCode" [(ngModel)]="edit.locationCode"><option [ngValue]="null">Без изменения</option>@for (value of locations; track value.code) { <option [ngValue]="value.code" [disabled]="value.isArchived">{{ value.name }} · {{ value.code }}{{ value.isArchived ? ' · архив' : '' }}</option> }</select></label>
                 <label>Подразделение<select name="departmentCode" [(ngModel)]="edit.departmentCode"><option [ngValue]="null">Без изменения</option>@for (value of departments; track value.code) { <option [ngValue]="value.code" [disabled]="value.isArchived">{{ value.name }} · {{ value.code }}{{ value.isArchived ? ' · архив' : '' }}</option> }</select></label>
                 @for (attribute of selectedAttributes; track attribute.code) {
@@ -123,29 +136,36 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
                 <form class="movement-form" (ngSubmit)="moveAsset()">
                   <label>Вид движения<select name="kind" [(ngModel)]="movement.kind">
                     @if (selected.lifecycle === 'Закуплен') { <option>Поступление на склад</option> }
-                    @if (selected.lifecycle === 'На складе') { <option>Выдача со склада</option><option>Перемещение между складами</option> }
-                    @if (selected.lifecycle === 'В эксплуатации') { <option>Возврат на склад</option> }
+                    @if (selected.lifecycle === 'На складе') { <option>Выдача со склада</option><option>Перемещение между складами</option><option>Перемещение в другое место или подразделение</option> }
+                    @if (selected.lifecycle === 'В эксплуатации') { <option>Возврат на склад</option><option>Передача другому сотруднику</option><option>Перемещение в другое место или подразделение</option> }
                   </select></label>
-                  @if (selected.lifecycle !== 'Закуплен') {
-                    <label>Откуда<input name="from" [(ngModel)]="movement.from" required /></label>
-                    <label>Куда / кому<input name="to" [(ngModel)]="movement.to" required /></label>
+                  @if (movement.kind === 'Выдача со склада' || movement.kind === 'Передача другому сотруднику') {
+                    <label>Сотрудник-получатель<input name="movementUserSearch" list="movementUsers" [(ngModel)]="movementUserQuery" (ngModelChange)="selectMovementUser($event)" placeholder="Имя, логин или email" required /><datalist id="movementUsers">@for (user of activeUsers; track user.id) { <option [value]="userAutocompleteLabel(user)"></option> }</datalist></label>
                   }
-                  @if (movement.kind === 'Выдача со склада') { <label>ID сотрудника-получателя<input type="number" min="1" name="toUserId" [(ngModel)]="movement.toUserId" required /></label> }
-                  @if (movement.kind !== 'Выдача со склада') { <label>Склад-получатель<select name="toWarehouseCode" [(ngModel)]="movement.toWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of activeWarehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
-                  <button class="primary" type="submit" [disabled]="(movement.kind !== 'Выдача со склада' && !movement.toWarehouseCode) || (movement.kind === 'Поступление на склад' ? !selected.id.trim() : !movement.from.trim() || !movement.to.trim())">{{ movement.kind === 'Поступление на склад' ? 'Разместить на складе' : 'Оформить' }}</button>
+                  @if (movement.kind === 'Поступление на склад' || movement.kind === 'Возврат на склад' || movement.kind === 'Перемещение между складами') { <label>Склад-получатель<select name="toWarehouseCode" [(ngModel)]="movement.toWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of activeWarehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
+                  @if (movement.kind === 'Перемещение в другое место или подразделение') {
+                    <label>Место назначения<select name="toLocationCode" [(ngModel)]="movement.toLocationCode"><option [ngValue]="null">Не выбрано</option>@for (value of activeLocations; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label>
+                    <label>Подразделение назначения<select name="toDepartmentCode" [(ngModel)]="movement.toDepartmentCode"><option [ngValue]="null">Не выбрано</option>@for (value of activeDepartments; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label>
+                  }
+                  <button class="primary" type="submit" [disabled]="!movementTargetValid(selected)">{{ movement.kind === 'Поступление на склад' ? 'Разместить на складе' : 'Оформить' }}</button>
                 </form>
               }
               @if (isEngineer && ['На складе', 'В эксплуатации'].includes(selected.lifecycle || '')) {
                 <form class="repair-form" (ngSubmit)="createRepair()"><label>Тикет на ремонт<input name="repairTitle" [(ngModel)]="repairTitle" placeholder="Что требуется проверить или исправить" required /></label><button class="secondary" type="submit">Создать тикет на ремонт</button></form>
               }
               @if (isEngineer && selected.lifecycle === 'В ремонте' && activeRepairTicket) {
-              <form class="repair-form close-repair" (ngSubmit)="closeRepair()"><strong>{{ activeRepairTicket.id }} · {{ activeRepairTicket.title }}</strong><label>Результат ремонта<select name="repairResult" [(ngModel)]="repairResult"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label><label>ID сотрудника для возврата в эксплуатацию (если не назначен)<input type="number" min="1" name="repairToUserId" [(ngModel)]="repairToUserId" /></label><label>Код склада для возврата (если не задан)<input name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" /></label><label>Что ремонтировалось и что менялось *<textarea name="workDescription" [(ngModel)]="workDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!workDescription.trim()">Закрыть тикет ремонта</button></form>
+              <form class="repair-form close-repair" (ngSubmit)="closeRepair()"><strong>{{ activeRepairTicket.id }} · {{ activeRepairTicket.title }}</strong><label>Результат ремонта<select name="repairResult" [(ngModel)]="repairResult" (ngModelChange)="onRepairResultChange()"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label>
+                @if (repairResult === 'В эксплуатацию') { <label>Сотрудник *<input name="repairUserSearch" list="repairUsers" [(ngModel)]="repairUserQuery" (ngModelChange)="selectRepairUser($event)" placeholder="Имя, логин или email" [required]="repairResult === 'В эксплуатацию'" /><datalist id="repairUsers">@for (user of activeUsers; track user.id) { <option [value]="userAutocompleteLabel(user)"></option> }</datalist></label> }
+                @if (repairResult === 'На склад') { <label>Склад *<select name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of activeWarehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
+                <label>Что ремонтировалось и что менялось *<textarea name="workDescription" [(ngModel)]="workDescription" required></textarea></label>
+                @if (closeRepairError) { <p class="message error">{{ closeRepairError }}</p> }
+                <button class="primary" type="submit">Закрыть тикет ремонта</button></form>
               }
               <div class="movement-list">@for (item of selected.movements; track item.id) {
                 <article><strong>{{ item.kind }}</strong><span>{{ item.from }} → {{ item.to }}</span><small>{{ item.createdAt }} · {{ item.actor }}</small></article>
               } @if (!selected.movements.length) { <p class="empty">Движений пока нет</p> }</div>
             }
-          } @else { <div class="select-empty"><h2>Выберите актив</h2><p>Карточка, история, движения и связанные заявки отображаются здесь.</p></div> }
+          } @else if (assetLoading) { <div class="select-empty"><h2>Загрузка актива...</h2></div> } @else { <div class="select-empty"><h2>Выберите актив</h2><p>Карточка, история, движения и связанные заявки отображаются здесь.</p></div> }
         </section>
       </div>
     </section>
@@ -163,6 +183,9 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     .danger { background:#fff0f0; color:#bb4141; } .quiet { background:#f2f4f7; color:#526070; }
     .asset-layout { display:grid; grid-template-columns:minmax(260px,340px) minmax(0,1fr); gap:15px; align-items:start; }
     .register { overflow:hidden; } .panel-head { min-height:64px; padding:12px 14px; border-bottom:1px solid #edf0f4; }
+    .registry-filters { display:flex; align-items:center; padding:10px 14px; border-bottom:1px solid #edf0f4; }
+    .registry-filters app-multi-select-dropdown { width:100%; }
+    .registry-filters select { min-width:170px; min-height:34px; }
     .panel-head small { color:#929baa; font-size:10px; }
     .search { display:flex; align-items:center; gap:5px; color:#8792a0; font-size:18px; }
     .search input { width:130px; height:31px; padding:0 8px; border:1px solid #e0e5eb; border-radius:5px; font-size:10px; }
@@ -208,22 +231,41 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     @media(max-width:680px) { .page { padding:20px 13px 28px; } .heading { align-items:flex-start; flex-direction:column; } .asset-list { grid-template-columns:1fr; } .detail { padding:13px; } .card-form,.create,.history-filters { grid-template-columns:1fr; } .create h2,.form-note,.form-actions { grid-column:auto; } .movement-form,.repair-form,.close-repair { grid-template-columns:1fr; } .close-repair label:nth-of-type(2) { grid-column:auto; } .movement-list article { grid-template-columns:1fr; gap:4px; } .card-actions { flex-wrap:wrap; } }
   `],
 })
-export class AssetsPageComponent implements OnInit {
+export class AssetsPageComponent implements OnInit, OnDestroy {
     private readonly workspace = inject(HttpWorkspaceApiService);
     private readonly auth = inject(AuthService);
     private readonly dictionaryApi = inject(DictionaryApiService);
     private readonly cdr = inject(ChangeDetectorRef);
+    private readonly assetSelection$ = new Subject<{ key: string; sequence: number }>();
+    private assetSelectionSubscription?: Subscription;
+    private assetSelectionSequence = 0;
+    private activeAssetSequence = 0;
 
     assets: AssetRecord[] = [];
     assetClasses: AssetClassOption[] = [];
     warehouses: DictionaryValueDto[] = [];
     locations: DictionaryValueDto[] = [];
     departments: DictionaryValueDto[] = [];
+    users: UserRecord[] = [];
+    includeWrittenOff = false;
+    selectedLifecycleStages: string[] = [];
+    lifecycleStageOptions = [
+        { code: 'Purchased', name: 'Закуплен' },
+        { code: 'InStock', name: 'На складе' },
+        { code: 'InUse', name: 'В эксплуатации' },
+        { code: 'InRepair', name: 'В ремонте' },
+        { code: 'Decommissioned', name: 'Списан' },
+    ];
+    defaultLifecycleStages = ['Purchased', 'InStock', 'InUse', 'InRepair'];
+    get lifecycleStageOptionsForDropdown(): MultiSelectOption[] {
+        return this.lifecycleStageOptions.map(stage => ({ value: stage.code, label: stage.name }));
+    }
     selected: AssetDetails | null = null;
     query = '';
     tab: AssetTab = 'card';
     showCreate = false;
     isEngineer = false;
+    assetLoading = false;
     error = '';
     notice = '';
     repairTitle = '';
@@ -231,10 +273,13 @@ export class AssetsPageComponent implements OnInit {
     repairResult: 'В эксплуатацию' | 'На склад' | 'Списать' = 'В эксплуатацию';
     repairToUserId: number | null = null;
     repairToWarehouseCode: string | null = null;
+    closeRepairError = '';
+    movementUserQuery = '';
+    repairUserQuery = '';
     draft = { id: '', serialNumber: '', name: '', type: '', className: '', owner: '', warehouse: '', warehouseCode: null as string | null, locationCode: null as string | null, departmentCode: null as string | null };
     draftAttributes: Record<string, string | number | boolean> = {};
     edit = { id: '', name: '', locationCode: null as string | null, departmentCode: null as string | null, attributes: {} as Record<string, string | number | boolean> };
-    movement = { kind: 'Выдача со склада', from: '', to: '', toUserId: null as number | null, toWarehouseCode: null as string | null };
+    movement = { kind: 'Выдача со склада', from: '', to: '', toUserId: null as number | null, toWarehouseCode: null as string | null, toLocationCode: null as string | null, toDepartmentCode: null as string | null };
     ticketTypeFilter = '';
     ticketStatusFilter = '';
     ticketPriorityFilter = '';
@@ -244,12 +289,18 @@ export class AssetsPageComponent implements OnInit {
 
     get filteredAssets(): AssetRecord[] {
         const query = this.query.toLocaleLowerCase();
-        return this.assets.filter(asset => `${asset.id} ${asset.name} ${asset.owner} ${asset.className} ${asset.lifecycle}`.toLocaleLowerCase().includes(query));
+        return this.assets.filter(asset =>
+            (this.includeWrittenOff || asset.lifecycle !== 'Списан')
+            && (!this.selectedLifecycleStages.length
+                || this.selectedLifecycleStages.some(stage =>
+                    this.lifecycleStageOptions.find(option => option.code === stage)?.name === asset.lifecycle))
+            && `${asset.id} ${asset.name} ${asset.owner} ${asset.className} ${asset.lifecycle}`.toLocaleLowerCase().includes(query));
     }
     get activeAssetClasses(): AssetClassOption[] { return this.assetClasses.filter(assetClass => assetClass.active); }
     get activeWarehouses(): DictionaryValueDto[] { return this.warehouses.filter(value => !value.isArchived); }
     get activeLocations(): DictionaryValueDto[] { return this.locations.filter(value => !value.isArchived); }
     get activeDepartments(): DictionaryValueDto[] { return this.departments.filter(value => !value.isArchived); }
+    get activeUsers(): UserRecord[] { return this.users.filter(user => user.isActive); }
     get createAttributes(): AssetClassAttributeOption[] { return this.activeAssetClasses.find(assetClass => assetClass.name === this.draft.className)?.attributes ?? []; }
     get selectedAttributes(): AssetClassAttributeOption[] { return this.assetClasses.find(assetClass => assetClass.name === this.selected?.className)?.attributes ?? []; }
     get relatedTicketTypes(): string[] { return [...new Set((this.selected?.relatedTickets ?? []).map(ticket => ticket.type).filter((value): value is string => !!value))]; }
@@ -270,20 +321,79 @@ export class AssetsPageComponent implements OnInit {
     get activeRepairTicket() { return this.selected?.relatedTickets.find(ticket => ticket.type === 'Тикет на ремонт' && ticket.status !== 'Закрыта'); }
 
     ngOnInit(): void {
-        this.isEngineer = this.auth.canRead();
+        const role = typeof this.auth.getRole === 'function' ? this.auth.getRole() : null;
+        this.isEngineer = role
+            ? role === 'agent' || role === 'admin' || role === 'tenant_owner'
+            : this.auth.canRead();
+        this.selectedLifecycleStages = [...this.defaultLifecycleStages];
+        this.assetSelectionSubscription = this.assetSelection$.pipe(
+            switchMap(selection => this.workspace.getAssetDetails(selection.key).pipe(
+                map(details => ({ details, error: null as unknown, sequence: selection.sequence })),
+                catchError(error => of({ details: null, error, sequence: selection.sequence })),
+            ))
+        ).subscribe(result => {
+            if (result.sequence !== this.activeAssetSequence) return;
+            this.assetLoading = false;
+            if (result.error) {
+                this.error = result.error?.message ?? 'Не удалось загрузить карточку актива';
+                this.cdr.detectChanges();
+                return;
+            }
+            if (!result.details) return;
+            this.applyAssetDetails(result.details);
+        });
         this.workspace.getAssetClasses().subscribe({ next: classes => { this.assetClasses = classes; if (!this.draft.className && classes.length) this.onCreateClassChange(classes[0].name); }, error: err => this.error = `Не удалось загрузить классы активов: ${err.message}` });
         this.loadDictionaryValues('warehouses', values => this.warehouses = values);
         this.loadDictionaryValues('locations', values => this.locations = values);
         this.loadDictionaryValues('departments', values => this.departments = values);
+        this.workspace.getUsers().subscribe({
+            next: users => this.users = users,
+            error: err => this.error = `Не удалось загрузить пользователей: ${err.message}`,
+        });
         this.loadAssets();
     }
 
     select(asset: AssetRecord): void {
         this.tab = 'card';
-      this.workspace.getAssetDetails(asset.recordId || asset.id).subscribe({
-            next: details => { this.selected = details; this.edit = { id: details.id, name: details.name, locationCode: details.locationCode ?? null, departmentCode: details.departmentCode ?? null, attributes: this.parseAttributes(details.attributes ?? {}, details.className) }; this.movement = { kind: details.lifecycle === 'Закуплен' ? 'Поступление на склад' : details.lifecycle === 'На складе' ? 'Выдача со склада' : 'Возврат на склад', from: details.lifecycle === 'Закуплен' ? 'Закупка' : details.owner, to: '', toUserId: null, toWarehouseCode: null }; },
-            error: err => this.error = err.message,
-        });
+        const key = asset.recordId || asset.id;
+        this.activeAssetSequence++;
+        const sequence = this.activeAssetSequence;
+        this.selected = null;
+        this.assetLoading = true;
+        this.error = '';
+        this.assetSelection$.next({ key, sequence });
+    }
+
+    private applyAssetDetails(details: AssetDetails): void {
+        this.selected = details;
+        this.edit = {
+            id: details.id,
+            name: details.name,
+            locationCode: details.locationCode ?? null,
+            departmentCode: details.departmentCode ?? null,
+            attributes: this.parseAttributes(details.attributes ?? {}, details.className),
+        };
+        this.movement = {
+            kind: details.lifecycle === 'Закуплен' ? 'Поступление на склад'
+                : details.lifecycle === 'На складе' ? 'Выдача со склада'
+                    : details.lifecycle === 'В эксплуатации' ? 'Возврат на склад'
+                        : 'Выдача со склада',
+            from: '', to: '', toUserId: null, toWarehouseCode: null,
+            toLocationCode: null, toDepartmentCode: null,
+        };
+        this.movementUserQuery = '';
+        if (details.lifecycle === 'В ремонте') {
+            this.repairToUserId = details.assignedUserId ?? null;
+            this.repairToWarehouseCode = details.warehouseCode ?? null;
+            this.repairUserQuery = details.assignedUserId != null
+                ? this.userAutocompleteLabel(this.users.find(user => user.id === details.assignedUserId) ?? {
+                    id: details.assignedUserId, fullName: details.owner, username: '', email: '',
+                    department: '', managerId: null, isActive: true, roleIds: [],
+                })
+                : '';
+        }
+        this.assetLoading = false;
+        this.cdr.detectChanges();
     }
 
     createAsset(): void {
@@ -308,15 +418,75 @@ export class AssetsPageComponent implements OnInit {
     moveAsset(): void {
         if (!this.selected) return;
         const request: AssetMovement = { id: '', ...this.movement, actor: '', createdAt: '' };
-        const { kind, from, to, toUserId, toWarehouseCode } = request;
+        const { kind, toUserId, toWarehouseCode, toLocationCode, toDepartmentCode } = request as AssetMovement & typeof this.movement;
+        const targetUser = this.activeUsers.find(user => user.id === toUserId);
         const targetWarehouse = this.activeWarehouses.find(value => value.code === toWarehouseCode);
+        const targetLocation = this.activeLocations.find(value => value.code === toLocationCode);
+        const targetDepartment = this.activeDepartments.find(value => value.code === toDepartmentCode);
+        const source = this.selected.owner && this.selected.owner !== '—'
+            ? this.selected.owner
+            : this.selected.warehouse || 'Текущее состояние актива';
+        const target = kind === 'Выдача со склада' || kind === 'Передача другому сотруднику'
+            ? targetUser?.fullName || targetUser?.username || ''
+            : kind === 'Перемещение в другое место или подразделение'
+                ? [targetLocation?.name, targetDepartment?.name].filter(Boolean).join(' / ')
+                : targetWarehouse?.name || toWarehouseCode || '';
         this.workspace.moveAsset(this.selected.recordId || this.selected.id, {
             kind,
-            from: kind === 'Поступление на склад' ? 'Закупка' : from,
-            to: kind === 'Поступление на склад' ? targetWarehouse?.name ?? toWarehouseCode ?? '' : to,
-            toUserId: kind === 'Выдача со склада' ? toUserId ?? undefined : undefined,
-            toWarehouseCode: kind !== 'Выдача со склада' ? toWarehouseCode ?? undefined : undefined,
+            from: source,
+            to: target,
+            toUserId: (kind === 'Выдача со склада' || kind === 'Передача другому сотруднику') ? toUserId ?? undefined : undefined,
+            toWarehouseCode: (kind === 'Поступление на склад' || kind === 'Возврат на склад' || kind === 'Перемещение между складами') ? toWarehouseCode ?? undefined : undefined,
+            toLocationCode: kind === 'Перемещение в другое место или подразделение' ? toLocationCode ?? undefined : undefined,
+            toDepartmentCode: kind === 'Перемещение в другое место или подразделение' ? toDepartmentCode ?? undefined : undefined,
         }).subscribe({ next: asset => { this.selected = asset; this.notice = 'Движение оформлено, дата и время зарегистрированы.'; this.loadAssets(asset.recordId || asset.id); }, error: err => this.error = err.message });
+    }
+
+    movementTargetValid(selected: AssetDetails): boolean {
+        if (this.movement.kind === 'Поступление на склад' || this.movement.kind === 'Возврат на склад' || this.movement.kind === 'Перемещение между складами')
+            return !!this.movement.toWarehouseCode;
+        if (this.movement.kind === 'Выдача со склада' || this.movement.kind === 'Передача другому сотруднику')
+            return !!this.movement.toUserId;
+        if (this.movement.kind === 'Перемещение в другое место или подразделение')
+            return !!(this.movement.toLocationCode || this.movement.toDepartmentCode);
+        return !!selected.id.trim();
+    }
+
+    userAutocompleteLabel(user: UserRecord): string {
+        const name = user.fullName || user.username;
+        const details = [user.username, user.email, user.department].filter(Boolean);
+        return details.length ? `${name} · ${details.join(' · ')}` : name;
+    }
+
+    selectMovementUser(value: string): void {
+        const user = this.activeUsers.find(candidate =>
+            this.userAutocompleteLabel(candidate).toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || (candidate.fullName || '').toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.username.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.email.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+        this.movement.toUserId = user?.id ?? null;
+    }
+
+    selectRepairUser(value: string): void {
+        const user = this.activeUsers.find(candidate =>
+            this.userAutocompleteLabel(candidate).toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || (candidate.fullName || '').toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.username.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.email.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+        this.repairToUserId = user?.id ?? null;
+    }
+
+    onRepairResultChange(): void {
+        if (this.repairResult !== 'В эксплуатацию') this.repairToUserId = null;
+        if (this.repairResult !== 'На склад') this.repairToWarehouseCode = null;
+        if (this.repairResult === 'В эксплуатацию' && this.selected?.assignedUserId != null) {
+            const user = this.users.find(candidate => candidate.id === this.selected?.assignedUserId);
+            if (user) this.repairUserQuery = this.userAutocompleteLabel(user);
+            this.repairToUserId = this.selected.assignedUserId;
+        }
+        if (this.repairResult === 'На склад') {
+            this.repairToWarehouseCode = this.selected?.warehouseCode ?? null;
+        }
     }
 
     createRepair(): void {
@@ -326,6 +496,19 @@ export class AssetsPageComponent implements OnInit {
 
     closeRepair(): void {
         if (!this.activeRepairTicket || !this.selected) return;
+        this.closeRepairError = '';
+        if (!this.workDescription.trim()) {
+            this.closeRepairError = 'Опишите, что ремонтировалось и что менялось.';
+            return;
+        }
+        if (this.repairResult === 'В эксплуатацию' && !this.repairToUserId) {
+            this.closeRepairError = 'Для возврата в эксплуатацию выберите сотрудника.';
+            return;
+        }
+        if (this.repairResult === 'На склад' && !this.repairToWarehouseCode) {
+            this.closeRepairError = 'Для возврата на склад выберите склад.';
+            return;
+        }
         this.workspace.closeRepairTicket(this.activeRepairTicket.id, {
             result: this.repairResult,
             workDescription: this.workDescription,
@@ -372,8 +555,18 @@ export class AssetsPageComponent implements OnInit {
       return Object.fromEntries(Object.entries(attributes).map(([code, value]) => [code, String(value)]));
     }
 
+    onAssetFiltersChange(): void {
+        this.loadAssets();
+    }
+
+    onLifecycleStagesChange(stages: string[]): void {
+        this.selectedLifecycleStages = stages ?? [];
+        this.includeWrittenOff = this.selectedLifecycleStages.includes('Decommissioned');
+        this.loadAssets();
+    }
+
     private loadAssets(selectId?: string): void {
-        this.workspace.getAssets().subscribe({
+        this.workspace.getAssets(this.includeWrittenOff, this.selectedLifecycleStages, this.query).subscribe({
             next: assets => {
                 this.assets = assets;
                 const target = selectId
@@ -389,6 +582,10 @@ export class AssetsPageComponent implements OnInit {
                 this.cdr.detectChanges();
             },
         });
+    }
+
+    ngOnDestroy(): void {
+        this.assetSelectionSubscription?.unsubscribe();
     }
 
     private loadDictionaryValues(code: string, onLoaded: (values: DictionaryValueDto[]) => void): void {

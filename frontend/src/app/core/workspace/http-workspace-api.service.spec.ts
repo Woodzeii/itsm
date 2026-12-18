@@ -590,9 +590,43 @@ describe('HttpWorkspaceApiService backend contract', () => {
 
         const request = http.expectOne(`${environment.apiBaseUrl}/tickets/portal-types`);
         expect(request.request.method).toBe('GET');
-        request.flush([{ id: 1, name: 'Инцидент' }]);
+        request.flush([{ id: 1, name: 'Инцидент' }, { id: 5, name: 'Тикет на ремонт', isRepair: true }]);
 
-        expect(types).toEqual([{ id: 1, name: 'Инцидент' }]);
+        expect(types).toEqual([
+            { id: 1, name: 'Инцидент' },
+            { id: 5, name: 'Тикет на ремонт', repair: true },
+        ]);
+    });
+
+    it('loads only the current user repair assets', () => {
+        let assets: unknown;
+        service.getRepairAssets().subscribe(result => assets = result);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/tickets/repair-assets`);
+        expect(request.request.method).toBe('GET');
+        request.flush([{
+            id: 42,
+            inventoryNumber: 'INV-42',
+            serialNumber: 'SN-42',
+            name: 'Ноутбук',
+            assetClassCode: 'laptop',
+            assetClassName: 'Ноутбук',
+            assignedUserId: 7,
+        }]);
+
+        expect(assets).toEqual([{
+            id: 'INV-42',
+            recordId: '42',
+            name: 'Ноутбук',
+            owner: '',
+            status: 'В эксплуатации',
+            type: 'Ноутбук',
+            className: 'Ноутбук',
+            assetClassCode: 'laptop',
+            inventoryNumber: 'INV-42',
+            serialNumber: 'SN-42',
+            assignedUserId: 7,
+        }]);
     });
 
     it('creates a portal ticket with its selected type and three built-in fields', () => {

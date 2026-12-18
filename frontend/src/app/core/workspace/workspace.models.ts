@@ -99,6 +99,7 @@ export interface CriticalityLevelOption {
 export interface PortalTicketType {
     id: number;
     name: string;
+    repair?: boolean;
 }
 
 export interface TicketFormType {
@@ -463,7 +464,6 @@ export interface TenantRecord {
     maxUsers: number;
     maxAssets: number;
     maxTickets: number;
-    maxStorageBytes: number;
 
     // Блокировки
     isBlocked: boolean;
@@ -475,13 +475,47 @@ export interface TenantRecord {
     currentUserCount: number;
     currentAssetCount: number;
     currentTicketCount: number;
-    currentStorageBytes: number;
+    inactiveUserCount: number;
+    blockedUserCount: number;
+    lockedActiveUserCount: number;
+    activeUsersWithMfa: number;
+    mfaCoveragePercentage: number;
+    openTicketCount: number;
+    closedTicketCount: number;
+    overdueSlaTicketCount: number;
+    ticketsCreatedLast7Days: number;
+    ticketsCreatedLast30Days: number;
+    lastActivityAt: string | null;
+    ticketStatusCounts: TenantTicketStatusCount[];
+    firstAdmin?: TenantAdminContact | null;
 
     // Вычисляемые проценты
     usersPercentage: number;
     assetsPercentage: number;
     ticketsPercentage: number;
-    storagePercentage: number;
+}
+
+export interface TenantTicketStatusCount {
+    code: string;
+    name: string;
+    count: number;
+}
+
+export interface TenantAdminContact {
+    userId: number;
+    login: string;
+    fullName: string;
+    email: string;
+    role: string;
+    isActive: boolean;
+    isBlocked: boolean;
+    isMfaEnabled: boolean;
+}
+
+export interface ResetTenantOwnerPasswordResponse {
+    tenantId: number;
+    ownerUserId: number;
+    temporaryPassword: string;
 }
 
 export interface TenantUserQuota {
@@ -503,15 +537,12 @@ export interface CreateTenantRequest {
     maxUsers?: number;
     maxAssets?: number;
     maxTickets?: number;
-    maxStorageBytes?: number;
 }
 
 export interface UpdateTenantRequest {
-    name?: string;
     maxUsers?: number;
     maxAssets?: number;
     maxTickets?: number;
-    maxStorageBytes?: number;
 }
 
 export interface UpdateTenantStatusRequest {

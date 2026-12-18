@@ -2,11 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRouteSnapshot, CanActivateFn, UrlTree, convertToParamMap, provideRouter } from '@angular/router';
 import { AuthApi } from './auth-api';
 import {
+    adminAccessGuard,
     adminOnlyAccessGuard,
     internalAccessGuard,
+    passwordChangeGuard,
     portalAccessGuard,
     roleSelectionRequiredGuard,
     selectRoleGuard,
+    tenantAdminAccessGuard,
 } from './role.guard';
 
 function runGuard(
@@ -64,6 +67,17 @@ describe('role selection guards', () => {
         setSession(['admin', 'agent'], null);
 
         expect(redirectTarget(runGuard(roleSelectionRequiredGuard))).toBe('/select-role');
+    });
+
+    it('requires a forced password change before opening workspace routes', () => {
+        setSession(['tenant_owner'], 'tenant_owner');
+        localStorage.setItem('itsm_must_change_password', 'true');
+
+        expect(redirectTarget(runGuard(roleSelectionRequiredGuard))).toBe('/change-password');
+        expect(runGuard(passwordChangeGuard)).toBe(true);
+
+        localStorage.setItem('itsm_must_change_password', 'false');
+        expect(redirectTarget(runGuard(passwordChangeGuard))).toBe('/admin');
     });
 
     it('allows working routes once the active role is chosen', () => {
@@ -126,5 +140,22 @@ describe('role selection guards', () => {
         setSession(['admin', 'portal_user'], 'portal_user');
 
         expect(runGuard(portalAccessGuard)).toBe(true);
+    });
+
+    it('sends tenant administrators to tenant management without loading Service Desk settings', () => {
+        setSession(['tenant_admin'], 'tenant_admin');
+
+        expect(redirectTarget(runGuard(internalAccessGuard))).toBe('/admin/tenants');
+        expect(runGuard(tenantAdminAccessGuard)).toBe(true);
+        expect(redirectTarget(runGuard(portalAccessGuard))).toBe('/admin/tenants');
+        expect(redirectTarget(runGuard(adminAccessGuard))).toBe('/admin/tenants');
+        expect(redirectTarget(runGuard(adminOnlyAccessGuard))).toBe('/admin/tenants');
+    });
+
+    it('blocks tenant administration routes in On-Premise mode', () => {
+        setSession(['tenant_admin'], 'tenant_admin');
+        localStorage.setItem('itsm_deployment_mode', 'OnPremise');
+
+        expect(redirectTarget(runGuard(tenantAdminAccessGuard))).toBe('/dashboard');
     });
 });

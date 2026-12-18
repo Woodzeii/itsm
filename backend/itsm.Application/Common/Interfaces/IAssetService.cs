@@ -4,7 +4,13 @@ namespace itsm.Application.Common.Interfaces;
 
 public interface IAssetService
 {
-    Task<IReadOnlyList<AssetDto>> GetAllAsync(string? assetClassCode, string? lifecycleStage, string? search, CancellationToken ct = default);
+    Task<IReadOnlyList<AssetDto>> GetAllAsync(
+        string? assetClassCode,
+        string? lifecycleStage,
+        string? search,
+        bool includeWrittenOff = false,
+        IReadOnlyList<string>? stages = null,
+        CancellationToken ct = default);
     Task<AssetDetailDto?> GetByIdAsync(int id, CancellationToken ct = default);
 
     Task<AssetDto> CreateAsync(CreateAssetRequest request, int actorId, CancellationToken ct = default);

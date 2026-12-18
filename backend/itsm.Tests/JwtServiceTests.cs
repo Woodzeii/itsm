@@ -86,6 +86,18 @@ public class JwtServiceTests
         jwt.Claims.Should().Contain(claim => claim.Type == "tenant_id" && claim.Value == "42");
     }
 
+    [Fact]
+    public void Token_WithoutTenantScope_DoesNotContainTenantIdClaim()
+    {
+        var token = Service.GenerateToken(
+            7, "tenant.admin", "tenant.admin@itsm.local", null, new[] { "tenant_admin" }, "tenant_admin");
+
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
+
+        jwt.Claims.Should().NotContain(claim => claim.Type == "tenant_id");
+        jwt.Claims.Should().Contain(claim => claim.Type == ClaimTypes.Role && claim.Value == "tenant_admin");
+    }
+
     private static List<string> ReadRoles(JwtSecurityToken jwt)
     {
         var roles = jwt.Claims.Single(claim => claim.Type == "roles").Value;

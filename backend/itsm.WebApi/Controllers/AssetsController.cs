@@ -21,8 +21,10 @@ public sealed class AssetsController(IAssetService service) : ControllerBase
         [FromQuery] string? assetClassCode,
         [FromQuery] string? lifecycleStage,
         [FromQuery] string? search,
-        CancellationToken ct)
-        => Ok(await service.GetAllAsync(assetClassCode, lifecycleStage, search, ct));
+        [FromQuery] bool includeWrittenOff = false,
+        [FromQuery] string[]? stages = null,
+        CancellationToken ct = default)
+        => Ok(await service.GetAllAsync(assetClassCode, lifecycleStage, search, includeWrittenOff, stages, ct));
 
     [HttpGet("{id:int}")]
     [EndpointSummary("Получить карточку актива")]

@@ -44,6 +44,8 @@ export interface SessionResponse {
     roles: string[];
     activeRole: string | null;
     requiresRoleSelection: boolean;
+    mustChangePassword: boolean;
+    deploymentMode: 'SaaS' | 'OnPremise';
 }
 
 export interface SelectRoleRequest {
@@ -57,4 +59,5 @@ export interface SelectRoleResponse {
     expiresIn: number;
     activeRole: string;
     roles: string[];
+    mustChangePassword: boolean;
 }

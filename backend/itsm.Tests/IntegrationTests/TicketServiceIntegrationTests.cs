@@ -852,15 +852,12 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task CreateRepairTicketRequiresEngineerAndMovesAssetIntoRepair()
+    public async Task EngineerCanCreateRepairTicketForStockAndMoveAssetIntoRepair()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
         var asset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InStock);
-
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            service.CreateAsync(NewTicketRequest(typeId: 5, assetId: asset.Id), creator.Id, isStaff: true, isEngineer: false));
 
         var ticket = await service.CreateAsync(
             NewTicketRequest(typeId: 5, assetId: asset.Id),
@@ -876,6 +873,40 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             log => log.ActionType == AssetHistoryActionTypes.StageChanged
                 && log.OldStatus == AssetLifecycleStages.InStock
                 && log.NewStatus == AssetLifecycleStages.InRepair);
+    }
+
+    [Fact]
+    public async Task PortalUserCanCreateRepairRequestForTheirAssetWithoutChangingItsLifecycleBeforeEngineerStartsWork()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var otherRequester = await CreateUserAsync(scope.Db);
+        var assetClass = new AssetClass { Code = "laptop", Name = "Ноутбуки" };
+        scope.Db.AssetClasses.Add(assetClass);
+        await scope.Db.SaveChangesAsync();
+        var asset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InUse);
+        asset.AssignedUserId = requester.Id;
+        asset.AssetClassId = assetClass.Id;
+        var otherAsset = await CreateAssetAsync(scope.Db, AssetLifecycleStages.InUse);
+        otherAsset.AssignedUserId = otherRequester.Id;
+        otherAsset.AssetClassId = assetClass.Id;
+        await scope.Db.SaveChangesAsync();
+
+        var portalTypes = await service.GetPortalTicketTypesAsync();
+        Assert.DoesNotContain(portalTypes, type => type.IsRepair);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.CreateAsync(NewTicketRequest(typeId: 5, assetId: asset.Id),
+                requester.Id,
+                isStaff: false,
+                isEngineer: false));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.CreateAsync(
+            NewTicketRequest(typeId: 5, assetId: otherAsset.Id),
+            requester.Id,
+            isStaff: false,
+            isEngineer: false));
     }
 
     [Fact]

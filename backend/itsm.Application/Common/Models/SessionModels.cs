@@ -15,6 +15,8 @@ public class SessionResponse
 
     /// <summary>true, если у пользователя несколько ролей и активная ещё не выбрана.</summary>
     public bool RequiresRoleSelection { get; set; }
+    public bool MustChangePassword { get; set; }
+    public string DeploymentMode { get; set; } = "SaaS";
 }
 
 public class SelectRoleRequest
@@ -29,4 +31,5 @@ public class SelectRoleResponse
     public int ExpiresIn { get; set; }
     public string ActiveRole { get; set; } = string.Empty;
     public List<string> Roles { get; set; } = new();
+    public bool MustChangePassword { get; set; }
 }

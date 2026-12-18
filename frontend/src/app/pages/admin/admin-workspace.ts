@@ -12,7 +12,7 @@ import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.s
 import { AuthService } from '../../core/auth/auth.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
-import { DictionaryDto } from '../../core/dictionaries/dictionary.models';
+import { DictionaryDto, DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 
 type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
 type SettingsModalKey = 'admin-rights' | 'security' | 'general' | 'criticality'
@@ -135,8 +135,9 @@ interface SettingsModalSnapshot {
         <section class="panel"><header><h2>Формы по типам заявок</h2><p>Одна форма на тип и общие поля для всех типов; встроенные поля нельзя удалить</p></header><label class="form-select">Тип заявки<select name="formId" [(ngModel)]="formId" (ngModelChange)="loadForm($event)"><option value="">Выберите тип заявки</option><option value="common">Общие поля для всех типов</option>@for (type of formTicketTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
           @if (formLoading) { <p class="empty">Загрузка схемы формы…</p> }
           @if (activeForm; as form) { <div class="fields">
+            @if (form.fields.length > 1) { <p class="field-list-help">Порядок полей можно изменить перетаскиванием за значок ⠿.</p> }
             <div class="field-list" cdkDropList [cdkDropListData]="form.fields" (cdkDropListDropped)="moveField(form,$event)">
-            <article class="field-row" *ngFor="let field of form.fields" cdkDrag>
+            <article class="field-row" *ngFor="let field of form.fields" cdkDrag cdkDragPreviewClass="field-row-preview">
               <button class="drag-handle" type="button" cdkDragHandle aria-label="Переместить поле" title="Перетащить поле">⠿</button>
               <div class="field-main"><label>Название<input [name]="'field-name-' + field.id" [(ngModel)]="field.name" [disabled]="field.immutable ?? false" /></label><label>Тип поля<select [name]="'field-type-' + field.id" [(ngModel)]="field.type" [disabled]="field.immutable ?? false"><option value="string">Строка</option><option value="textarea">Многострочный текст</option><option value="number">Число</option><option value="date">Дата</option><option value="dictionary">Справочник</option><option value="asset">Выбор актива</option><option value="file">Вложение</option><option value="boolean">Да/нет</option></select></label><label class="check"><input type="checkbox" [name]="'required-' + field.id" [(ngModel)]="field.required" [disabled]="field.immutable ?? false" /> Обязательное</label><label class="check"><input type="checkbox" [name]="'visible-' + field.id" [(ngModel)]="field.visibleToRequester" [disabled]="field.immutable ?? false" /> Видно автору</label></div>
               <div class="field-options"><label>Значение по умолчанию<input [name]="'default-' + field.id" [(ngModel)]="field.defaultValue" /></label><label>Проверка ввода<input [name]="'validation-' + field.id" [(ngModel)]="field.validation" placeholder="Например, регулярное выражение" /></label><label>Подсказка<input [name]="'hint-' + field.id" [(ngModel)]="field.hint" /></label>
@@ -259,7 +260,7 @@ interface SettingsModalSnapshot {
                       <td data-label="ФИО"><input name="fullName" [(ngModel)]="editingUser!.fullName" /></td>
                       <td data-label="Email"><input name="email" type="email" [(ngModel)]="editingUser!.email" /></td>
                       <td data-label="Username"><input name="username" [(ngModel)]="editingUser!.username" /></td>
-                      <td data-label="Департамент"><input name="department" [(ngModel)]="editingUser!.department" /></td>
+                      <td data-label="Подразделение"><select name="department" [(ngModel)]="editingUser!.department"><option [ngValue]="null">Не указано</option>@for (department of departmentOptions(user.department); track department) { <option [ngValue]="department">{{ department }}</option> }</select></td>
                       <td data-label="Руководитель"><select name="managerId" [(ngModel)]="editingUser!.managerId"><option [ngValue]="null">Не назначен</option>@for (manager of usersList.filter(u => u.id !== user.id && u.isActive); track manager.id) { <option [ngValue]="manager.id">{{ manager.fullName }}</option> }</select></td>
                       <td data-label="Статус"><label class="check"><input type="checkbox" [(ngModel)]="editingUser!.isActive" [disabled]="isSelfTenantOwner(user)" /><span>Активен</span></label></td>
                       <td class="roles-cell" data-label="Роли"><div class="roles-list">@for (role of assignableRoles; track role.id) { <label class="role-check"><input type="radio" [name]="'edit-role-' + user.id" [checked]="(editingUser?.roleIds || []).includes(role.id)" (change)="toggleEditingUserRole(role.id, $event)" [disabled]="role.code === 'admin' && !canCreateAdminRoleForCurrentUser" /><span>{{ role.name }}@if (role.code === 'admin' && !canCreateAdminRoleForCurrentUser) { <small> — Создание админа недоступно. Обратитесь к владельцу тенанта</small> }</span></label> }</div></td>
@@ -425,6 +426,7 @@ export class AdminWorkspaceComponent implements OnInit {
     forms: TicketFormDefinition[] = [];
     formTicketTypes: TicketFormType[] = [];
     dictionaries: DictionaryDto[] = [];
+    departmentValues: DictionaryValueDto[] = [];
     formId = '';
     formLoading = false;
     private readonly formDrafts = new Map<string, TicketFormDefinition>();
@@ -597,6 +599,14 @@ export class AdminWorkspaceComponent implements OnInit {
     get userDepartments(): string[] {
         return [...new Set(this.usersList.map(user => user.department?.trim()).filter((department): department is string => !!department))]
             .sort((a, b) => a.localeCompare(b, 'ru'));
+    }
+    departmentOptions(currentDepartment: string | null | undefined): string[] {
+        const options = this.departmentValues
+            .filter(value => !value.isArchived)
+            .map(value => value.name);
+        if (currentDepartment && !options.includes(currentDepartment))
+            options.unshift(currentDepartment);
+        return [...new Set(options)];
     }
     get filteredUsers(): UserSummary[] {
         const search = this.usersSearch.trim().toLocaleLowerCase();
@@ -831,6 +841,16 @@ export class AdminWorkspaceComponent implements OnInit {
             this.usersLoading = true;
             this.error = '';
             this.loadUserQuota();
+            this.dictionaryApi.getValues('departments').subscribe({
+                next: values => {
+                    this.departmentValues = values.filter(value => !value.isArchived);
+                    this.changeDetector.markForCheck();
+                },
+                error: err => {
+                    this.error = err.message || 'Не удалось загрузить подразделения.';
+                    this.changeDetector.markForCheck();
+                },
+            });
             this.admin.getUsers().pipe(finalize(() => {
                 this.usersLoading = false;
                 this.changeDetector.markForCheck();

@@ -7,9 +7,12 @@ import { Subscription, interval } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
+import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
+import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
-import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption } from '../../core/workspace/workspace.models';
+import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption, UserRecord } from '../../core/workspace/workspace.models';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
+import { MultiSelectDropdownComponent, MultiSelectOption } from '../../shared/multi-select-dropdown/multi-select-dropdown';
 
 type SlaTimerKind = 'reaction' | 'resolution';
 type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached';
@@ -18,7 +21,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
 @Component({
     selector: 'app-ticket-queue',
     standalone: true,
-    imports: [CommonModule, FormsModule, RouterLink, DynamicTicketFormComponent],
+    imports: [CommonModule, FormsModule, RouterLink, DynamicTicketFormComponent, MultiSelectDropdownComponent],
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Service Desk / единая очередь</p><h1>Заявки</h1></div><div class="heading-actions"><button class="primary" type="button" (click)="openCreate()">+ Новая заявка</button><a class="secondary" routerLink="/admin/settings">Типы заявок и SLA</a></div></header>
@@ -31,10 +34,24 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
           @else {
             <label>Тип заявки<select name="newTicketType" required [(ngModel)]="newTicketTypeId" (ngModelChange)="loadCreateForm($event)"><option value="">Выберите тип заявки</option>@for (type of ticketTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
             @if (canSelectRequester) {
-              <label>Заявитель<select name="newTicketRequester" [(ngModel)]="newTicketRequesterId"><option value="">Я — автор заявки</option>@for (requester of requesters; track requester.id) { <option [value]="requester.id">{{ requester.fullName }}@if (requester.department) { · {{ requester.department }} }</option> }</select></label>
+              <label>Заявитель
+                <input type="search" name="requesterSearch" aria-label="Поиск заявителя по имени"
+                  [(ngModel)]="requesterQuery" (ngModelChange)="onRequesterQueryChange($event)"
+                  placeholder="Начните вводить имя" />
+                <select name="newTicketRequester" [(ngModel)]="newTicketRequesterId">
+                  <option value="">Я — автор заявки</option>
+                  @for (requester of filteredRequesters; track requester.id) {
+                    <option [value]="requester.id">{{ requester.fullName }}@if (requester.department) { · {{ requester.department }} }</option>
+                  }
+                </select>
+                @if (loadingRequesters) { <small>Загружаем список пользователей...</small> }
+                @if (!loadingRequesters && requesterQuery.trim() && !filteredRequesters.length) {
+                  <small>Пользователи не найдены.</small>
+                }
+              </label>
             }
             @if (loadingCreateForm) { <p class="empty wide">Загружаем схему формы...</p> }
-            @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" (validityChange)="createFormValid = $event" /> }
+            @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" [repairAssetSelection]="selectedTicketTypeIsRepair" (validityChange)="createFormValid = $event" /> }
             <footer class="create-actions"><button class="primary" type="submit" [disabled]="isSubmitting || loadingCreateForm || !selectedCreateForm || !createFormValid">Создать заявку</button><button class="secondary" type="button" (click)="showCreateForm = false">Отмена</button></footer>
           }
           @if (!loadingTypes && !ticketTypes.length) { <p class="notice error">Нет доступных типов заявок.</p> }
@@ -43,10 +60,16 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       <div class="queue-layout">
         <section class="panel queue">
           <div class="filters">
-            <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" placeholder="Номер, тема или автор" /></label>
+            <label class="search">⌕<input aria-label="Поиск по общей очереди" type="search" [(ngModel)]="query" (ngModelChange)="onQueueFiltersChange()" placeholder="Номер, тема или автор" /></label>
             <select aria-label="Фильтр по типу" [(ngModel)]="typeFilter"><option value="">Все типы</option>@for (type of types; track type) { <option>{{ type }}</option> }</select>
             <select aria-label="Фильтр по исполнителю" [(ngModel)]="assigneeFilter"><option value="">Все исполнители</option>@for (assignee of assignees; track assignee) { <option>{{ assignee }}</option> }</select>
-            <select aria-label="Фильтр по статусу" [(ngModel)]="statusFilter"><option value="">Все статусы</option>@for (status of statuses; track status) { <option>{{ status }}</option> }</select>
+            <app-multi-select-dropdown
+              [options]="statusOptions"
+              [selectedValues]="selectedStatusCodes"
+              [defaultValues]="defaultStatusCodes"
+              allLabel="Все статусы"
+              activeLabel="Активные статусы"
+              (selectedValuesChange)="onStatusSelectionChange($event)" />
             <select aria-label="Фильтр по критичности" [(ngModel)]="priorityFilter"><option value="">Вся критичность</option>@for (priority of priorities; track priority) { <option>{{ priority }}</option> }</select>
           </div>
           <div class="table-scroll"><table><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
@@ -70,7 +93,14 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
 
             @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Эскалация...' : 'Повысить критичность и эскалировать' }}</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
-              <form class="repair-close" (ngSubmit)="closeRepair()"><label>Результат ремонта<select name="result" [(ngModel)]="repairResult"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label><label>ID сотрудника для возврата в эксплуатацию (если не назначен)<input type="number" min="1" name="repairToUserId" [(ngModel)]="repairToUserId" /></label><label>Код склада для возврата (если не задан)<input name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" /></label><label>Что ремонтировалось и что менялось<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label><button class="primary" type="submit" [disabled]="!repairDescription.trim()">Закрыть ремонт</button></form>
+              <form class="repair-close" (ngSubmit)="closeRepair()">
+                <label>Результат ремонта<select name="result" [(ngModel)]="repairResult" (ngModelChange)="onRepairResultChange()"><option value="В эксплуатацию">Вернуть в эксплуатацию</option><option value="На склад">Перевести на склад</option><option value="Списать">Списать</option></select></label>
+                @if (repairResult === 'В эксплуатацию') { <label>Сотрудник *<input name="repairUserSearch" list="ticketRepairUsers" [(ngModel)]="repairUserQuery" (ngModelChange)="selectRepairUser($event)" placeholder="Имя, логин или email" required /><datalist id="ticketRepairUsers">@for (user of users; track user.id) { <option [value]="repairUserLabel(user)"></option> }</datalist></label> }
+                @if (repairResult === 'На склад') { <label>Склад *<select name="repairToWarehouseCode" [(ngModel)]="repairToWarehouseCode" required><option [ngValue]="null">Выберите склад</option>@for (value of warehouses; track value.code) { <option [ngValue]="value.code">{{ value.name }} · {{ value.code }}</option> }</select></label> }
+                <label>Что ремонтировалось и что менялось *<textarea name="work" [(ngModel)]="repairDescription" required></textarea></label>
+                @if (closeRepairError) { <p class="message error">{{ closeRepairError }}</p> }
+                <button class="primary" type="submit">Закрыть ремонт</button>
+              </form>
             }
             <section class="history"><button type="button" class="activity-open" (click)="openActivityPanel('history')"><span>История заявки</span><span class="activity-open-action">Открыть полностью <span aria-hidden="true">↗</span></span></button><div class="history-scroll" #historyScroll (scroll)="onHistoryScroll($event)">
               @if (loadingHistory) { <p class="empty" aria-live="polite">Загрузка истории...</p> }
@@ -161,8 +191,8 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .create-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:14px; padding:16px; }
       .create-heading,.wide,.create-actions { grid-column:1/-1; }
       .create-heading { display:flex; align-items:center; justify-content:space-between; }
-      .create-form label { display:grid; gap:5px; color:#697586; font-size:10px; }
-      .create-form input,.create-form select,.create-form textarea { min-width:0; box-sizing:border-box; width:100%; min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; background:#fff; font-size:10px; }
+      .create-form label { display:grid; align-content:start; gap:5px; color:#697586; font-size:10px; }
+      .create-form input,.create-form select,.create-form textarea { min-width:0; box-sizing:border-box; width:100%; height:36px; min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; background:#fff; font-size:10px; }
       .create-form textarea { min-height:72px; resize:vertical; }
       .create-actions { display:flex; gap:8px; padding-top:10px; border-top:1px solid #edf0f4; }
       .eyebrow { margin:0 0 5px; color:#8a94a2; font-size:10px; } .panel { min-width:0; border:1px solid #e1e6ec; border-radius:8px; background:#fff; }
@@ -244,6 +274,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     private readonly workspace = inject(WorkspaceService);
     private readonly ticketsApi = inject(HttpWorkspaceApiService);
     private readonly auth = inject(AuthService);
+    private readonly dictionaryApi = inject(DictionaryApiService);
     private readonly changeDetector = inject(ChangeDetectorRef);
     private readonly route = inject(ActivatedRoute);
     private slaClock = Date.now();
@@ -275,6 +306,9 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     typeFilter = '';
     assigneeFilter = '';
     statusFilter = '';
+    selectedStatusCodes: string[] = [];
+    statusOptions: MultiSelectOption[] = [];
+    defaultStatusCodes: string[] = [];
     priorityFilter = '';
     commentText = '';
     internalComment = false;
@@ -286,10 +320,15 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     repairResult: 'В эксплуатацию' | 'На склад' | 'Списать' = 'В эксплуатацию';
     repairToUserId: number | null = null;
     repairToWarehouseCode: string | null = null;
+    repairUserQuery = '';
+    users: UserRecord[] = [];
+    warehouses: DictionaryValueDto[] = [];
+    closeRepairError = '';
     assigneeDraft = '';
     priorityDraft = '';
     ticketTypes: PortalTicketType[] = [];
     requesters: RequesterOption[] = [];
+    requesterQuery = '';
     newTicketRequesterId = '';
     loadingRequesters = false;
     criticalities = ['Низкий', 'Средний', 'Высокий'];
@@ -311,6 +350,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     get engineerOptions(): { id: number; name: string }[] {
         return this.ticketsApi.knownAssignableAssignees();
     }
+    get filteredRequesters(): RequesterOption[] {
+        const query = this.requesterQuery.trim().toLocaleLowerCase();
+        return this.requesters.filter(requester => requester.fullName.toLocaleLowerCase().includes(query));
+    }
     get canManageAssignment(): boolean {
         const role = this.auth.getActiveRole() ?? this.auth.getRole();
         if (role !== 'admin' && role !== 'tenant_owner' && role !== 'manager') return false;
@@ -320,7 +363,15 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     get filteredTickets(): Ticket[] {
         const query = this.query.toLocaleLowerCase();
-        return this.tickets.filter(ticket => (!this.typeFilter || ticket.type === this.typeFilter) && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter) && (!this.statusFilter || ticket.status === this.statusFilter) && (!this.priorityFilter || ticket.priority === this.priorityFilter) && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
+        return this.tickets.filter(ticket =>
+            (!this.typeFilter || ticket.type === this.typeFilter)
+            && (!this.assigneeFilter || ticket.assignee === this.assigneeFilter)
+            && (!this.priorityFilter || ticket.priority === this.priorityFilter)
+            && `${ticket.ticketNumber ?? ''} ${ticket.id} ${ticket.title} ${ticket.requester}`.toLocaleLowerCase().includes(query));
+    }
+    get selectedTicketTypeIsRepair(): boolean {
+        const selectedId = Number(this.newTicketTypeId);
+        return this.ticketTypes.some(type => type.id === selectedId && !!type.repair);
     }
     get nextStatus(): { name: string; statusId: number } | null {
         if (!this.selected?.statusId) return null;
@@ -403,7 +454,26 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         });
         this.isEngineer = this.auth.canRead();
         this.canUseInternalComments = this.auth.getRole() === 'admin' || this.auth.getRole() === 'agent';
-        this.load();
+        this.ticketsApi.getUsers().subscribe({
+            next: users => { this.users = users.filter(user => user.isActive); this.changeDetector.markForCheck(); },
+        });
+        this.dictionaryApi.getValues('warehouses', true).subscribe({
+            next: values => { this.warehouses = values.filter(value => !value.isArchived); this.changeDetector.markForCheck(); },
+        });
+        this.ticketsApi.getTicketLookups().subscribe({
+            next: lookups => {
+                this.statusOptions = lookups.statuses.map(status => ({ value: status.code, label: status.name }));
+                this.defaultStatusCodes = lookups.statuses
+                    .filter(status => status.code.toLocaleLowerCase() !== 'closed')
+                    .map(status => status.code);
+                this.selectedStatusCodes = [...this.defaultStatusCodes];
+                this.load();
+            },
+            error: err => {
+                this.error = err.message;
+                this.load();
+            },
+        });
         this.ticketsApi.getTicketStatusTransitions().subscribe({
             next: transitions => {
                 this.statusTransitions = transitions;
@@ -462,6 +532,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
 
     openCreate(): void {
         this.showCreateForm = true;
+        this.requesterQuery = '';
         this.newTicketRequesterId = '';
         this.selectedCreateForm = null;
         this.createFormValid = false;
@@ -474,10 +545,14 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         if (this.loadingTypes) return;
 
         this.loadingTypes = true;
-        this.ticketsApi.getPortalTicketTypes().subscribe({
-            next: types => {
-                this.ticketTypes = types;
-                this.newTicketTypeId = String(types[0]?.id ?? '');
+        this.ticketsApi.getTicketLookups().subscribe({
+            next: lookups => {
+                this.ticketTypes = lookups.types.map(type => ({
+                    id: type.id,
+                    name: type.name,
+                    repair: type.code.toLocaleLowerCase() === 'repair',
+                }));
+                this.newTicketTypeId = String(lookups.types[0]?.id ?? '');
                 this.loadingTypes = false;
                 this.loadCreateForm(this.newTicketTypeId);
                 this.changeDetector.markForCheck();
@@ -488,6 +563,12 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.changeDetector.markForCheck();
             },
         });
+    }
+
+    onRequesterQueryChange(query: string): void {
+        this.requesterQuery = query;
+        this.newTicketRequesterId = '';
+        this.changeDetector.markForCheck();
     }
 
     loadCreateForm(ticketTypeId: string): void {
@@ -593,6 +674,23 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     select(ticket: Ticket): void {
         this.closeActivityPanel();
         this.selected = { ...ticket, comments: [], history: [] };
+        this.repairResult = 'В эксплуатацию';
+        this.repairToUserId = null;
+        this.repairToWarehouseCode = null;
+        this.repairUserQuery = '';
+        if (ticket.type === 'Тикет на ремонт' && ticket.assetId) {
+            this.ticketsApi.getAssetDetails(ticket.assetId).subscribe({
+                next: asset => {
+                    this.repairToUserId = asset.assignedUserId ?? null;
+                    this.repairToWarehouseCode = asset.warehouseCode ?? null;
+                    if (asset.assignedUserId != null) {
+                        const user = this.users.find(candidate => candidate.id === asset.assignedUserId);
+                        if (user) this.repairUserQuery = this.repairUserLabel(user);
+                    }
+                    this.changeDetector.markForCheck();
+                },
+            });
+        }
         this.selectedFormDefinition = null;
         if (ticket.typeId) {
             this.ticketsApi.getFormTemplate(String(ticket.typeId)).subscribe({
@@ -858,12 +956,48 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     closeRepair(): void {
         if (!this.selected) return;
+        this.closeRepairError = '';
+        if (!this.repairDescription.trim()) {
+            this.closeRepairError = 'Опишите, что ремонтировалось и что менялось.';
+            this.changeDetector.markForCheck();
+            return;
+        }
+        if (this.repairResult === 'В эксплуатацию' && !this.repairToUserId) {
+            this.closeRepairError = 'Для возврата в эксплуатацию выберите сотрудника.';
+            this.changeDetector.markForCheck();
+            return;
+        }
+        if (this.repairResult === 'На склад' && !this.repairToWarehouseCode) {
+            this.closeRepairError = 'Для возврата на склад выберите склад.';
+            this.changeDetector.markForCheck();
+            return;
+        }
         this.ticketsApi.closeRepairTicket(this.selected.id, {
             result: this.repairResult,
             workDescription: this.repairDescription,
             repairToUserId: this.repairToUserId,
             repairToWarehouseCode: this.repairToWarehouseCode,
         }).subscribe({ next: ticket => { this.updateTicket(ticket); this.repairToUserId = null; this.repairToWarehouseCode = null; this.notice = 'Тикет на ремонт закрыт.'; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
+    }
+
+    repairUserLabel(user: UserRecord): string {
+        const name = user.fullName || user.username;
+        const details = [user.username, user.email, user.department].filter(Boolean);
+        return details.length ? `${name} · ${details.join(' · ')}` : name;
+    }
+
+    selectRepairUser(value: string): void {
+        const user = this.users.find(candidate =>
+            this.repairUserLabel(candidate).toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.fullName.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.username.toLocaleLowerCase() === value.trim().toLocaleLowerCase()
+            || candidate.email.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+        this.repairToUserId = user?.id ?? null;
+    }
+
+    onRepairResultChange(): void {
+        // Values remain available for switching outcomes; closeRepair sends only fields
+        // applicable to the selected outcome.
     }
 
     private updateTicket(ticket: Ticket): void {
@@ -875,7 +1009,16 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         };
         this.loadHistory(ticket.id);
     }
-    private load(resetSelection = true): void { this.ticketsApi.getTickets().subscribe({ next: tickets => {
+    onQueueFiltersChange(): void {
+        this.load();
+    }
+    onStatusSelectionChange(statusCodes: string[]): void {
+        this.selectedStatusCodes = statusCodes;
+        this.load();
+    }
+    private load(resetSelection = true): void {
+        const includeClosed = this.selectedStatusCodes.includes('closed');
+        this.ticketsApi.getTickets(includeClosed, this.selectedStatusCodes, this.query).subscribe({ next: tickets => {
         this.tickets = tickets;
         if (resetSelection) this.selected = null;
         else if (this.selected) {

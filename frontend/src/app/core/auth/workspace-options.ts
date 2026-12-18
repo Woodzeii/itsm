@@ -11,6 +11,7 @@ export interface WorkspaceOption {
 /** Порядок отображения: сначала инженерные интерфейсы, затем админские. */
 const ROLE_ORDER: readonly UserRole[] = [
     'agent',
+    'engineer',
     'manager',
     'admin',
     'tenant_owner',
@@ -22,6 +23,11 @@ const ROLE_CATALOG: Record<UserRole, Omit<WorkspaceOption, 'role'>> = {
     agent: {
         title: 'Интерфейс инженера',
         description: 'Очередь заявок, активы и эскалации Service Desk.',
+        icon: '🛠',
+    },
+    engineer: {
+        title: 'Интерфейс инженера',
+        description: 'Очередь заявок, база знаний и эскалации Service Desk.',
         icon: '🛠',
     },
     manager: {

@@ -7,6 +7,7 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { Ticket, TicketComment, TicketFormDefinition } from '../../core/workspace/workspace.models';
 import { TicketQueueComponent } from './ticket-queue';
+import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 
 describe('TicketQueueComponent real queue', () => {
     const openTicket: Ticket = {
@@ -35,6 +36,9 @@ describe('TicketQueueComponent real queue', () => {
 
     let api: {
         getTickets: ReturnType<typeof vi.fn>;
+        getUsers: ReturnType<typeof vi.fn>;
+        getTicketLookups: ReturnType<typeof vi.fn>;
+        getAssetDetails: ReturnType<typeof vi.fn>;
         getTicketStatusTransitions: ReturnType<typeof vi.fn>;
         knownAssigneeNames: ReturnType<typeof vi.fn>;
         knownAssignableAssignees: ReturnType<typeof vi.fn>;
@@ -59,6 +63,24 @@ describe('TicketQueueComponent real queue', () => {
         queryParams = new BehaviorSubject(convertToParamMap({}));
         api = {
             getTickets: vi.fn().mockReturnValue(of([openTicket, assignedTicket])),
+            getUsers: vi.fn().mockReturnValue(of([])),
+            getTicketLookups: vi.fn().mockReturnValue(of({
+                types: [{ id: 1, code: 'incident', name: 'Инцидент' }],
+                statuses: [
+                    { id: 1, code: 'new', name: 'Открыта' },
+                    { id: 2, code: 'pending', name: 'Ожидает выполнения' },
+                    { id: 3, code: 'in_progress', name: 'В работе' },
+                    { id: 4, code: 'verification', name: 'Проверка' },
+                    { id: 5, code: 'closed', name: 'Закрыта' },
+                ],
+                transitions: [],
+                assignees: [{ id: 5, name: 'Пётр Петров' }],
+            })),
+            getAssetDetails: vi.fn().mockReturnValue(of({
+                ...openTicket,
+                assignedUserId: null,
+                warehouseCode: null,
+            })),
             getTicketStatusTransitions: vi.fn().mockReturnValue(of([
                 { fromStatusId: 1, toStatusId: 2, fromStatusName: 'Открыта', toStatusName: 'Ожидает выполнения' },
                 { fromStatusId: 2, toStatusId: 3, fromStatusName: 'Ожидает выполнения', toStatusName: 'В работе' },
@@ -158,6 +180,10 @@ describe('TicketQueueComponent real queue', () => {
                     provide: ActivatedRoute,
                     useValue: { queryParamMap: queryParams.asObservable() },
                 },
+                {
+                    provide: DictionaryApiService,
+                    useValue: { getValues: () => of([]) },
+                },
             ],
         }).compileComponents();
     });
@@ -252,10 +278,9 @@ describe('TicketQueueComponent real queue', () => {
     it('filters the real queue by status and assignee', () => {
         const component = createComponent();
 
-        component.statusFilter = 'В работе';
-        expect(component.filteredTickets.map(ticket => ticket.id)).toEqual(['43']);
+        component.onStatusSelectionChange(['in_progress']);
+        expect(api.getTickets).toHaveBeenCalledWith(false, ['in_progress'], '');
 
-        component.statusFilter = '';
         component.assigneeFilter = 'Пётр Петров';
         expect(component.filteredTickets.map(ticket => ticket.id)).toEqual(['43']);
     });
@@ -424,7 +449,7 @@ describe('TicketQueueComponent real queue', () => {
         queryParams.next(convertToParamMap({ create: 'true' }));
 
         expect(component.showCreateForm).toBe(true);
-        expect(api.getPortalTicketTypes).toHaveBeenCalled();
+        expect(api.getTicketLookups).toHaveBeenCalled();
         expect(component.newTicketTypeId).toBe('1');
     });
 
@@ -434,6 +459,37 @@ describe('TicketQueueComponent real queue', () => {
 
         expect(api.getRequesters).toHaveBeenCalled();
         expect(component.requesters.map(requester => requester.id)).toEqual([7]);
+    });
+
+    it('filters requester choices by name as the search text changes', () => {
+        const fixture = createFixture();
+        const component = fixture.componentInstance;
+        api.getRequesters.mockReturnValue(of([
+            { id: 7, username: 'anna.belova', fullName: 'Анна Белова', department: 'Бухгалтерия', email: 'anna@itsm.local' },
+            { id: 8, username: 'ivan.petrov', fullName: 'Иван Петров', department: 'ИТ', email: 'ivan@itsm.local' },
+        ]));
+        component.openCreate();
+        fixture.detectChanges();
+
+        const search = fixture.nativeElement.querySelector('[aria-label="Поиск заявителя по имени"]') as HTMLInputElement;
+        expect(search.type).toBe('search');
+        component.onRequesterQueryChange('иван');
+        expect(component.requesterQuery).toBe('иван');
+        expect(component.filteredRequesters.map(requester => requester.fullName)).toEqual(['Иван Петров']);
+        fixture.detectChanges();
+
+        let requesterSelect = fixture.nativeElement.querySelector('[name="newTicketRequester"]') as HTMLSelectElement;
+        expect(requesterSelect.options.length).toBe(2);
+        expect(requesterSelect.options[1].textContent).toContain('Иван Петров');
+
+        component.newTicketRequesterId = '8';
+        component.onRequesterQueryChange('не найден');
+        fixture.detectChanges();
+
+        expect(component.newTicketRequesterId).toBe('');
+        expect(component.filteredRequesters).toEqual([]);
+        requesterSelect = fixture.nativeElement.querySelector('[name="newTicketRequester"]') as HTMLSelectElement;
+        expect(requesterSelect.options.length).toBe(1);
     });
 
     it('passes the selected requester when a staff member creates a ticket on behalf of a user', () => {

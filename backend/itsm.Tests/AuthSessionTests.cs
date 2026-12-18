@@ -8,6 +8,7 @@ using FluentAssertions;
 using itsm.Application.Common.Models;
 using itsm.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace itsm.Tests;
@@ -106,8 +107,8 @@ public class AuthSessionTests
         session!.ActiveRole.Should().Be("agent");
         session.RequiresRoleSelection.Should().BeFalse();
 
-        // Активная роль agent не даёт доступа к админскому API.
-        (await client.GetAsync("/api/users")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        // Активная роль agent позволяет читать справочник пользователей без прав управления ими.
+        (await client.GetAsync("/api/users")).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -127,6 +128,53 @@ public class AuthSessionTests
         session!.Roles.Should().BeEquivalentTo(new[] { "admin" });
         session.ActiveRole.Should().Be("admin");
         session.RequiresRoleSelection.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TenantAdmin_CanReadTenantListAndDetailsWithoutTenantClaim()
+    {
+        await ResetTotpAsync("tenant.admin");
+        var client = _factory.CreateClient();
+        var token = await LoginAsync(client, "tenant.admin", "admin123");
+
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        jwt.Claims.Should().Contain(claim => claim.Type == ClaimTypes.Role && claim.Value == "tenant_admin");
+        jwt.Claims.Should().NotContain(claim => claim.Type == "tenant_id");
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        (await client.GetAsync("/api/tenants")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/api/tenants/1")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/api/tenants/999999")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task OnPremise_HidesTenantAdminAndBlocksTenantManagementApis()
+    {
+        await ResetTotpAsync("admin");
+        await ResetTotpAsync("tenant.admin");
+
+        var client = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DeploymentMode"] = "OnPremise"
+                }))).CreateClient();
+
+        var adminToken = await LoginAsync(client, "admin", "admin123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        var sessionResponse = await client.GetAsync("/api/auth/session");
+        var session = await sessionResponse.Content.ReadFromJsonAsync<SessionResponse>();
+        session!.DeploymentMode.Should().Be("OnPremise");
+        session.Roles.Should().NotContain("tenant_admin");
+        (await client.GetAsync("/api/tenants")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var roles = await client.GetFromJsonAsync<List<RoleSummaryDto>>("/api/users/roles");
+        roles.Should().NotContain(role => role.Code == "tenant_admin");
+
+        var saasClient = _factory.CreateClient();
+        var tenantAdminToken = await LoginAsync(saasClient, "tenant.admin", "admin123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tenantAdminToken);
+        (await client.GetAsync("/api/dashboard/overview")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -196,7 +244,7 @@ public class AuthSessionTests
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
-        var user = await db.Users.SingleAsync(u => u.Username == username);
+        var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.Username == username);
         user.IsTwoFactorEnabled = false;
         user.TwoFaSecret = null;
         user.TwoFactorEnabledAt = null;

@@ -38,7 +38,9 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
     public DbSet<TicketAssetMapping> TicketAssetMappings => Set<TicketAssetMapping>();
     public DbSet<ReleaseTicketMapping> ReleaseTicketMappings => Set<ReleaseTicketMapping>();
     public DbSet<TicketApproval> TicketApprovals => Set<TicketApproval>();
-    public DbSet<KnowledgeBaseArticle> KnowledgeBaseArticles => Set<KnowledgeBaseArticle>();
+    public DbSet<KnowledgeArticle> KnowledgeBaseArticles => Set<KnowledgeArticle>();
+    public DbSet<KnowledgeBaseCategory> KnowledgeBaseCategories => Set<KnowledgeBaseCategory>();
+    public DbSet<KnowledgeBaseArticleAttachment> KnowledgeBaseArticleAttachments => Set<KnowledgeBaseArticleAttachment>();
     public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<TicketAttachmentUpload> TicketAttachmentUploads => Set<TicketAttachmentUpload>();
@@ -72,6 +74,8 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.Status).HasDefaultValue("Unverified");
             entity.Property(x => x.FailedLoginAttempts).HasDefaultValue(0);
             entity.Property(x => x.IsManager).HasDefaultValue(false);
+            entity.Property(x => x.MustChangePassword).HasDefaultValue(false);
+            entity.Property(x => x.MustConfigureTwoFactor).HasDefaultValue(false);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.VerificationTokenHash).HasMaxLength(128);
 
@@ -462,13 +466,44 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.HasOne(x => x.Approver).WithMany(u => u.Approvals).HasForeignKey(x => x.ApproverId).OnDelete(DeleteBehavior.Restrict);
         });
 
-        modelBuilder.Entity<KnowledgeBaseArticle>(entity =>
+        modelBuilder.Entity<KnowledgeArticle>(entity =>
         {
             entity.ToTable("knowledge_base_articles");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.TenantId).IsRequired();
+            entity.Property(x => x.IsSystem).HasColumnName("is_system_article").HasDefaultValue(false);
+            entity.Property(x => x.Category).HasMaxLength(100).HasDefaultValue("Инструкции по системе");
+            entity.Property(x => x.AuthorName).HasMaxLength(200).HasDefaultValue("Система");
+            entity.HasIndex(x => x.TenantId);
+            entity.HasIndex(x => x.CreatedByUserId);
+            entity.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(x => x.IsPublished).HasDefaultValue(true);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
+        });
+
+        modelBuilder.Entity<KnowledgeBaseCategory>(entity =>
+        {
+            entity.ToTable("knowledge_base_categories");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.TenantId).IsRequired();
+            entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasIndex(x => x.TenantId);
+            entity.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+        });
+
+        modelBuilder.Entity<KnowledgeBaseArticleAttachment>(entity =>
+        {
+            entity.ToTable("knowledge_base_article_attachments");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.FileName).HasMaxLength(255).IsRequired();
+            entity.Property(x => x.StorageKey).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.ContentType).HasMaxLength(255).IsRequired();
+            entity.Property(x => x.UploadedAt).HasDefaultValueSql("now()");
+            entity.HasIndex(x => x.ArticleId);
+            entity.HasOne(x => x.Article).WithMany(x => x.Attachments).HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.UploadedBy).WithMany().HasForeignKey(x => x.UploadedById).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<TicketMessage>(entity =>
@@ -721,6 +756,27 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
 
         foreach (var entityType in multiTenantTypes)
         {
+            if (entityType.ClrType == typeof(KnowledgeArticle))
+            {
+                var articleParameter = System.Linq.Expressions.Expression.Parameter(entityType.ClrType, "e");
+                var tenantProperty = System.Linq.Expressions.Expression.Property(articleParameter, tenantIdProperty);
+                var systemProperty = System.Linq.Expressions.Expression.Property(
+                    articleParameter,
+                    typeof(KnowledgeArticle).GetProperty(nameof(KnowledgeArticle.IsSystem))!);
+                var articleTenantId = System.Linq.Expressions.Expression.Property(
+                    System.Linq.Expressions.Expression.Constant(this),
+                    nameof(CurrentTenantId));
+                var tenantExpression = System.Linq.Expressions.Expression.Equal(tenantProperty, articleTenantId);
+                var systemExpression = System.Linq.Expressions.Expression.Equal(
+                    systemProperty,
+                    System.Linq.Expressions.Expression.Constant(true));
+                var articleLambda = System.Linq.Expressions.Expression.Lambda(
+                    System.Linq.Expressions.Expression.OrElse(tenantExpression, systemExpression),
+                    articleParameter);
+                entityType.SetQueryFilter(articleLambda);
+                continue;
+            }
+
             // EF параметризует TenantId текущего DbContext отдельно для каждого экземпляра.
             var parameter = System.Linq.Expressions.Expression.Parameter(entityType.ClrType, "e");
             var property = System.Linq.Expressions.Expression.Property(parameter, tenantIdProperty);
