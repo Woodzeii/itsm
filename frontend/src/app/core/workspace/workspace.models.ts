@@ -398,7 +398,7 @@ export interface AdminSettings {
     maxCriticalityLevels?: number;
     minCriticalityLevels?: number;
     canManageAdminCreation?: boolean;
-    statuses: { name: string; pausesSla: boolean; immutable: boolean }[];
+    statuses: { id?: number | null; name: string; pausesSla: boolean; immutable: boolean }[];
     statusTransitions: Record<string, string[]>;
     portalSlaFields: string[];
     portalAccounts?: string[];

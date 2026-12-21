@@ -200,8 +200,12 @@ public sealed class TicketTypeSettingsItem
     public IReadOnlyList<TicketTypeSlaValueItem>? SlaValues { get; set; }
 }
 
+public sealed record WorkflowStatus(int? Id, string Name, bool PausesSla, bool Immutable = false);
+
 public sealed class ServiceDeskSettingsDto
 {
+    public WorkflowStatus[]? Statuses { get; set; }
+    public Dictionary<string, string[]>? StatusTransitions { get; set; }
     public string[]? ReportAccessRoles { get; set; }
     public bool AllowAdminsCreateAdmins { get; set; }
     public bool CanManageAdminCreation { get; set; }
@@ -224,6 +228,8 @@ public sealed class ServiceDeskSettingsDto
 
 public sealed class UpdateServiceDeskSettingsRequest
 {
+    public WorkflowStatus[]? Statuses { get; set; }
+    public Dictionary<string, string[]>? StatusTransitions { get; set; }
     public string[]? ReportAccessRoles { get; set; }
     public bool? AllowAdminsCreateAdmins { get; set; }
     public bool? SlaEnabled { get; set; }

@@ -63,8 +63,18 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             .OrderBy(item => item.ExceptionDate)
             .ToArrayAsync(ct);
 
+        var statuses = await db.TicketStatuses.AsNoTracking().Where(status => status.Code != "escalated")
+            .OrderBy(status => status.SortOrder).ThenBy(status => status.Id).ToArrayAsync(ct);
+        var transitions = await db.TicketStatusTransitions.AsNoTracking()
+            .Where(edge => edge.FromStatus.TenantId == tenant.Id && edge.ToStatus.TenantId == tenant.Id
+                && edge.FromStatus.Code != "escalated" && edge.ToStatus.Code != "escalated")
+            .Select(edge => new { edge.FromStatusId, edge.ToStatus.Name }).ToArrayAsync(ct);
+
         return new ServiceDeskSettingsDto
         {
+            Statuses = statuses.Select(status => new WorkflowStatus(status.Id, status.Name, status.IsSlaPausing, IsSystemStatus(status))).ToArray(),
+            StatusTransitions = statuses.ToDictionary(status => status.Name,
+                status => transitions.Where(edge => edge.FromStatusId == status.Id).Select(edge => edge.Name).ToArray()),
             ReportAccessRoles = tenant.ReportAccessRoles,
             AllowAdminsCreateAdmins = tenant.AllowAdminsCreateAdmins,
             CanManageAdminCreation = canManageAdminCreation,
@@ -186,6 +196,9 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             CopyPasswordPolicy(passwordPolicy, existing);
             existing.UpdatedAt = DateTimeOffset.UtcNow;
         }
+
+        if (request.Statuses != null || request.StatusTransitions != null)
+            await SaveWorkflowAsync(request.Statuses, request.StatusTransitions, ct);
 
         if (request.Criticalities is { } criticalities)
         {
@@ -495,6 +508,78 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
         await db.SaveChangesAsync(ct);
         return await GetSlaValuesAsync(ticketTypeId, ct);
+    }
+
+    private static bool IsSystemStatus(TicketStatus status) =>
+        status.Code is "new" or "pending" or "in_progress" or "review" or "closed";
+
+    private async Task SaveWorkflowAsync(WorkflowStatus[]? items, Dictionary<string, string[]>? transitions, CancellationToken ct)
+    {
+        if (items == null || transitions == null || items.Length == 0)
+            throw new ArgumentException("Сохраните статусы вместе с переходами.");
+        if (items.Any(item => string.IsNullOrWhiteSpace(item.Name) || item.Name != item.Name.Trim()
+            || item.Name.Length > 100 || item.Name == "Эскалирована")
+            || items.DistinctBy(item => item.Name, StringComparer.OrdinalIgnoreCase).Count() != items.Length)
+            throw new ArgumentException("Укажите уникальные названия статусов без пробелов по краям. Эскалация учитывается отдельно.");
+
+        var saved = await db.TicketStatuses.Where(status => status.Code != "escalated").ToDictionaryAsync(status => status.Id, ct);
+        var ids = items.Where(item => item.Id.HasValue).Select(item => item.Id!.Value).ToArray();
+        if (ids.Distinct().Count() != ids.Length || ids.Any(id => !saved.ContainsKey(id)))
+            throw new ArgumentException("Список статусов изменился. Обновите страницу.");
+        var removed = saved.Values.Where(status => !ids.Contains(status.Id)).ToArray();
+        if (removed.Any(IsSystemStatus) || items.Any(item => item.Id is int id && IsSystemStatus(saved[id]) && saved[id].Name != item.Name))
+            throw new ArgumentException("Системные статусы нельзя удалять или переименовывать.");
+        var removedIds = removed.Select(status => status.Id).ToArray();
+        if (await db.Tickets.AnyAsync(ticket => removedIds.Contains(ticket.StatusId), ct))
+            throw new InvalidOperationException("Сначала переведите заявки из удаляемого статуса.");
+
+        var start = saved.Values.Single(status => status.Code == "new").Name;
+        var end = saved.Values.Single(status => status.Code == "closed").Name;
+        var names = items.Select(item => item.Name).ToHashSet();
+        if (!names.SetEquals(transitions.Keys) || transitions.Any(pair => pair.Value == null
+            || pair.Value.Any(target => !names.Contains(target) || target == pair.Key || target == start || pair.Key == end)))
+            throw new ArgumentException("Проверьте матрицу переходов и начальный и конечный статусы.");
+
+        var reachable = new HashSet<string> { start };
+        var closable = new HashSet<string> { end };
+        for (var pass = 0; pass < items.Length; pass++)
+        {
+            foreach (var (source, targets) in transitions)
+            {
+                if (reachable.Contains(source)) reachable.UnionWith(targets);
+                if (targets.Any(closable.Contains)) closable.Add(source);
+            }
+        }
+        foreach (var name in names)
+        {
+            if (!reachable.Contains(name)) throw new ArgumentException($"В статус «{name}» нет пути из начального статуса.");
+            if (!closable.Contains(name)) throw new ArgumentException($"Из статуса «{name}» нет пути к закрытию.");
+        }
+
+        var byName = new Dictionary<string, TicketStatus>();
+        foreach (var item in items)
+        {
+            var status = item.Id is int id ? saved[id] : new TicketStatus
+            {
+                TenantId = db.CurrentTenantId, Code = $"custom_{Guid.NewGuid():N}"
+            };
+            status.Name = item.Name;
+            status.IsSlaPausing = item.PausesSla;
+            status.SortOrder = byName.Count + 1;
+            byName.Add(item.Name, status);
+            if (item.Id == null) db.TicketStatuses.Add(status);
+        }
+
+        var existing = await db.TicketStatusTransitions
+            .Where(edge => edge.FromStatus.TenantId == db.CurrentTenantId && edge.ToStatus.TenantId == db.CurrentTenantId
+                && edge.FromStatus.Code != "escalated" && edge.ToStatus.Code != "escalated").ToArrayAsync(ct);
+        var desired = transitions.SelectMany(pair => pair.Value.Select(target => (From: byName[pair.Key], To: byName[target]))).ToHashSet();
+        foreach (var edge in existing)
+            if (!desired.Remove((saved[edge.FromStatusId], saved[edge.ToStatusId])))
+                db.TicketStatusTransitions.Remove(edge);
+        db.TicketStatuses.RemoveRange(removed);
+        foreach (var (from, to) in desired)
+            db.TicketStatusTransitions.Add(new TicketStatusTransition { FromStatus = from, ToStatus = to });
     }
 
     private async Task ApplyCriticalitiesAsync(IReadOnlyList<CriticalitySettingsItem> items, CancellationToken ct)

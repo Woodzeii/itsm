@@ -18,6 +18,34 @@ namespace itsm.Tests.IntegrationTests;
 public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 {
     [Fact]
+    public async Task WorkflowPersistsBranchesAndPreventsDeadEnds()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var settings = new ServiceDeskSettingsService(scope.Db);
+        var current = await settings.GetAsync(true);
+        var edges = current.StatusTransitions!;
+        edges["В работе"] = ["Проверка", "Согласование"];
+        edges["Согласование"] = ["Проверка"];
+        var request = new UpdateServiceDeskSettingsRequest
+        {
+            Statuses = [..current.Statuses!, new WorkflowStatus(null, "Согласование", true)],
+            StatusTransitions = edges
+        };
+        var saved = await settings.UpdateAsync(request, true);
+        var custom = Assert.Single(saved.Statuses!, status => status.Name == "Согласование");
+        Assert.True(custom.PausesSla);
+        var service = CreateService(scope);
+        var actor = await CreateUserAsync(scope.Db, "agent");
+        var ticket = await CreateTicketAsync(scope.Db, actor.Id, statusId: 3);
+        var moved = await service.ChangeStatusAsync(ticket.Id, new ChangeTicketStatusRequest { StatusId = custom.Id!.Value }, actor.Id, ["agent"]);
+        Assert.True(moved!.IsSlaPaused);
+        edges["Согласование"] = [];
+        request.Statuses = saved.Statuses;
+        await Assert.ThrowsAsync<ArgumentException>(() => settings.UpdateAsync(request, true));
+        Assert.Contains("Проверка", (await settings.GetAsync(true)).StatusTransitions!["Согласование"]);
+    }
+
+    [Fact]
     public async Task TicketLookupsReturnTheBackendStatusTransitionSequence()
     {
         await using var scope = await fixture.CreateScopeAsync();

@@ -91,7 +91,7 @@ interface SettingsModalSnapshot {
                     <div class="inline add-row"><input name="newCriticality" [(ngModel)]="newCriticality" placeholder="Новый уровень критичности" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)" /><button class="quiet" type="button" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5) || !newCriticality.trim()" (click)="addCriticality()">Добавить уровень</button>@if (settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)) { <small class="field-note">Достигнут лимит {{ settings.maxCriticalityLevels ?? 5 }} уровней</small> }</div>
                   }
                   @case ('statuses') {
-                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [(ngModel)]="status.name" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" (click)="removeStatus(index)">×</button> }</div> }</div>
+                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [ngModel]="status.name" (change)="renameStatus(index, $event)" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" (click)="removeStatus(index)">×</button> }</div> }</div>
                     <div class="inline add-row"><input name="newStatus" [(ngModel)]="newStatus" placeholder="Дополнительный статус" /><button class="quiet" type="button" [disabled]="!newStatus.trim()" (click)="addStatus()">Добавить статус</button></div>
                     <div class="transition-matrix"><h3>Допустимые переходы</h3>@for (source of settings.statuses; track source.name) { <div class="transition-row"><strong>{{ source.name }}</strong><div>@for (target of settings.statuses; track target.name) { <label class="check"><input type="checkbox" [name]="'transition-' + source.name + '-' + target.name" [checked]="settings.statusTransitions[source.name]?.includes(target.name)" [disabled]="source.name === target.name || source.name === 'Закрыта' || target.name === 'Открыта'" (change)="toggleStatusTransition(source.name,target.name,$event)" /> {{ target.name }}</label> }</div></div> }</div>
                   }
@@ -1157,7 +1157,36 @@ export class AdminWorkspaceComponent implements OnInit {
       const levels = this.settings?.criticalityLevels;
       return levels?.length ? levels.filter(level => level.isActive).length : (this.settings?.criticalities.length ?? 0);
     }
-    addStatus(): void { if (!this.settings || !this.newStatus.trim()) return; const name = this.newStatus.trim(); this.settings.statuses.push({ name, pausesSla: false, immutable: false }); this.settings.statusTransitions[name] = []; this.newStatus = ''; }
+    addStatus(): void {
+        const name = this.newStatus.trim();
+        if (!this.settings || !this.validStatusName(name)) return;
+        this.settings.statuses.push({ name, pausesSla: false, immutable: false });
+        this.settings.statusTransitions = { ...this.settings.statusTransitions, [name]: [] };
+        this.newStatus = '';
+    }
+
+    private validStatusName(name: string, index?: number): boolean {
+        const duplicate = this.settings?.statuses.some((status, i) =>
+            i !== index && status.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+        this.error = !name || duplicate || name === 'Эскалирована'
+            ? 'Укажите уникальное название статуса. Эскалация учитывается отдельно.' : '';
+        return !this.error;
+    }
+
+    renameStatus(index: number, event: Event): void {
+        if (!this.settings) return;
+        const input = event.target as HTMLInputElement;
+        const status = this.settings.statuses[index];
+        const name = input.value.trim();
+        if (status.immutable || !this.validStatusName(name, index)) {
+            input.value = status.name;
+            return;
+        }
+        const rename = (value: string) => value === status.name ? name : value;
+        this.settings.statusTransitions = Object.fromEntries(Object.entries(this.settings.statusTransitions)
+            .map(([source, targets]) => [rename(source), targets.map(rename)]));
+        status.name = name;
+    }
     removeStatus(index: number): void {
       if (!this.settings || this.settings.statuses[index].immutable) return;
       const [removed] = this.settings.statuses.splice(index, 1);

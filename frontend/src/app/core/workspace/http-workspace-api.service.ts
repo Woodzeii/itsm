@@ -803,6 +803,8 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
         ...defaults,
         assignmentMode: settings?.assignmentMode === 'manual' ? 'manual' : defaults.assignmentMode,
         manualAssignerUserId: settings?.manualAssignerUserId ?? null,
+        statuses: settings?.statuses ?? defaults.statuses,
+        statusTransitions: settings?.statusTransitions ?? defaults.statusTransitions,
         reportAccessRoles: settings?.reportAccessRoles ?? defaults.reportAccessRoles,
         slaEnabled: settings?.slaEnabled ?? defaults.slaEnabled,
         slaMode: settings?.slaMode === 'working-hours' ? 'working-hours' : defaults.slaMode,
@@ -867,6 +869,8 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
     const policy = settings.passwordPolicy;
     return {
         allowAdminsCreateAdmins: settings.allowAdminsCreateAdmins,
+        statuses: settings.statuses,
+        statusTransitions: settings.statusTransitions,
         reportAccessRoles: settings.reportAccessRoles,
         slaEnabled: settings.slaEnabled,
         assignmentMode: settings.assignmentMode === 'manual' ? 'manual' : 'auto',
@@ -1046,6 +1050,8 @@ interface BackendCriticalityLevel {
 }
 
 interface BackendServiceDeskSettings {
+    statuses?: AdminSettings['statuses'];
+    statusTransitions?: AdminSettings['statusTransitions'];
     reportAccessRoles?: string[];
     allowAdminsCreateAdmins?: boolean;
     canManageAdminCreation?: boolean;
