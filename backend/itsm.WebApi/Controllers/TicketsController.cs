@@ -358,7 +358,7 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
     }
 
     [HttpPost("{ticketRef}/escalation/reject")]
-    [Authorize(Roles = "manager")]
+    [Authorize(Roles = "admin,tenant_owner,manager")]
     public async Task<IActionResult> RejectEscalation(string ticketRef, RejectEscalationRequest request, CancellationToken ct)
     {
         if (!TryGetUserId(out var actorId))

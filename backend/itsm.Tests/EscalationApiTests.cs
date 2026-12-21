@@ -84,6 +84,25 @@ public class EscalationApiTests
         escalation.InitiatorUserId.Should().Be(agentId);
     }
 
+    [Theory]
+    [InlineData("admin", "admin")]
+    [InlineData("tenant.owner", "tenant_owner")]
+    public async Task AdministratorCanRejectEscalationAssignedToAnotherUser(string username, string role)
+    {
+        var admin = CreateClientFor(username, [role]);
+        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var creator = await CreatePortalClientAsync("m.maria");
+        var ticketId = await CreateTicketAsync(creator);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
+        var response = await creator.PostAsync($"/api/tickets/{ticketId}/escalate", null);
+        response.EnsureSuccessStatusCode();
+        var escalation = await response.Content.ReadFromJsonAsync<TicketEscalationResponse>();
+        var rejection = await admin.PostAsJsonAsync($"/api/tickets/{ticketId}/escalation/reject",
+            new { escalationId = escalation!.Id, reason = "Ошибка при эскалации" });
+
+        rejection.StatusCode.Should().Be(HttpStatusCode.NoContent, await rejection.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Accept_Escalation_ReturnsInProgressTicketAssignedToAccepter()
     {

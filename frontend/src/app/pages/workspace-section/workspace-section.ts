@@ -118,8 +118,8 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     }
 
     ngOnInit(): void {
-      this.canReject = this.auth.getRole() === 'manager';
-      this.canAcceptEscalations = this.canReject || this.auth.isAdmin() || this.auth.getRole() === 'agent';
+      this.canReject = this.auth.isAdmin() || this.auth.getRole() === 'manager';
+      this.canAcceptEscalations = this.canReject || this.auth.getRole() === 'agent';
       this.loadEscalations();
       this.refreshTimer = setInterval(
         () => this.loadEscalations(false),

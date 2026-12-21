@@ -1384,9 +1384,12 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var ticket = await TicketQuery().FirstOrDefaultAsync(item => item.Id == id, ct);
         if (ticket is null)
             return false;
-        if (!await EscalationManagers().AnyAsync(user => user.Id == actorId, ct)
-            || !await db.EscalationRules.AnyAsync(rule => rule.TicketTypeId == ticket.TypeId && rule.ManagerUserId == actorId, ct))
-            throw new UnauthorizedAccessException("Отклонить эскалацию может только назначенный руководитель.");
+        var isAdmin = await db.Users.AnyAsync(user => user.Id == actorId
+            && user.TenantId == ticket.TenantId && user.IsActive
+            && user.RoleMappings.Any(mapping => mapping.Role.Code == "admin" || mapping.Role.Code == "tenant_owner"), ct);
+        if (!isAdmin && (!await EscalationManagers().AnyAsync(user => user.Id == actorId, ct)
+            || !await db.EscalationRules.AnyAsync(rule => rule.TicketTypeId == ticket.TypeId && rule.ManagerUserId == actorId, ct)))
+            throw new UnauthorizedAccessException("Отклонить эскалацию может назначенный руководитель или администратор.");
 
         var escalation = await GetOpenEscalationAsync(ticket, ct);
         if (escalation.Id != request.EscalationId)

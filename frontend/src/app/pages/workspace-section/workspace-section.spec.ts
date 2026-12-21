@@ -127,10 +127,11 @@ describe('WorkspaceSectionComponent escalations', () => {
         expect(fixture.nativeElement.textContent).toContain('Заявка INC-042 принята в работу.');
     });
 
-    it('requires a reason before a manager can reject the selected escalation', () => {
+    it.each(['manager', 'admin', 'tenant_owner'])('requires a reason before %s can reject the selected escalation', role => {
         expect(fixture.nativeElement.querySelector('.reject-button')).toBeNull();
         fixture.destroy();
-        auth.getRole.mockReturnValue('manager');
+        auth.getRole.mockReturnValue(role);
+        auth.isAdmin.mockReturnValue(role === 'admin' || role === 'tenant_owner');
         fixture = TestBed.createComponent(WorkspaceSectionComponent);
         fixture.detectChanges();
         fixture.nativeElement.querySelector('.reject-button').click();
