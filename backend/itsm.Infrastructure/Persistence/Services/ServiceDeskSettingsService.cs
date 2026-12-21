@@ -211,8 +211,11 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             await ApplyTicketTypesAsync(ticketTypes, ct);
 
         await db.SaveChangesAsync(ct);
-        await EnsureDefaultSlaValuesAsync(ct);
-        await db.SaveChangesAsync(ct);
+        if (request.Criticalities != null || request.TicketTypes != null)
+        {
+            await EnsureDefaultSlaValuesAsync(ct);
+            await db.SaveChangesAsync(ct);
+        }
         if (transaction is not null)
             await transaction.CommitAsync(ct);
 

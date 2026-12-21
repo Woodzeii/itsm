@@ -3,6 +3,7 @@ import { WorkspaceApi } from './workspace-api';
 import { AssignmentSettingMode } from './workspace.models';
 import {
     AdminSettings,
+    SettingsSection,
     ServiceDeskHeadSetting,
     AssetMovementRequest,
     AssetClassOption,
@@ -77,7 +78,7 @@ export class WorkspaceService {
     getEscalationManagerOptions() { return this.api.getEscalationManagerOptions(); }
     getEscalationHistory() { return this.api.getEscalationHistory(); }
     getAdminSettings() { return this.api.getAdminSettings(); }
-    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) { return this.api.saveAdminSettings(settings, ticketTypes); }
+    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection) { return this.api.saveAdminSettings(settings, ticketTypes, section); }
     getServiceDeskHead() { return this.api.getServiceDeskHead(); }
     saveServiceDeskHead(userId: number) { return this.api.saveServiceDeskHead(userId); }
     getReports(from?: string, to?: string) { return this.api.getReports(from, to); }

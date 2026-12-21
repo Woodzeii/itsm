@@ -6,6 +6,7 @@ import { AssetLifecycle } from './workspace.models';
 import { environment } from '../../../environments/environment';
 import {
     AdminSettings,
+    SettingsSection,
     ServiceDeskHeadSetting,
     AssetDetails,
     AssetClassOption,
@@ -469,10 +470,10 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     getPortalSlaVisibility() {
         return this.http.get<PortalSlaVisibility>(`${this.baseUrl}/sla-settings/portal-visibility`);
     }
-    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) {
+    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection) {
         return this.http.put<BackendServiceDeskSettings>(
             `${this.baseUrl}/service-desk-settings`,
-            buildServiceDeskSettingsPayload(settings, ticketTypes),
+            buildServiceDeskSettingsPayload(settings, ticketTypes, section),
         ).pipe(map(saved => toAdminSettings(saved)));
     }
     getServiceDeskHead() {
@@ -849,7 +850,7 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
     };
 }
 
-function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: TicketType[]) {
+function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection) {
     const levels = settings.criticalityLevels?.length
         ? settings.criticalityLevels.map((level, index) => ({
             id: level.id,
@@ -867,7 +868,7 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
         }));
 
     const policy = settings.passwordPolicy;
-    return {
+    const payload = {
         allowAdminsCreateAdmins: settings.allowAdminsCreateAdmins,
         statuses: settings.statuses,
         statusTransitions: settings.statusTransitions,
@@ -896,7 +897,7 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
             }
             : null,
         criticalities: levels,
-        ticketTypes: (ticketTypes ?? []).map(type => ({
+        ticketTypes: ticketTypes?.map(type => ({
             id: persistedTicketTypeId(type.id) ?? 0,
             code: persistedTicketTypeId(type.id) === null ? ticketTypeCode(type.name) : null,
             name: type.name.trim(),
@@ -911,6 +912,21 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
             })),
         })),
     };
+    if (!section) return payload;
+    const sections = {
+        general: { assignmentMode: payload.assignmentMode, manualAssignerUserId: payload.manualAssignerUserId },
+        schedule: {
+            slaEnabled: payload.slaEnabled, slaMode: payload.slaMode,
+            workingHours: payload.workingHours, workingDays: payload.workingDays, holidays: payload.holidays,
+        },
+        reports: { reportAccessRoles: payload.reportAccessRoles },
+        criticality: { criticalities: payload.criticalities },
+        statuses: { statuses: payload.statuses, statusTransitions: payload.statusTransitions },
+        'ticket-types': { ticketTypes: payload.ticketTypes },
+        passwords: { passwordPolicy: payload.passwordPolicy },
+        'portal-sla': { portalSlaFields: payload.portalSlaFields },
+    } satisfies Record<SettingsSection, object>;
+    return sections[section];
 }
 
 function toTicketType(type: BackendTicketType): TicketType {

@@ -384,6 +384,9 @@ export interface EscalationHistoryEntry {
     recipients: string[];
 }
 
+export type SettingsSection = 'general' | 'schedule' | 'reports' | 'criticality' | 'statuses'
+    | 'ticket-types' | 'passwords' | 'portal-sla';
+
 export interface AdminSettings {
     assignmentMode: 'automatic' | 'manual';
     manualAssignerUserId?: number | null;
