@@ -462,6 +462,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     getEscalationHistory(): Observable<EscalationHistoryRecord[]> {
         return this.http.get<EscalationHistoryRecord[]>(`${this.baseUrl}/escalations/history`);
     }
+    previewSla(start: string, reaction: number, resolution: number) {
+        return this.http.get<{ respondBy: string; resolveBy: string; timeZoneId: string }>(
+            this.baseUrl + '/service-desk-settings/sla-preview', { params: { start, reaction, resolution } },
+        );
+    }
+
     getAdminSettings() {
         return this.http.get<BackendServiceDeskSettings>(`${this.baseUrl}/service-desk-settings`).pipe(
             map(settings => toAdminSettings(settings)),

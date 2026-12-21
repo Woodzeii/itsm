@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using itsm.Domain.Entities;
 
 namespace itsm.Infrastructure.Persistence.Services;
@@ -23,6 +24,31 @@ public static class SlaCalendarCalculator
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const int SearchLimitDays = 36600;
+
+    public static async Task<SlaCalendarSnapshot> LoadAsync(ItsmDbContext db, string mode, CancellationToken ct)
+    {
+        var scheduleType = mode == "working-hours" ? "work_hours" : "24x7";
+        var tenantId = db.GetCurrentTenantId();
+        var schedule = await db.WorkingSchedules.AsNoTracking()
+            .Where(item => item.IsActive
+                && item.ScheduleType == scheduleType
+                && (item.TenantId == tenantId || item.TenantId == null))
+            .OrderByDescending(item => item.TenantId == tenantId)
+            .ThenBy(item => item.Id)
+            .FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException($"Не найдено активное расписание SLA типа «{scheduleType}».");
+        var hours = await db.WorkingHours.AsNoTracking()
+            .Where(item => item.WorkingScheduleId == schedule.Id)
+            .ToArrayAsync(ct);
+        var exceptions = (await db.CalendarExceptions.AsNoTracking()
+            .Where(item => item.TenantId == tenantId || item.TenantId == null)
+            .OrderBy(item => item.ExceptionDate)
+            .ToArrayAsync(ct))
+            .GroupBy(item => item.ExceptionDate)
+            .Select(group => group.OrderByDescending(item => item.TenantId == tenantId).First())
+            .ToArray();
+        return CreateSnapshot(schedule, hours, exceptions);
+    }
 
     public static SlaCalendarSnapshot CreateSnapshot(
         WorkingSchedule schedule,

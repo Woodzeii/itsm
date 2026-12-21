@@ -2057,27 +2057,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (reactionDuration <= 0 || resolutionDuration <= 0)
             throw new InvalidOperationException("Длительности реакции и решения в SLA должны быть больше нуля.");
 
-        var scheduleType = tenant.SlaMode == "working-hours" ? "work_hours" : "24x7";
-        var tenantId = db.GetCurrentTenantId();
-        var schedule = await db.WorkingSchedules.AsNoTracking()
-            .Where(item => item.IsActive
-                && item.ScheduleType == scheduleType
-                && (item.TenantId == tenantId || item.TenantId == null))
-            .OrderByDescending(item => item.TenantId == tenantId)
-            .ThenBy(item => item.Id)
-            .FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException($"Не найдено активное расписание SLA типа «{scheduleType}».");
-        var hours = await db.WorkingHours.AsNoTracking()
-            .Where(item => item.WorkingScheduleId == schedule.Id)
-            .ToArrayAsync(ct);
-        var exceptions = (await db.CalendarExceptions.AsNoTracking()
-            .Where(item => item.TenantId == tenantId || item.TenantId == null)
-            .OrderBy(item => item.ExceptionDate)
-            .ToArrayAsync(ct))
-            .GroupBy(item => item.ExceptionDate)
-            .Select(group => group.OrderByDescending(item => item.TenantId == tenantId).First())
-            .ToArray();
-        var calendar = SlaCalendarCalculator.CreateSnapshot(schedule, hours, exceptions);
+        var calendar = await SlaCalendarCalculator.LoadAsync(db, tenant.SlaMode, ct);
 
         ticket.SlaPolicyId = policy?.Id;
         ticket.SlaReactionTimeMinutes = reactionDuration;

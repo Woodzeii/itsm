@@ -203,6 +203,11 @@ interface SettingsSnapshot {
                   }
                   @case ('ticket-types') {
                     <p class="field-note sla-guidance">Укажите время в минутах отдельно для каждого типа заявки и уровня критичности. Например: 60 — 1 час на реакцию, 240 — 4 часа на решение.</p>
+                    <div class="schedule-line">
+                      <label>Создание заявки (местное время)<input type="datetime-local" [(ngModel)]="previewStart" (ngModelChange)="previewResult = ''"></label>
+                      <span>Выберите «Рассчитать» в ячейке. Используется сохранённый календарь.</span>
+                    </div>
+                    @if (previewResult) { <p role="status">{{previewResult}}</p> }
                     <div class="type-toolbar"><button class="quiet" type="button" (click)="openTicketTypeEditor()">+ Добавить тип заявки</button></div>
                     <div class="matrix-scroll">
                       <table class="settings-matrix">
@@ -222,6 +227,9 @@ interface SettingsSnapshot {
                                   <label>Реакция, мин<input inputmode="numeric" [(ngModel)]="cell.reaction"></label>
                                   <label>Решение, мин<input inputmode="numeric" [(ngModel)]="cell.resolution"></label>
                                   @if (slaError(type,level); as message) { <small role="alert">{{message}}</small> }
+                                  @else if (previewStart && settings.slaEnabled) {
+                                    <button type="button" class="quiet" [disabled]="previewLoading" (click)="previewSla(type,level)">Рассчитать</button>
+                                  }
                                 }
                                 @if (first && type.slaEnabled) { <button class="quiet" type="button" (click)="fillSla(type,level)">На все уровни</button> }
                               }
@@ -1396,6 +1404,30 @@ export class AdminWorkspaceComponent implements OnInit {
         this.remapTicketTypeSla();
         this.syncFormTicketTypes();
         this.error = '';
+    }
+
+    previewStart = '';
+    previewLoading = false;
+    previewResult = '';
+
+    previewSla(type: TicketType, level: string): void {
+        const cell = type.slaByCriticality?.[level];
+        if (!this.previewStart || !cell || this.slaError(type, level)) return;
+        this.previewLoading = true;
+        this.previewResult = '';
+        this.tenantSettingsApi.previewSla(new Date(this.previewStart).toISOString(), +cell.reaction, +cell.resolution)
+            .pipe(finalize(() => {
+                this.previewLoading = false;
+                this.changeDetector.markForCheck();
+            })).subscribe({
+                next: result => {
+                    const local = (value: string) => new Date(value).toLocaleString('ru-RU');
+                    this.previewResult = type.name + ' · ' + level + ' · ' + cell.reaction + '/' + cell.resolution +
+                        ' мин. Реакция до ' + local(result.respondBy) + ', решение до ' + local(result.resolveBy) +
+                        ' при начале работы в момент окончания срока реакции и без пауз. Местное время, календарь ' + result.timeZoneId + '.';
+                },
+                error: err => this.previewResult = this.apiError(err, 'Не удалось рассчитать сроки.'),
+            });
     }
 
     slaError(type: TicketType, level: string): string {

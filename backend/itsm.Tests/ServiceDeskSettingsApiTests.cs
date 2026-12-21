@@ -283,12 +283,17 @@ public class ServiceDeskSettingsApiTests
             saved.TimeZone.Should().Be(calendar.TimeZone);
             saved.Week["Пн"].Should().BeEquivalentTo(calendar.Week["Пн"]);
             saved.Exceptions.Should().BeEquivalentTo(calendar.Exceptions);
+            (await admin.PutAsJsonAsync(url, new { slaMode = "working-hours" })).EnsureSuccessStatusCode();
+            var preview = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>(
+                url + "/sla-preview?start=2032-01-03T08:30:00Z&reaction=30&resolution=120");
+            preview.GetProperty("respondBy").GetDateTimeOffset().Should().Be(DateTimeOffset.Parse("2032-01-03T09:00:00Z"));
+            preview.GetProperty("resolveBy").GetDateTimeOffset().Should().Be(DateTimeOffset.Parse("2032-01-05T06:00:00Z"));
             calendar.Week["Пн"][1] = new("11:00", "13:00");
             (await admin.PutAsJsonAsync(url, new { calendar })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         }
         finally
         {
-            (await admin.PutAsJsonAsync(url, new { before!.Calendar })).EnsureSuccessStatusCode();
+            (await admin.PutAsJsonAsync(url, new { before!.Calendar, before.SlaMode })).EnsureSuccessStatusCode();
         }
     }
 
