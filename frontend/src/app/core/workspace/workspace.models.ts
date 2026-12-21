@@ -416,6 +416,7 @@ export interface AdminSettings {
     engineers?: string[];
     tenantMode?: 'on-premise' | 'saas';
     passwordPolicy?: { minLength: number; requireDigit?: boolean; requireUppercase: boolean; requireLowercase?: boolean; requireSpecial: boolean; expiryDays: number; maxFailedAttempts: number; lockoutMinutes: number };
+    disabledDeskPermissions?: string[];
     reportAccessRoles?: string[];
     allowAdminsCreateAdmins?: boolean;
     twoFactorMode?: 'all' | 'admins' | 'optional';

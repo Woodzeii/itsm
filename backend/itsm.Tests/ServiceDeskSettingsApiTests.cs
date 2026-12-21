@@ -292,6 +292,27 @@ public class ServiceDeskSettingsApiTests
         }
     }
 
+    [Fact]
+    public async Task OnlyOwnerCanRestrictQueueAccessAndOwnerKeepsAccess()
+    {
+        var admin = CreateClient("admin", "admin");
+        var owner = CreateClient("tenant.owner", "tenant_owner");
+        const string url = "/api/service-desk-settings";
+        var before = await owner.GetFromJsonAsync<ServiceDeskSettingsDto>(url);
+        var body = new { disabledDeskPermissions = new[] { "queue.admin" } };
+        try
+        {
+            (await admin.PutAsJsonAsync(url, body)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await owner.PutAsJsonAsync(url, body)).EnsureSuccessStatusCode();
+            (await admin.GetAsync("/api/tickets")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await owner.GetAsync("/api/tickets")).EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            (await owner.PutAsJsonAsync(url, new { before!.DisabledDeskPermissions })).EnsureSuccessStatusCode();
+        }
+    }
+
     private HttpClient CreateClient(string username, params string[] roles)
     {
         var client = _factory.CreateClient();

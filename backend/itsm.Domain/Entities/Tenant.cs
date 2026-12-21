@@ -27,6 +27,7 @@ public class Tenant
     public int TwoFactorGraceDays { get; set; } = 0;
 
     // Настройки Service Desk
+    public string[] DisabledDeskPermissions { get; set; } = [];
     public string[] ReportAccessRoles { get; set; } = ["admin", "manager"];
     public bool SlaEnabled { get; set; } = true;
     public string SlaMode { get; set; } = "24/7";

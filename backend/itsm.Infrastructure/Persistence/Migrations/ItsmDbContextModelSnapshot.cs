@@ -1867,6 +1867,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("current_user_count");
 
+                    b.PrimitiveCollection<string[]>("DisabledDeskPermissions")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("disabled_desk_permissions");
+
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1961,6 +1966,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                             CurrentStorageBytes = 0L,
                             CurrentTicketCount = 0,
                             CurrentUserCount = 0,
+                            DisabledDeskPermissions = new string[0],
                             IsActive = true,
                             IsBlocked = false,
                             MaxAssets = 1000,

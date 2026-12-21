@@ -52,7 +52,8 @@ interface SettingsSnapshot {
           </nav>
           <section class="settings-panel panel">
             <header><h2>{{ pages[page][0] }}</h2><p>{{ pages[page][1] }}</p></header>
-            <fieldset class="settings-fields" [disabled]="!ready || settingsSaving || savingTenantPolicy">
+            @if (slaReadOnly) { <p class="field-note">Настройка SLA ограничена владельцем тенанта.</p> }
+            <fieldset class="settings-fields" [disabled]="!ready || settingsSaving || savingTenantPolicy || slaReadOnly">
               @switch (page) {
                   @case ('admin-rights') {
                     @if (tenantPolicyLoading) { <p class="field-note" role="status">Загружаем текущее значение настройки…</p> }
@@ -132,12 +133,24 @@ interface SettingsSnapshot {
                     }
                   }
                   @case ('reports') {
-                    <div class="field-grid">
-                      <label class="check"><input type="checkbox" name="reportAdmin" [disabled]="!canManageAdminCreationSetting" [checked]="settings.reportAccessRoles?.includes('admin')" (change)="toggleReportRole('admin',$event)" /> Отчёты доступны администратору</label>
-                      <label class="check"><input type="checkbox" name="reportManager" [disabled]="!canManageAdminCreationSetting" [checked]="settings.reportAccessRoles?.includes('manager')" (change)="toggleReportRole('manager',$event)" /> Отчёты доступны руководителю</label>
-                      <label class="check"><input type="checkbox" [disabled]="!canManageAdminCreationSetting" [checked]="settings.reportAccessRoles?.includes('agent')" (change)="toggleReportRole('agent',$event)" /> Отчёты доступны инженеру ТП</label>
+                    <div class="matrix-scroll">
+                      <table class="settings-matrix">
+                        <thead><tr><th>Действие</th>@for (role of deskRoles; track role.code) { <th>{{role.name}}</th> }</tr></thead>
+                        <tbody>@for (action of deskActions; track action.key) {
+                          <tr><th>{{action.name}}</th>@for (role of deskRoles; track role.code) {
+                            <td>
+                              @if (action.roles.includes(role.code)) {
+                                <input type="checkbox" [attr.aria-label]="action.name + ' · ' + role.name"
+                                  [disabled]="!canManageAdminCreationSetting"
+                                  [checked]="action.key === 'reports' ? settings.reportAccessRoles?.includes(role.code) : !settings.disabledDeskPermissions?.includes(action.key + '.' + role.code)"
+                                  (change)="togglePermission(action.key, role.code, $event)">
+                              } @else { <span title="Недоступно для этой роли">—</span> }
+                            </td>
+                          }</tr>
+                        }</tbody>
+                      </table>
                     </div>
-                    @if (!canManageAdminCreationSetting) { <p class="field-note">Права изменяет владелец тенанта.</p> }
+                    <p>Права на отчёты включают сводку, детализацию и CSV. Управление SLA включает типы заявок, календарь, критичность и статусы.</p>
                   }
                   @case ('criticality') {
                     <div class="list-editor">@for (level of settings.criticalities; track $index; let index = $index) { <label>Уровень {{ index + 1 }}<div class="inline"><input [name]="'priority-' + index" [ngModel]="settings.criticalities[index]" (ngModelChange)="renameCriticality(index,$event)" />@if ((settings.criticalityLevels?.[index]?.assignedTicketCount ?? 0) > 0) { <small class="field-note">Используется в заявках</small> }<button class="icon-action" type="button" [attr.aria-label]="'Удалить уровень ' + settings.criticalities[index]" [title]="criticalityDeleteHint(index)" [disabled]="isCriticalityLocked(index)" (click)="removeCriticality(index)">×</button></div></label> }</div>
@@ -635,8 +648,13 @@ export class AdminWorkspaceComponent implements OnInit {
 
     get assignableRoles(): RoleSummary[] { return this.availableRoles.filter(role => ['admin', 'manager', 'agent', 'portal_user'].includes(role.code)); }
     get canManageAdminCreationSetting(): boolean { return this.settings?.canManageAdminCreation ?? this.auth.isTenantOwner(); }
+    get slaReadOnly(): boolean {
+        return ['ticket-types','criticality','statuses','schedule','portal-sla'].includes(this.page)
+            && !this.auth.isTenantOwner() && !!this.settings?.disabledDeskPermissions?.includes('sla.admin');
+    }
+
     get saveDisabled(): boolean {
-        return !!this.workflowError || !this.hasUnsavedSettings || this.settingsSaving || this.savingTenantPolicy
+        return this.slaReadOnly || !!this.workflowError || !this.hasUnsavedSettings || this.settingsSaving || this.savingTenantPolicy
             || (['admin-rights', 'security', 'reports'].includes(this.page) && !this.canManageAdminCreationSetting)
             || (this.page === 'head' && this.serviceDeskHeadUserId == null);
     }
@@ -1341,6 +1359,28 @@ export class AdminWorkspaceComponent implements OnInit {
     toggleWorkingDay(day: string, event: Event): void { if (!this.settings) return; this.settings.workingDays = this.toggleString(this.settings.workingDays, day, (event.target as HTMLInputElement).checked); }
     addHoliday(): void { if (!this.settings || !this.newHoliday || this.settings.holidays.includes(this.newHoliday)) return; this.settings.holidays = [...this.settings.holidays, this.newHoliday].sort(); this.newHoliday = ''; }
     removeHoliday(date: string): void { if (this.settings) this.settings.holidays = this.settings.holidays.filter(holiday => holiday !== date); }
+    readonly deskRoles = [
+        { code: 'admin', name: 'Администратор' }, { code: 'manager', name: 'Руководитель' },
+        { code: 'agent', name: 'Инженер' },
+    ];
+    readonly deskActions = [
+        { key: 'queue', name: 'Общая очередь', roles: ['admin','manager','agent'] },
+        { key: 'assign', name: 'Назначение исполнителя', roles: ['admin','manager'] },
+        { key: 'priority', name: 'Изменение критичности', roles: ['admin','manager','agent'] },
+        { key: 'accept', name: 'Принятие эскалаций', roles: ['admin','manager'] },
+        { key: 'reject', name: 'Отклонение ручных эскалаций', roles: ['admin','manager'] },
+        { key: 'reports', name: 'Просмотр отчётов', roles: ['admin','manager','agent'] },
+        { key: 'users', name: 'Управление пользователями', roles: ['admin'] },
+        { key: 'sla', name: 'Настройка SLA', roles: ['admin'] },
+    ];
+
+    togglePermission(key: string, role: string, event: Event): void {
+        if (!this.settings || !this.canManageAdminCreationSetting) return;
+        if (key === 'reports') return this.toggleReportRole(role, event);
+        this.settings.disabledDeskPermissions = this.toggleString(this.settings.disabledDeskPermissions ?? [],
+            key + '.' + role, !(event.target as HTMLInputElement).checked);
+    }
+
     toggleReportRole(role: string, event: Event): void { if (!this.settings) return; this.settings.reportAccessRoles = this.toggleString(this.settings.reportAccessRoles ?? [], role, (event.target as HTMLInputElement).checked); }
     savePolicies(): void {
         if (this.savingPolicies || !this.policies.length) return;

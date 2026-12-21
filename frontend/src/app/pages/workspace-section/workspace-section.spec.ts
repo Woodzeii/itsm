@@ -34,6 +34,7 @@ describe('WorkspaceSectionComponent escalations', () => {
     let fixture: ComponentFixture<WorkspaceSectionComponent>;
     let workspace: {
         getEscalationAssignees: ReturnType<typeof vi.fn>;
+        getAdminSettings: ReturnType<typeof vi.fn>;
         getEscalations: ReturnType<typeof vi.fn>;
         rejectEscalation: ReturnType<typeof vi.fn>;
         acceptEscalation: ReturnType<typeof vi.fn>;
@@ -47,6 +48,7 @@ describe('WorkspaceSectionComponent escalations', () => {
     beforeEach(async () => {
         workspace = {
             getEscalationAssignees: vi.fn().mockReturnValue(of([])),
+            getAdminSettings: vi.fn().mockReturnValue(of({})),
             getEscalations: vi.fn().mockReturnValue(of([escalation])),
             rejectEscalation: vi.fn().mockReturnValue(of(undefined)),
             acceptEscalation: vi.fn().mockReturnValue(of(undefined)),

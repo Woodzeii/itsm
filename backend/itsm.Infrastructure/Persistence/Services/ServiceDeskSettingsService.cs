@@ -81,6 +81,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             Statuses = statuses.Select(status => new WorkflowStatus(status.Id, status.Name, status.IsSlaPausing, IsSystemStatus(status), counts.GetValueOrDefault(status.Id))).ToArray(),
             StatusTransitions = statuses.ToDictionary(status => status.Name,
                 status => transitions.Where(edge => edge.FromStatusId == status.Id).Select(edge => edge.Name).ToArray()),
+            DisabledDeskPermissions = tenant.DisabledDeskPermissions,
             ReportAccessRoles = tenant.ReportAccessRoles,
             AllowAdminsCreateAdmins = tenant.AllowAdminsCreateAdmins,
             CanManageAdminCreation = canManageAdminCreation,
@@ -129,6 +130,18 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             if (!canManageAdminCreation && allowAdmins != tenant.AllowAdminsCreateAdmins)
                 throw new UnauthorizedAccessException("Настройку прав администраторов может изменять только владелец тенанта.");
             tenant.AllowAdminsCreateAdmins = allowAdmins;
+        }
+
+        if (request.DisabledDeskPermissions is { } disabled)
+        {
+            if (!canManageAdminCreation)
+                throw new UnauthorizedAccessException("Матрицу прав изменяет только владелец тенанта.");
+            string[] actions = ["queue", "assign", "priority", "accept", "reject", "users", "sla"];
+            string[] rolesAllowed = ["admin", "manager", "agent"];
+            var valid = actions.SelectMany(action => rolesAllowed.Select(role => $"{action}.{role}")).ToHashSet();
+            if (disabled.Any(key => !valid.Contains(key)))
+                throw new ArgumentException("Неизвестное действие или роль в матрице прав.");
+            tenant.DisabledDeskPermissions = disabled.Distinct().Order().ToArray();
         }
 
         if (request.ReportAccessRoles is { } roles)

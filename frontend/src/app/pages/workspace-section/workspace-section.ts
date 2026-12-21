@@ -121,14 +121,17 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     agents: { id: number; name: string }[] = [];
     assignments: Record<number, number | undefined> = {};
 
-    canDecide(item: Escalation): boolean {
+    private restrictions: string[] = [];
+
+    canDecide(item: Escalation, action = 'accept'): boolean {
+      if (this.restrictions.includes(action + '.' + this.auth.getRole())) return false;
       if (!this.userId) return false;
       if (this.auth.isAdmin()) return item.isMaximumCriticality === true;
       return this.auth.getRole() === 'manager' && item.managerUserId === this.userId;
     }
 
     canReject(item: Escalation): boolean {
-      return this.canDecide(item) && item.reason === 'OnManual';
+      return this.canDecide(item, 'reject') && item.reason === 'OnManual';
     }
     rejectingId: number | null = null;
     rejectionReason = '';
@@ -151,6 +154,13 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     ngOnInit(): void {
       this.userId = this.auth.getUserId();
       if (this.auth.isAdmin() || this.auth.getRole() === 'manager') {
+        this.workspace.getAdminSettings().subscribe({
+          next: settings => {
+            this.restrictions = settings.disabledDeskPermissions ?? [];
+            this.changeDetector.markForCheck();
+          },
+          error: () => this.showFeedback('error', 'Не удалось получить права на эскалации.'),
+        });
         this.workspace.getEscalationAssignees().subscribe({
           next: agents => { this.agents = agents; this.changeDetector.markForCheck(); },
           error: () => this.showFeedback('error', 'Не удалось загрузить список инженеров.'),
