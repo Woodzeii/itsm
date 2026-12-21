@@ -105,6 +105,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .Select(type => new TicketTypeLookup(type.Id, type.Code ?? string.Empty, type.Name))
             .ToArrayAsync(ct);
         var statuses = await db.TicketStatuses
+            .Where(status => status.Code != EscalatedStatusCode)
             .AsNoTracking()
             .OrderBy(status => status.SortOrder)
             .ThenBy(status => status.Id)
@@ -116,6 +117,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 on transition.FromStatusId equals source.Id
             join target in db.TicketStatuses.AsNoTracking()
                 on transition.ToStatusId equals target.Id
+            where source.Code != EscalatedStatusCode && target.Code != EscalatedStatusCode
             orderby source.SortOrder, target.SortOrder, transition.ToStatusId
             select new TicketStatusTransitionLookup(
                 transition.FromStatusId,
@@ -520,7 +522,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (ticket is null)
             return null;
 
-        var targetStatus = await db.TicketStatuses.FirstOrDefaultAsync(status => status.Id == request.StatusId, ct)
+        var targetStatus = await db.TicketStatuses.FirstOrDefaultAsync(status => status.Id == request.StatusId && status.Code != EscalatedStatusCode, ct)
             ?? throw new ArgumentException("Статус заявки не найден.");
         if (ticket.StatusId == targetStatus.Id)
             throw new InvalidOperationException("Заявка уже находится в указанном статусе.");
@@ -735,7 +737,11 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (targetStatus.Code == InProgressStatusCode)
             StartResolutionTimer(ticket, now);
         if (targetStatus.Code == ClosedStatusCode)
+        {
             StopResolutionTimer(ticket, now);
+            foreach (var item in ticket.Escalations.Where(e => e.State is EscalationState.Pending or EscalationState.Controlled))
+                item.State = EscalationState.Completed;
+        }
         RecordSlaBreaches(ticket, now);
         ticket.UpdatedAt = now;
         AddAudit(ticket, actorId, "statusId", oldStatusId.ToString(), targetStatus.Id.ToString());
@@ -1110,7 +1116,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new UnauthorizedAccessException("Эскалировать заявку может только ее автор или исполнитель.");
         if (ticket.Status.Code == ClosedStatusCode)
             throw new InvalidOperationException("Закрытую заявку нельзя эскалировать.");
-        if (ticket.Status.Code == EscalatedStatusCode)
+        if (ticket.Escalations.Any(item => item.State == EscalationState.Pending))
             throw new InvalidOperationException("Заявка уже эскалирована и ожидает принятия.");
 
         var escalationRule = await db.EscalationRules
@@ -1136,7 +1142,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var tickets = await TicketQuery()
             .Where(ticket => !ticket.IsSlaPaused
                 && ticket.Status.Code != ClosedStatusCode
-                && ticket.Status.Code != EscalatedStatusCode
+                && !ticket.Escalations.Any(item => item.State == EscalationState.Pending)
                 && ticket.ActualResolutionTime == null
                 && ticket.SlaResolutionDeadline <= now
                 && !ticket.IsResolutionEscalated
@@ -1246,11 +1252,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
 
         notifiedUserIds = notifiedUserIds.Distinct().OrderBy(userId => userId).ToList();
 
-        var escalatedStatus = await db.TicketStatuses
-            .FirstOrDefaultAsync(status => status.Code == EscalatedStatusCode, ct)
-            ?? throw new InvalidOperationException("Не настроен статус «Эскалирована».");
-        var oldStatusId = ticket.StatusId;
-
         var now = DateTimeOffset.UtcNow;
         if (toCriticalityId != fromCriticalityId)
         {
@@ -1260,9 +1261,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         }
         ticket.CriticalityLevel = nextCriticality ?? currentCriticality;
 
-        ticket.StatusId = escalatedStatus.Id;
-        ticket.Status = escalatedStatus;
-        AddAudit(ticket, initiatorUserId, "statusId", oldStatusId.ToString(), escalatedStatus.Id.ToString());
+        foreach (var previous in ticket.Escalations.Where(item => item.State == EscalationState.Controlled))
+            previous.State = EscalationState.Completed;
 
         ticket.EscalationLevel++;
         ticket.UpdatedAt = now;
@@ -1304,7 +1304,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             escalation.EscalatedAt,
             escalation.AcceptedByUserId,
             escalation.AcceptedAt,
-            escalation.Comment);
+            escalation.Comment, escalation.State.ToString());
 
     public async Task<IReadOnlyList<TicketEscalationResponse>?> GetTicketEscalationsAsync(int id, CancellationToken ct = default)
     {
@@ -1319,34 +1319,15 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ThenByDescending(escalation => escalation.Id)
             .ToListAsync(ct);
 
-        return escalations.Select(escalation => new TicketEscalationResponse(
-            escalation.Id,
-            escalation.TicketId,
-            escalation.Ticket.TicketNumber,
-            escalation.InitiatorUserId,
-            escalation.Reason,
-            escalation.FromCriticalityLevelId,
-            escalation.ToCriticalityLevelId,
-            ParseNotifiedUserIds(escalation.NotifiedUserIds),
-            escalation.EscalatedAt,
-            escalation.AcceptedByUserId,
-            escalation.AcceptedAt,
-            escalation.Comment)).ToArray();
+        return escalations.Select(ToEscalationResponse).ToArray();
     }
 
     public async Task<IReadOnlyList<PendingEscalationResponse>?> GetPendingEscalationsAsync(CancellationToken ct = default)
     {
-        var escalatedStatusId = await db.TicketStatuses
-            .Where(status => status.Code == EscalatedStatusCode)
-            .Select(status => (int?)status.Id)
-            .FirstOrDefaultAsync(ct);
-        if (escalatedStatusId is null)
-            return [];
-
         var pending = await db.TicketEscalations
             .AsNoTracking()
-            .Where(escalation => escalation.AcceptedAt == null
-                && escalation.Ticket.StatusId == escalatedStatusId)
+            .Where(escalation => escalation.State == EscalationState.Pending
+                && escalation.Ticket.Status.Code != ClosedStatusCode)
             .Include(escalation => escalation.Ticket).ThenInclude(ticket => ticket.Type)
             .Include(escalation => escalation.Ticket).ThenInclude(ticket => ticket.Status)
             .Include(escalation => escalation.Ticket).ThenInclude(ticket => ticket.Assignee)
@@ -1356,7 +1337,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ThenByDescending(escalation => escalation.Id)
             .ToListAsync(ct);
 
-        return pending.DistinctBy(item => item.TicketId).Select(ToPendingEscalation).ToArray();
+        var maximumId = await MaximumCriticalityIdAsync(ct);
+        var managers = await db.EscalationRules.ToDictionaryAsync(rule => rule.TicketTypeId, rule => rule.ManagerUserId, ct);
+        return pending.Select(item => ToPendingEscalation(item, maximumId, managers.GetValueOrDefault(item.Ticket.TypeId))).ToArray();
     }
 
     private async Task<TicketEscalation> GetOpenEscalationAsync(Ticket ticket, CancellationToken ct)
@@ -1367,13 +1350,34 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .OrderByDescending(item => item.EscalatedAt)
             .ThenByDescending(item => item.Id)
             .FirstOrDefaultAsync(ct);
-        if (ticket.Status.Code != EscalatedStatusCode || latest is null || latest.AcceptedAt != null)
-            throw new InvalidOperationException("Заявка не находится в статусе «Эскалирована».");
+        if (ticket.Status.Code == ClosedStatusCode || latest?.State != EscalationState.Pending)
+            throw new InvalidOperationException("Нет эскалации, ожидающей рассмотрения.");
         return latest;
     }
 
+    private Task<int?> MaximumCriticalityIdAsync(CancellationToken ct) =>
+        db.CriticalityLevels.Where(level => level.IsActive)
+            .OrderByDescending(level => level.SortOrder).ThenByDescending(level => level.Id)
+            .Select(level => (int?)level.Id).FirstOrDefaultAsync(ct);
+
+    private async Task EnsureEscalationAccessAsync(Ticket ticket, int actorId, bool isAdmin, CancellationToken ct)
+    {
+        if (isAdmin)
+        {
+            if (ticket.CriticalityLevelId is int levelId && levelId == await MaximumCriticalityIdAsync(ct)
+                && await db.Users.AnyAsync(user => user.Id == actorId && user.IsActive && user.TenantId == ticket.TenantId
+                    && user.RoleMappings.Any(mapping => mapping.Role.Code == "admin" || mapping.Role.Code == "tenant_owner"), ct))
+                return;
+            throw new UnauthorizedAccessException("Администратор может вмешаться только при максимальной критичности.");
+        }
+
+        if (!await EscalationManagers().AnyAsync(user => user.Id == actorId, ct)
+            || !await db.EscalationRules.AnyAsync(rule => rule.TicketTypeId == ticket.TypeId && rule.ManagerUserId == actorId, ct))
+            throw new UnauthorizedAccessException("Рассмотреть эскалацию может только назначенный руководитель.");
+    }
+
     public async Task<bool> RejectEscalationAsync(
-        int id, RejectEscalationRequest request, int actorId, CancellationToken ct = default)
+        int id, RejectEscalationRequest request, int actorId, CancellationToken ct = default, bool isAdmin = false)
     {
         if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 1000)
             throw new InvalidOperationException("Укажите причину отклонения до 1000 символов.");
@@ -1384,33 +1388,15 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var ticket = await TicketQuery().FirstOrDefaultAsync(item => item.Id == id, ct);
         if (ticket is null)
             return false;
-        var isAdmin = await db.Users.AnyAsync(user => user.Id == actorId
-            && user.TenantId == ticket.TenantId && user.IsActive
-            && user.RoleMappings.Any(mapping => mapping.Role.Code == "admin" || mapping.Role.Code == "tenant_owner"), ct);
-        if (!isAdmin && (!await EscalationManagers().AnyAsync(user => user.Id == actorId, ct)
-            || !await db.EscalationRules.AnyAsync(rule => rule.TicketTypeId == ticket.TypeId && rule.ManagerUserId == actorId, ct)))
-            throw new UnauthorizedAccessException("Отклонить эскалацию может назначенный руководитель или администратор.");
-
+        await EnsureEscalationAccessAsync(ticket, actorId, isAdmin, ct);
         var escalation = await GetOpenEscalationAsync(ticket, ct);
         if (escalation.Id != request.EscalationId)
             throw new InvalidOperationException("Эскалация изменилась. Обновите список.");
 
-        var previousStatus = await db.TicketAuditLogs
-            .Where(log => log.TicketId == id && log.FieldName == "statusId" && log.ChangedAt >= escalation.EscalatedAt
-                && log.NewValue == ticket.StatusId.ToString())
-            .OrderBy(log => log.ChangedAt)
-            .Select(log => log.OldValue)
-            .FirstOrDefaultAsync(ct);
-        var fallback = ticket.AssigneeId == null ? "new" : InProgressStatusCode;
-        var status = int.TryParse(previousStatus, out var previousId)
-            ? await db.TicketStatuses.FirstOrDefaultAsync(item => item.Id == previousId, ct)
-            : null;
-        status ??= await db.TicketStatuses.FirstOrDefaultAsync(item => item.Code == fallback, ct)
-            ?? throw new InvalidOperationException("Не настроен статус возврата заявки.");
+        if (escalation.Reason != "OnManual")
+            throw new InvalidOperationException("Автоматическую эскалацию по SLA нельзя отклонить.");
 
-        AddAudit(ticket, actorId, "statusId", ticket.StatusId.ToString(), status.Id.ToString());
-        ticket.Status = status;
-        ticket.StatusId = status.Id;
+        escalation.State = EscalationState.Rejected;
         if (escalation.ToCriticalityLevelId is int raisedId && ticket.CriticalityLevelId == raisedId)
         {
             AddAudit(ticket, actorId, "criticalityLevelId", raisedId.ToString(), escalation.FromCriticalityLevelId?.ToString());
@@ -1442,46 +1428,27 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             return null;
         var openEscalation = await GetOpenEscalationAsync(ticket, ct);
 
-        var headSetting = await db.ServiceDeskHeadSettings
-            .FirstOrDefaultAsync(setting => setting.Id == 1, ct);
-        var isConfiguredManager = await db.EscalationRules.AnyAsync(
-            rule => rule.TicketTypeId == ticket.TypeId && rule.ManagerUserId == actorId,
-            ct);
-        if (!isAdmin && headSetting?.UserId != actorId && !isConfiguredManager)
-            throw new UnauthorizedAccessException("Принять эскалацию может только назначенный руководитель или администратор.");
-
-        var isActiveEscalationManager = await db.Users
-            .AnyAsync(user => user.Id == actorId
-                && user.IsActive
-                && user.RoleMappings.Any(mapping =>
-                    mapping.Role.Code == "agent" || mapping.Role.Code == "manager"), ct);
-        if (!isActiveEscalationManager)
-            throw new UnauthorizedAccessException("Принять эскалацию может только активный инженер или менеджер.");
-
-        var inProgressStatus = await db.TicketStatuses
-            .FirstOrDefaultAsync(status => status.Code == InProgressStatusCode, ct)
-            ?? throw new InvalidOperationException("Не настроен статус «В работе».");
+        await EnsureEscalationAccessAsync(ticket, actorId, isAdmin, ct);
+        if (request.EscalationId is int expectedId && expectedId != openEscalation.Id)
+            throw new InvalidOperationException("Эскалация изменилась. Обновите список.");
 
         var now = DateTimeOffset.UtcNow;
-        var oldStatusId = ticket.StatusId;
-        RecordSlaBreaches(ticket, now);
-
+        openEscalation.State = EscalationState.Controlled;
         openEscalation.AcceptedByUserId = actorId;
         openEscalation.AcceptedAt = now;
         openEscalation.Comment = NormalizeComment(request.Comment);
 
-        ticket.StatusId = inProgressStatus.Id;
-        ticket.Status = inProgressStatus;
-        if (ticket.SlaReactionDeadline is not null)
-            StopReactionTimer(ticket, now);
-        StartResolutionTimer(ticket, now);
-        ticket.AssigneeId = actorId;
-        ticket.Assignee = await db.Users.FirstAsync(user => user.Id == actorId, ct);
-        ticket.AssigneeGroupId = null;
         ticket.UpdatedAt = now;
-
-        AddAudit(ticket, actorId, "statusId", oldStatusId.ToString(), inProgressStatus.Id.ToString());
-        AddAudit(ticket, actorId, "assigneeId", null, actorId.ToString());
+        if (request.AssigneeId is int assigneeId)
+        {
+            var assignee = await db.Users.FirstOrDefaultAsync(user => user.Id == assigneeId && user.IsActive
+                && (user.Id == actorId || user.RoleMappings.Any(mapping => mapping.Role.Code == "agent")), ct)
+                ?? throw new InvalidOperationException("Выберите активного инженера или возьмите заявку на себя.");
+            AddAudit(ticket, actorId, "assigneeId", ticket.AssigneeId?.ToString(), assignee.Id.ToString());
+            ticket.Assignee = assignee;
+            ticket.AssigneeId = assignee.Id;
+            ticket.AssigneeGroupId = null;
+        }
         AddAudit(ticket, actorId, "escalationAccepted", null, openEscalation.Id.ToString());
 
         var initiatorNotified = openEscalation.InitiatorUserId is not null
@@ -1491,7 +1458,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             await CreateNotificationAsync(
                 openEscalation.InitiatorUserId!.Value,
                 "TicketEscalationAccepted",
-                $"Эскалация по заявке «{ticket.Title}» принята. Заявка передана в работу.",
+                $"Эскалация по заявке «{ticket.Title}» принята под контроль.",
                 ticket.Id,
                 ct);
         }
@@ -1501,19 +1468,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (transaction is not null)
             await transaction.CommitAsync(ct);
 
-        return new TicketEscalationResponse(
-            openEscalation.Id,
-            openEscalation.TicketId,
-            ticket.TicketNumber,
-            openEscalation.InitiatorUserId,
-            openEscalation.Reason,
-            openEscalation.FromCriticalityLevelId,
-            openEscalation.ToCriticalityLevelId,
-            ParseNotifiedUserIds(openEscalation.NotifiedUserIds),
-            openEscalation.EscalatedAt,
-            openEscalation.AcceptedByUserId,
-            openEscalation.AcceptedAt,
-            openEscalation.Comment);
+        return ToEscalationResponse(openEscalation);
     }
 
     public async Task<TicketAttachmentUploadResponse?> UploadAttachmentAsync(
@@ -2017,7 +1972,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 .ToArray(),
             escalation.EscalatedAt,
             escalation.AcceptedByUser?.FullName,
-            escalation.AcceptedAt)).ToArray();
+            escalation.AcceptedAt, escalation.State.ToString())).ToArray();
     }
 
     public async Task<int?> ResolveTicketIdAsync(string ticketNumberOrId, CancellationToken ct = default)
@@ -2272,7 +2227,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .Include(ticket => ticket.Creator)
             .Include(ticket => ticket.Requester)
             .Include(ticket => ticket.Assignee)
-            .Include(ticket => ticket.CriticalityLevel);
+            .Include(ticket => ticket.CriticalityLevel)
+            .Include(ticket => ticket.Escalations.OrderByDescending(item => item.EscalatedAt).ThenByDescending(item => item.Id).Take(1));
 
     private async Task ValidateActiveAgentAsync(int userId, CancellationToken ct)
     {
@@ -2394,7 +2350,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (log.FieldName == "escalationStarted")
             return "Ручная эскалация запущена";
         if (log.FieldName == "escalationAccepted")
-            return "Эскалация принята в работу";
+            return "Эскалация принята под контроль";
 
         if (log.FieldName == "escalationRejected")
             return $"Эскалация отклонена. Причина: {log.NewValue}";
@@ -2427,7 +2383,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.Type.Name,
         ticket.StatusId,
         ticket.Status.Name,
-        ticket.Status.Code == EscalatedStatusCode ? ticket.CriticalityLevel?.Name ?? ticket.Priority : ticket.Priority,
+        ticket.Priority,
         ticket.CriticalityLevelId,
         ticket.ServiceId,
         ticket.CreatorId,
@@ -2451,7 +2407,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.SlaResolutionBreachedAt,
         ticket.SlaReactionElapsedMinutes,
         ticket.SlaResolutionElapsedMinutes,
-        ticket.IsSlaPaused);
+        ticket.IsSlaPaused,
+        ticket.Escalations.OrderByDescending(item => item.EscalatedAt).ThenByDescending(item => item.Id)
+            .FirstOrDefault()?.State.ToString());
 
     private static TicketMessageResponse ToMessageResponse(TicketMessage message) => new(
         message.Id,
@@ -2464,7 +2422,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         message.Attachments.Select(attachment => new TicketAttachmentResponse(attachment.Id, attachment.FileName)).ToArray(),
         message.CreatedAt);
 
-    private static PendingEscalationResponse ToPendingEscalation(TicketEscalation escalation)
+    private static PendingEscalationResponse ToPendingEscalation(TicketEscalation escalation, int? maximumId, int? managerId)
     {
         var ticket = escalation.Ticket;
 
@@ -2486,7 +2444,10 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             escalation.Initiator?.FullName ?? "Автоматически (SLA)",
             escalation.EscalatedAt,
             escalation.AcceptedByUserId,
-            escalation.AcceptedAt);
+            escalation.AcceptedAt,
+            escalation.Reason,
+            maximumId.HasValue && maximumId == ticket.CriticalityLevelId,
+            managerId);
     }
 
     private static string? NormalizeComment(string? comment)

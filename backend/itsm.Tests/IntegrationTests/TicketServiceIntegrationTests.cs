@@ -24,7 +24,6 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var lookups = await CreateService(scope).GetLookupsAsync();
 
         var standardTransitions = lookups.Transitions
-            .Where(item => item.FromStatusName != "Эскалирована" && item.ToStatusName != "Эскалирована")
             .Select(item => (item.FromStatusName, item.ToStatusName));
         Assert.Equal(new[]
         {
@@ -560,6 +559,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var resolutionEscalation = escalations.Single(item => item.TicketId == resolutionTicket.Id);
         Assert.Equal(new[] { head.Id }, JsonSerializer.Deserialize<int[]>(resolutionEscalation.NotifiedUserIds!));
         var maximumEscalation = escalations.Single(item => item.TicketId == maxResolutionTicket.Id);
+        var rejection = new RejectEscalationRequest(maximumEscalation.Id, "Ошибка");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(maxResolutionTicket.Id, rejection, head.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(maxResolutionTicket.Id, rejection, admin.Id, isAdmin: true));
+        Assert.Equal(EscalationState.Pending, maximumEscalation.State);
         Assert.Equal(
             new[] { head.Id, admin.Id }.OrderBy(userId => userId),
             JsonSerializer.Deserialize<int[]>(maximumEscalation.NotifiedUserIds!)!.OrderBy(userId => userId));
@@ -1452,7 +1455,9 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.DoesNotContain(admin.Id, escalation.NotifiedUserIds);
         Assert.DoesNotContain(globalHead.Id, escalation.NotifiedUserIds);
         Assert.Equal(2, (await scope.Db.Tickets.FindAsync(ticket.Id))!.CriticalityLevelId);
-        Assert.Equal("Эскалирована", (await service.GetByIdAsync(ticket.Id, creator.Id, isStaff: false))!.StatusName);
+        var view = await service.GetByIdAsync(ticket.Id, creator.Id, isStaff: false);
+        Assert.Equal("Открыта", view!.StatusName);
+        Assert.Equal("Pending", view.EscalationState);
         var history = await service.GetHistoryAsync(ticket.Id, creator.Id, isStaff: false);
         Assert.Contains(history!, item =>
             item.Event == "Ручная эскалация запущена"
@@ -1572,6 +1577,63 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
 
     [Fact]
+    public async Task LegacyEscalationMigrationRestoresStageAndOnlyLatestPendingDecision()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var creator = await CreateUserAsync(db);
+        var ticket = await CreateTicketAsync(db, creator.Id, criticalityLevelId: 2, statusId: 6);
+        var first = new TicketEscalation { TicketId = ticket.Id, Reason = "OnManual", State = EscalationState.Rejected };
+        db.TicketEscalations.Add(first);
+        await db.SaveChangesAsync();
+        db.TicketAuditLogs.Add(new TicketAuditLog
+        {
+            TicketId = ticket.Id, FieldName = "escalationRejected", OldValue = first.Id.ToString(), NewValue = "Ошибка"
+        });
+        db.TicketAuditLogs.Add(new TicketAuditLog
+        {
+            TicketId = ticket.Id, FieldName = "statusId", OldValue = "3", NewValue = "6"
+        });
+        db.TicketEscalations.Add(new TicketEscalation { TicketId = ticket.Id, Reason = "OnManual" });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        await db.Database.MigrateAsync("20261218003631_AddOperationalQueueIndexes");
+        await db.Database.MigrateAsync();
+
+        var restored = await db.Tickets.SingleAsync(item => item.Id == ticket.Id);
+        Assert.Equal(3, restored.StatusId);
+        Assert.Equal("Средний", restored.Priority);
+        var states = await db.TicketEscalations.Where(item => item.TicketId == ticket.Id)
+            .OrderBy(item => item.Id).Select(item => item.State).ToArrayAsync();
+        Assert.Equal(new[] { EscalationState.Rejected, EscalationState.Pending }, states);
+    }
+
+    [Fact]
+    public async Task MaximumEscalationCanBeControlledByAdminAndCompletesOnClosure()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(scope.Db);
+        var manager = await CreateUserAsync(scope.Db, "manager");
+        var admin = await CreateUserAsync(scope.Db, "admin");
+        var agent = await CreateUserAsync(scope.Db, "agent");
+        var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 2, statusId: 3);
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, manager.Id);
+        var escalation = await service.EscalateAsync(ticket.Id, creator.Id);
+        await service.ChangeStatusAsync(ticket.Id, new ChangeTicketStatusRequest { StatusId = 4 }, agent.Id, ["agent"]);
+        var pending = Assert.Single((await service.GetPendingEscalationsAsync())!);
+        Assert.True(pending.IsMaximumCriticality);
+        Assert.Equal(4, pending.StatusId);
+        await service.AcceptEscalationAsync(ticket.Id,
+            new AcceptEscalationRequest { EscalationId = escalation!.Id, AssigneeId = agent.Id }, admin.Id, true);
+        Assert.Equal(agent.Id, ticket.AssigneeId);
+        Assert.Equal(4, ticket.StatusId);
+        var closed = await service.ChangeStatusAsync(ticket.Id, new ChangeTicketStatusRequest { StatusId = 5 }, creator.Id, ["portal_user"]);
+        Assert.Equal("Completed", closed!.EscalationState);
+    }
+
+    [Fact]
     public async Task RejectionRestoresTicketAndKeepsReadableHistoryAcrossEscalations()
     {
         await using var scope = await fixture.CreateScopeAsync();
@@ -1593,7 +1655,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var history = await service.GetHistoryAsync(ticket.Id, creator.Id, false);
         Assert.Contains(history!, item => item.Event.Contains("Эскалация отклонена. Причина: Уже решается"));
         Assert.Contains(history!, item => item.Event.Contains("Средний → Низкий"));
-        Assert.Contains(history!, item => item.Event.Contains("Эскалирована →"));
+        Assert.DoesNotContain(history!, item => item.Event.Contains("Статус изменен"));
         var second = await service.EscalateAsync(ticket.Id, creator.Id);
         Assert.Equal(second!.Id, Assert.Single((await service.GetPendingEscalationsAsync())!).EscalationId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(ticket.Id, request, head.Id));
@@ -1616,11 +1678,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var item = Assert.Single(pending!);
         Assert.Equal(ticket.Id, item.TicketId);
         Assert.Null(item.AcceptedByUserId);
-        Assert.Equal("Эскалирована", item.StatusName);
+        Assert.Equal("Открыта", item.StatusName);
     }
 
     [Fact]
-    public async Task ServiceDeskHeadAcceptsEscalationAndTicketMovesInProgress()
+    public async Task ManagerControlsEscalationWithoutChangingWorkflow()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
@@ -1642,8 +1704,9 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal("Беру в работу", accepted.Comment);
 
         var updated = await service.GetByIdAsync(ticket.Id, head.Id, isStaff: true);
-        Assert.Equal("В работе", updated!.StatusName);
-        Assert.Equal(head.Id, updated.AssigneeId);
+        Assert.Equal("Открыта", updated!.StatusName);
+        Assert.Equal("Controlled", updated.EscalationState);
+        Assert.Null(updated.AssigneeId);
 
         Assert.Empty((await service.GetPendingEscalationsAsync())!);
         Assert.True(await scope.Db.Notifications.AnyAsync(notification =>
@@ -1652,7 +1715,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             log.TicketId == ticket.Id && log.FieldName == "escalationAccepted"));
         var history = await service.GetHistoryAsync(ticket.Id, head.Id, isStaff: true);
         Assert.Contains(history!, item =>
-            item.Event == "Эскалация принята в работу"
+            item.Event == "Эскалация принята под контроль"
             && item.Actor == head.FullName);
     }
 
@@ -1699,7 +1762,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task AdminWithoutAgentRoleCannotAcceptEscalation()
+    public async Task AdminCannotInterveneBelowMaximum()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
@@ -1711,6 +1774,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
         await service.EscalateAsync(ticket.Id, creator.Id);
 
+        var pending = Assert.Single((await service.GetPendingEscalationsAsync())!);
+        Assert.False(pending.IsMaximumCriticality);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.RejectEscalationAsync(
+            ticket.Id, new RejectEscalationRequest(pending.EscalationId, "Ошибка"), admin.Id, isAdmin: true));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.AcceptEscalationAsync(
             ticket.Id,
             new AcceptEscalationRequest(),
