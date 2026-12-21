@@ -1,6 +1,6 @@
 import type { SettingsSection } from '../../core/workspace/workspace.models';
 
-export type SettingsPage = SettingsSection | 'admin-rights' | 'security' | 'head';
+export type SettingsPage = SettingsSection | 'audit' | 'admin-rights' | 'security' | 'head';
 
 export const settingsPages = {
     general: ['Назначение исполнителей', 'Выберите способ распределения новых заявок между инженерами.'],
@@ -13,11 +13,12 @@ export const settingsPages = {
     reports: ['Матрица прав', 'Права изменяет владелец тенанта. Ограничения по назначению, критичности и автоматическим эскалациям сохраняются.'],
     'admin-rights': ['Права администраторов', 'Укажите, кто может создавать учётные записи администраторов.'],
     passwords: ['Пароли и блокировка', 'Настройте требования к паролю и временную блокировку при неудачных попытках входа.'],
+    audit: ['Журнал изменений', 'Последние 200 изменений конфигурации Service Desk в этом тенанте.'],
     security: ['Двухфакторная защита', 'Выберите сотрудников, для которых второй фактор обязателен.'],
 } satisfies Record<SettingsPage, [string, string]>;
 
 export const settingsGroups: { name: string; pages: SettingsPage[] }[] = [
     { name: 'Обработка заявок', pages: ['general', 'ticket-types', 'statuses', 'criticality', 'head'] },
     { name: 'Сроки обслуживания', pages: ['schedule', 'portal-sla'] },
-    { name: 'Доступ и безопасность', pages: ['reports', 'admin-rights', 'passwords', 'security'] },
+    { name: 'Доступ и безопасность', pages: ['reports', 'admin-rights', 'passwords', 'security', 'audit'] },
 ];

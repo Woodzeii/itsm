@@ -2338,3 +2338,9 @@ app-admin-workspace .workflow-map button[aria-pressed=true] {
     background: var(--app-selected); border-color: var(--app-primary); font-weight: bold;
 }
 app-admin-workspace .workflow-map small { display: block; color: var(--app-muted-strong); }
+
+app-admin-workspace .audit-item {
+    padding: 14px; border-bottom: 1px solid var(--app-divider); overflow-wrap: anywhere;
+}
+app-admin-workspace .audit-item summary { cursor: pointer; font-weight: 600; }
+app-admin-workspace .audit-item strong { display: inline-block; min-width: 165px; }

@@ -31,7 +31,11 @@ try
     }
 
     builder.Services.AddOpenApi();
-    builder.Services.AddControllers(options => options.Filters.Add<itsm.WebApi.DeskAccessFilter>());
+    builder.Services.AddControllers(options =>
+    {
+        options.Filters.Add<itsm.WebApi.DeskAccessFilter>();
+        options.Filters.Add<itsm.WebApi.DeskAuditFilter>();
+    });
     builder.Services.AddOptions<DeploymentOptions>()
         .Bind(builder.Configuration)
         .Validate(options =>

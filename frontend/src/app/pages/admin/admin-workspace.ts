@@ -8,7 +8,7 @@ import { SettingsPage, settingsGroups, settingsPages } from './settings-sections
 import { WorkspaceService } from '../../core/workspace/workspace.service';
 import { escalationLabels, AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
 import { AdminService } from '../../core/admin/admin.service';
-import { RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
+import { AuditLogEntry, RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
@@ -55,6 +55,23 @@ interface SettingsSnapshot {
             @if (slaReadOnly) { <p class="field-note">Настройка SLA ограничена владельцем тенанта.</p> }
             <fieldset class="settings-fields" [disabled]="!ready || settingsSaving || savingTenantPolicy || slaReadOnly">
               @switch (page) {
+                  @case ('audit') {
+                    <div class="schedule-line">
+                      <input type="search" aria-label="Поиск по журналу" placeholder="Автор, раздел или значение" [(ngModel)]="auditSearch">
+                      <button class="quiet" type="button" [disabled]="auditLoading" (click)="loadAudit()">Обновить</button>
+                    </div>
+                    @if (auditLoading) { <p role="status">Загружаем журнал…</p> }
+                    @else {
+                      @for (event of filteredAudit; track event.id) {
+                        <details class="audit-item">
+                          <summary>{{ event.createdAt | date:'dd.MM.yyyy HH:mm:ss' }} · {{event.userFullName || 'Система'}} · {{event.action}}</summary>
+                          @for (change of event.changes; track change.label) {
+                            <p><strong>{{change.label}}</strong> {{change.before}} → {{change.after}}</p>
+                          }
+                        </details>
+                      } @empty { <p>Записей не найдено</p> }
+                    }
+                  }
                   @case ('admin-rights') {
                     @if (tenantPolicyLoading) { <p class="field-note" role="status">Загружаем текущее значение настройки…</p> }
                     @else if (tenantPolicyError) { <p class="field-note error" role="alert">{{ tenantPolicyError }}</p> }
@@ -225,11 +242,13 @@ interface SettingsSnapshot {
                   }
                 }
             </fieldset>
+            @if (page !== 'audit') {
             <footer>
               <span role="status">{{ hasUnsavedSettings ? 'Есть несохранённые изменения' : '' }}</span>
               <button class="quiet" type="button" [disabled]="!hasUnsavedSettings || settingsSaving || savingTenantPolicy" (click)="discardSettings()">Отменить</button>
               <button class="primary" type="button" [disabled]="saveDisabled" (click)="saveSettings()">{{ settingsSaving || savingTenantPolicy ? 'Сохранение…' : 'Сохранить' }}</button>
             </footer>
+            }
           </section>
         </div>
         @if (ticketTypeEditorOpen && ticketTypeDraft; as draft) {
@@ -744,6 +763,54 @@ export class AdminWorkspaceComponent implements OnInit {
         return this.auth.isTenantOwner() || !!this.settings?.reportAccessRoles?.includes(this.auth.getRole());
     }
 
+    auditLoading = false;
+    auditSearch = '';
+    auditEntries: (AuditLogEntry & { changes: { label: string; before: string; after: string }[] })[] = [];
+
+    get filteredAudit() {
+        const query = this.auditSearch.trim().toLowerCase();
+        return this.auditEntries.filter(item =>
+            [item.action, item.userFullName, ...item.changes.flatMap(c => [c.label, c.before, c.after])]
+                .join(' ').toLowerCase().includes(query));
+    }
+
+    loadAudit(): void {
+        this.auditLoading = true;
+        this.error = '';
+        this.admin.getAuditLog().pipe(finalize(() => {
+            this.auditLoading = false;
+            this.changeDetector.markForCheck();
+        })).subscribe({
+            next: rows => this.auditEntries = rows.map(row => ({ ...row, changes: this.auditChanges(row) })),
+            error: err => this.error = this.apiError(err, 'Не удалось загрузить журнал настроек.'),
+        });
+    }
+
+    private auditChanges(entry: AuditLogEntry) {
+        const labels: Record<string, string> = {
+            Id: 'Код', Name: 'Название', ReportAccessRoles: 'Доступ к отчётам', DisabledDeskPermissions: 'Ограничения прав',
+            MinLength: 'Длина пароля', ExpirationDays: 'Срок действия', MaxFailedAttempts: 'Лимит попыток',
+            LockoutMinutes: 'Блокировка, мин', RequireUppercase: 'Заглавные буквы', RequireSpecial: 'Спецсимволы',
+            SlaMode: 'Режим SLA', SlaEnabled: 'SLA', IsSlaEnabled: 'SLA', IsArchived: 'В архиве',
+            IsPortalAvailable: 'На портале', IsSlaPausing: 'Пауза SLA', TimeZoneId: 'Часовой пояс',
+            StartTime: 'Начало', EndTime: 'Окончание', ExceptionDate: 'Дата исключения', IsWorkDay: 'Рабочий день',
+            ReactionTimeMinutes: 'Реакция, мин', ResolutionTimeMinutes: 'Решение, мин', IsDisabled: 'Отключено',
+            TwoFactorMode: 'Режим 2FA', TwoFactorGraceDays: 'Отсрочка 2FA', AllowAdminsCreateAdmins: 'Создание администраторов',
+            TicketTypeId: 'Код типа заявки', CriticalityLevelId: 'Код критичности', UserId: 'Код пользователя',
+        };
+        const before = JSON.parse(entry.oldValues ?? '{}');
+        const after = JSON.parse(entry.newValues ?? '{}');
+        const format = (v: unknown): string => {
+            if (v == null) return '—';
+            if (typeof v === 'boolean') return v ? 'Да' : 'Нет';
+            if (Array.isArray(v)) return v.map(format).join(', ') || '—';
+            return String(v);
+        };
+        return [...new Set([...Object.keys(before), ...Object.keys(after)])].map(key => ({
+            label: labels[key] ?? key, before: format(before[key]), after: format(after[key]),
+        }));
+    }
+
     ngOnInit(): void {
         this.section = this.route.snapshot.data['section'] as AdminSection;
         if (this.section === 'reports') {
@@ -759,6 +826,7 @@ export class AdminWorkspaceComponent implements OnInit {
                 this.notice = `Пользователь ${createdUser} успешно создан.`;
             }
         }
+        if (this.page === 'audit') this.loadAudit();
         this.workspace.getAdminSettings().subscribe({
             next: settings => {
                 this.settings = this.normalizeSettings(settings);
@@ -953,7 +1021,7 @@ export class AdminWorkspaceComponent implements OnInit {
 
     saveSettings(): void {
         const current = this.settings;
-        if (!current || this.saveDisabled || !this.validateSettings()) return;
+        if (this.page === 'audit' || !current || this.saveDisabled || !this.validateSettings()) return;
         if (this.page === 'admin-rights') return this.saveTenantAdminCreationPolicy();
         if (this.page === 'security') return this.saveTenantSecurityPolicy();
 

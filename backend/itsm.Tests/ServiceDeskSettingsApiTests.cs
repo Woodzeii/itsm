@@ -305,6 +305,11 @@ public class ServiceDeskSettingsApiTests
             (await admin.PutAsJsonAsync(url, body)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await owner.PutAsJsonAsync(url, body)).EnsureSuccessStatusCode();
             (await admin.GetAsync("/api/tickets")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            var history = await owner.GetFromJsonAsync<AuditLogEntryDto[]>("/api/admin/audit-log");
+            history!.Should().Contain(entry => entry.EntityId == 1 && entry.UserId != null &&
+                entry.NewValues != null && entry.NewValues.Contains("queue.admin"));
+            (await CreateClient("a.anna", "portal_user").GetAsync("/api/admin/audit-log"))
+                .StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await owner.GetAsync("/api/tickets")).EnsureSuccessStatusCode();
         }
         finally
