@@ -353,7 +353,11 @@ interface SettingsSnapshot {
               }
             </aside>
           }
-          <div class="users-toolbar"><button class="quiet" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
+          @if (usersReadOnly) {
+            <p class="field-note">Изменение пользователей ограничено владельцем тенанта.</p>
+          } @else {
+            <div class="users-toolbar"><button class="quiet" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
+          }
           @if (usersLoading) {
             <p class="empty" style="padding:16px;">Загрузка пользователей…</p>
           } @else if (usersList.length) {
@@ -432,7 +436,7 @@ interface SettingsSnapshot {
                       <td data-label="Роли"><span class="role-tags">@if (isTenantOwner(user)) { <span class="owner-badge">Владелец</span> }@for (role of getUserRoles(user); track role.id) { @if (role.code !== 'tenant_owner') { <span>{{ role.name }}</span> } }@if (!user.roleIds.length) { — }</span></td>
                       <td data-label="2FA"><span class="mfa-badge" [class.enabled]="user.isTwoFactorEnabled">{{ user.isTwoFactorEnabled ? 'Активна' : 'Не настроена' }}</span></td>
                       <td class="actions" data-label="Действия">
-                        <button type="button" [disabled]="!canEditUser(user)" [title]="canEditUser(user) ? 'Редактировать пользователя' : 'Изменять владельца может только глобальный администратор'" [attr.aria-label]="'Редактировать пользователя ' + user.fullName" (click)="editUser(user)">✎</button>
+                        <button type="button" [disabled]="!canEditUser(user)" [title]="canEditUser(user) ? 'Редактировать пользователя' : usersReadOnly ? 'Только просмотр' : 'Изменять владельца может только глобальный администратор'" [attr.aria-label]="'Редактировать пользователя ' + user.fullName" (click)="editUser(user)">✎</button>
                         @if (canResetUserPassword(user)) {
                           <button type="button" [title]="'Сбросить пароль для ' + user.fullName" [attr.aria-label]="'Сбросить пароль для ' + user.fullName" (click)="resetUserPassword(user)">🔑</button>
                         }
@@ -2019,7 +2023,12 @@ export class AdminWorkspaceComponent implements OnInit {
             || user.roleIds.some(id => this.availableRoles.find(role => role.id === id)?.code === 'tenant_owner');
     }
 
+    get usersReadOnly(): boolean {
+        return !this.auth.isTenantOwner() && !!this.settings?.disabledDeskPermissions?.includes('users.admin');
+    }
+
     canEditUser(user: UserSummary): boolean {
+        if (this.usersReadOnly) return false;
         return !this.isTenantOwner(user) || this.auth.isTenantAdmin() || this.auth.isTenantOwner();
     }
 

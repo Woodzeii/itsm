@@ -304,12 +304,16 @@ public class ServiceDeskSettingsApiTests
         var owner = CreateClient("tenant.owner", "tenant_owner");
         const string url = "/api/service-desk-settings";
         var before = await owner.GetFromJsonAsync<ServiceDeskSettingsDto>(url);
-        var body = new { disabledDeskPermissions = new[] { "queue.admin" } };
+        var body = new { disabledDeskPermissions = new[] { "queue.admin", "assign.admin" } };
         try
         {
             (await admin.PutAsJsonAsync(url, body)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await owner.PutAsJsonAsync(url, body)).EnsureSuccessStatusCode();
             (await admin.GetAsync("/api/tickets")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await admin.PostAsJsonAsync("/api/tickets/missing/escalation/accept", new { assigneeId = 42 }))
+                .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await admin.PostAsJsonAsync("/api/tickets/missing/escalation/accept", new { }))
+                .StatusCode.Should().Be(HttpStatusCode.NotFound);
             var history = await owner.GetFromJsonAsync<AuditLogEntryDto[]>("/api/admin/audit-log");
             history!.Should().Contain(entry => entry.EntityId == 1 && entry.UserId != null &&
                 entry.NewValues != null && entry.NewValues.Contains("queue.admin"));

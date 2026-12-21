@@ -33,6 +33,7 @@ const ESCALATION_REFRESH_INTERVAL_MS = 10_000;
               </div>
               <span class="tag" [class.critical]="item.isMaximumCriticality">{{ item.criticalityName || 'Не указана' }}</span>
               @if (canDecide(item)) {
+                @if (canReassign) {
                 <select aria-label="Исполнитель при принятии под контроль" [(ngModel)]="assignments[item.escalationId]" [disabled]="acceptingEscalationId !== null">
                   <option [ngValue]="undefined">Сохранить исполнителя</option>
                   <option [ngValue]="userId">Взять на себя</option>
@@ -40,6 +41,7 @@ const ESCALATION_REFRESH_INTERVAL_MS = 10_000;
                     @if (agent.id !== userId) { <option [ngValue]="agent.id">{{ agent.name }}</option> }
                   }
                 </select>
+                }
                 <button class="accept-button" type="button" [disabled]="acceptingEscalationId !== null" (click)="acceptEscalation(item,$event)">
                   {{ acceptingEscalationId === item.escalationId ? 'Обработка...' : 'Принять под контроль' }}
                 </button>
@@ -123,6 +125,10 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
 
     private restrictions: string[] = [];
 
+    get canReassign(): boolean {
+      return !this.restrictions.includes('assign.' + this.auth.getRole());
+    }
+
     canDecide(item: Escalation, action = 'accept'): boolean {
       if (this.restrictions.includes(action + '.' + this.auth.getRole())) return false;
       if (!this.userId) return false;
@@ -195,7 +201,7 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
       this.acceptingEscalationId = item.escalationId;
       const decision = reason
         ? this.workspace.rejectEscalation(item.ticketNumber, item.escalationId, reason)
-        : this.workspace.acceptEscalation(item.ticketNumber, item.escalationId, this.assignments[item.escalationId]);
+        : this.workspace.acceptEscalation(item.ticketNumber, item.escalationId, this.canReassign ? this.assignments[item.escalationId] : undefined);
       decision.subscribe({
         next: () => {
           this.acceptedEscalationIds.add(item.escalationId);

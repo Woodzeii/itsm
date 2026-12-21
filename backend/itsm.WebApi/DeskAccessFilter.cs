@@ -43,7 +43,11 @@ public sealed class DeskAccessFilter(ItsmDbContext db) : IAsyncActionFilter
             {
                 case "GetQueue": yield return "queue"; break;
                 case "Assign": case "AutoAssign": yield return "assign"; break;
-                case "AcceptEscalation": yield return "accept"; break;
+                case "AcceptEscalation":
+                    yield return "accept";
+                    if (context.ActionArguments.Values.OfType<AcceptEscalationRequest>().Any(r => r.AssigneeId != null))
+                        yield return "assign";
+                    break;
                 case "RejectEscalation": yield return "reject"; break;
                 case "Update":
                     var update = context.ActionArguments.Values.OfType<UpdateTicketRequest>().SingleOrDefault();

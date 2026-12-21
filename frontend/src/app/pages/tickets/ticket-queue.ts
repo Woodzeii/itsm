@@ -1048,7 +1048,14 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         }
 
         this.changeDetector.markForCheck();
-    }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } }); }
+    }, error: err => {
+        if (err.status === 403) {
+            this.tickets = [];
+            this.selected = null;
+        }
+        this.error = err.error?.detail ?? err.message;
+        this.changeDetector.markForCheck();
+    } }); }
     private loadHistory(ticketId: string): void {
         this.loadingHistory = true;
         this.loadingOlderHistory = false;
