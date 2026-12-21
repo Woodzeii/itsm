@@ -292,6 +292,10 @@ public class EscalationApiTests
             db.EscalationRules.Add(rule);
         }
 
+        var managerRoleId = await db.SystemRoles.Where(role => role.Code == "manager").Select(role => role.Id).SingleAsync();
+        if (!await db.UserRoleMappings.AnyAsync(mapping => mapping.UserId == userId && mapping.RoleId == managerRoleId))
+            db.UserRoleMappings.Add(new UserRoleMapping { UserId = userId, RoleId = managerRoleId });
+
         rule.ManagerUserId = userId;
         rule.OnSlaBreach = true;
         rule.OnManual = true;

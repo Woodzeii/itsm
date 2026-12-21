@@ -692,15 +692,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     getEscalationPolicies(): Observable<EscalationPolicy[]> { return of(this.policies.map(policy => ({ ...policy }))); }
     saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> { this.policies = policies.map(policy => ({ ...policy })); return of(this.policies); }
     getEscalationManagerOptions(): Observable<EscalationManagerOption[]> {
-        const roleIds = new Set(this.systemRoles.filter(role => role.code === 'agent' || role.code === 'manager').map(role => role.id));
+        const roleIds = new Set(this.systemRoles.filter(role => role.code === 'manager').map(role => role.id));
         return of(this.users
             .filter(user => user.isActive && user.roleIds.some(roleId => roleIds.has(roleId)))
             .map(user => {
-                const managerRole = this.systemRoles.find(role => role.code === 'manager' && user.roleIds.includes(role.id));
                 return {
                     id: user.id,
                     fullName: user.fullName,
-                    roleName: managerRole ? 'Менеджер' : 'Инженер ТП',
+                    roleName: 'Руководитель',
                 };
             }));
     }

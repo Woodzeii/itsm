@@ -410,6 +410,10 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 throw new ArgumentException("Приоритет не может быть пустым.");
 
             AddAudit(ticket, actorId, "priority", ticket.Priority, priority);
+            var normalizedPriority = priority.ToLowerInvariant();
+            ticket.CriticalityLevel = await db.CriticalityLevels.FirstOrDefaultAsync(
+                level => level.Code.ToLower() == normalizedPriority || level.Name.ToLower() == normalizedPriority, ct);
+            ticket.CriticalityLevelId = ticket.CriticalityLevel?.Id;
             ticket.Priority = priority;
         }
 
@@ -1220,9 +1224,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             user.Id == supportHeadId
             && user.TenantId == ticket.TenantId
             && user.IsActive
-            && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"), ct);
+            && user.RoleMappings.Any(mapping => mapping.Role.Code == "manager"), ct);
         if (!isValidSupportHead)
-            throw new InvalidOperationException("Конфигурационная ошибка эскалации: выбранный руководитель поддержки должен быть активным инженером ТП в этом тенанте.");
+            throw new InvalidOperationException("Конфигурационная ошибка эскалации: выбранный руководитель поддержки должен быть активным руководителем в этом тенанте.");
 
         var notifiedUserIds = new List<int> { supportHeadId };
         if (toCriticalityId == fromCriticalityId)
@@ -1251,6 +1255,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (toCriticalityId != fromCriticalityId)
         {
             ticket.CriticalityLevelId = toCriticalityId;
+            ticket.Priority = nextCriticality!.Name;
             AddAudit(ticket, initiatorUserId, "criticalityLevelId", fromCriticalityId?.ToString(), toCriticalityId?.ToString());
         }
         ticket.CriticalityLevel = nextCriticality ?? currentCriticality;
@@ -1806,11 +1811,13 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var rules = await db.EscalationRules
             .AsNoTracking()
             .ToDictionaryAsync(rule => rule.TicketTypeId, ct);
+        var managerIds = await EscalationManagers().Select(user => user.Id).ToHashSetAsync(ct);
 
         return ticketTypes.Select(type =>
         {
             if (rules.TryGetValue(type.Id, out var rule))
-                return new EscalationRuleResponse(type.Id, rule.OnSlaBreach, rule.OnManual, rule.IsActive, rule.ManagerUserId);
+                return new EscalationRuleResponse(type.Id, rule.OnSlaBreach, rule.OnManual, rule.IsActive,
+                    rule.ManagerUserId is int id && managerIds.Contains(id) ? id : null);
 
             return new EscalationRuleResponse(type.Id, OnSlaBreach: true, OnManual: true, IsActive: true, ManagerUserId: null);
         }).ToArray();
@@ -1827,13 +1834,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (request.OnSlaBreach && request.ManagerUserId is null)
             throw new ArgumentException("Выберите руководителя для автоматической эскалации по SLA.");
         if (request.ManagerUserId is int managerUserId
-            && !await db.Users.AnyAsync(user =>
-                user.Id == managerUserId
-                && user.TenantId == db.GetCurrentTenantId()
-                && user.IsActive
-                && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"), ct))
+            && !await EscalationManagers().AnyAsync(user => user.Id == managerUserId, ct))
         {
-            throw new ArgumentException("Выбранный руководитель должен быть активным инженером ТП этого тенанта.");
+            throw new ArgumentException("Выбранный руководитель должен быть активным руководителем этого тенанта.");
         }
 
         var rule = await db.EscalationRules
@@ -1858,26 +1861,17 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             rule.ManagerUserId);
     }
 
+    private IQueryable<User> EscalationManagers() =>
+        db.Users.Where(user => user.IsActive
+            && user.TenantId == db.GetCurrentTenantId()
+            && user.RoleMappings.Any(mapping => mapping.Role.Code == "manager"));
+
     public async Task<IReadOnlyList<EscalationManagerOption>> GetEscalationManagerOptionsAsync(CancellationToken ct = default)
     {
-        var users = await db.Users
-            .AsNoTracking()
-            .Where(user => user.IsActive
-                && user.TenantId == db.GetCurrentTenantId()
-                && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"))
+        return await EscalationManagers()
             .OrderBy(user => user.FullName)
-            .Select(user => new
-            {
-                user.Id,
-                user.FullName,
-                IsManager = user.RoleMappings.Any(mapping => mapping.Role.Code == "manager")
-            })
+            .Select(user => new EscalationManagerOption(user.Id, user.FullName, "Руководитель"))
             .ToArrayAsync(ct);
-
-        return users.Select(user => new EscalationManagerOption(
-            user.Id,
-            user.FullName,
-            user.IsManager ? "Менеджер" : "Инженер ТП")).ToArray();
     }
 
     public async Task<IReadOnlyList<EscalationHistoryResponse>> GetEscalationHistoryAsync(CancellationToken ct = default)
@@ -2295,7 +2289,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.Type.Name,
         ticket.StatusId,
         ticket.Status.Name,
-        ticket.Priority,
+        ticket.Status.Code == EscalatedStatusCode ? ticket.CriticalityLevel?.Name ?? ticket.Priority : ticket.Priority,
         ticket.CriticalityLevelId,
         ticket.ServiceId,
         ticket.CreatorId,
