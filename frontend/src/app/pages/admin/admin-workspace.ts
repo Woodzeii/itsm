@@ -5,7 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
 import { finalize, map, of, switchMap } from 'rxjs';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
+import { escalationLabels, AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
 import { AdminService } from '../../core/admin/admin.service';
 import { RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
@@ -163,7 +163,7 @@ interface SettingsModalSnapshot {
         <section class="panel history-panel"><header><h2>История эскалаций</h2><p>Реальные события по заявкам этого тенанта</p></header>
           @if (historyLoading) { <p class="empty" role="status">Загрузка истории…</p> }
           @else if (!escalationHistory.length) { <p class="empty">Эскалаций пока нет</p> }
-          @else { @for (entry of escalationHistory; track entry.id) { <article><strong>{{ entry.ticketNumber }} · {{ entry.ticketTitle }}</strong><small>{{ entry.createdAt | date:'dd.MM.yyyy, HH:mm' }} · {{ entry.initiator }} · {{ entry.previousCriticality || '—' }} → {{ entry.newCriticality || entry.previousCriticality || '—' }}</small><small>{{ entry.reason === 'OnManual' ? 'Ручная эскалация' : 'Нарушение SLA' }} · Уведомлены: {{ entry.recipients.join(', ') || '—' }}</small>@if (entry.acceptedBy) { <small>Принял: {{ entry.acceptedBy }} · {{ entry.acceptedAt | date:'dd.MM.yyyy, HH:mm' }}</small> }</article> } }
+          @else { @for (entry of escalationHistory; track entry.id) { <article><strong>{{ entry.ticketNumber }} · {{ entry.ticketTitle }}</strong><small>{{ entry.createdAt | date:'dd.MM.yyyy, HH:mm' }} · {{ entry.initiator }} · {{ entry.previousCriticality || '—' }} → {{ entry.newCriticality || entry.previousCriticality || '—' }}</small><small>{{ entry.reason === 'OnManual' ? 'Ручная эскалация' : 'Нарушение SLA' }} · Уведомлены: {{ entry.recipients.join(', ') || '—' }}</small>@if (entry.state) { <small>{{ escalationLabels[entry.state] }}</small> }@if (entry.acceptedBy) { <small>Принял: {{ entry.acceptedBy }} · {{ entry.acceptedAt | date:'dd.MM.yyyy, HH:mm' }}</small> }</article> } }
         </section>
       }
 
@@ -396,6 +396,7 @@ interface SettingsModalSnapshot {
     `],
 })
 export class AdminWorkspaceComponent implements OnInit {
+    readonly escalationLabels = escalationLabels;
     private readonly workspace = inject(WorkspaceService);
     private readonly tenantSettingsApi = inject(HttpWorkspaceApiService);
     private readonly admin = inject(AdminService);

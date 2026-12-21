@@ -132,9 +132,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             { escalationId, reason },
         );
     }
-    acceptEscalation(ticketRef: string) {
+    getEscalationAssignees() {
+        return this.getTicketLookups().pipe(map(lookups => lookups.assignees));
+    }
+    acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number) {
         return this.http
-            .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, {})
+            .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, { escalationId, assigneeId })
             .pipe(map((): void => undefined));
     }
     createTicket(request: CreateTicketRequest) {
@@ -1212,6 +1215,7 @@ interface BackendTicket {
     typeName?: string;
     statusId?: number;
     statusName?: string;
+    escalationState?: Ticket['escalationState'];
     priority?: string | null;
     creatorId?: number;
     creatorName?: string;
@@ -1432,6 +1436,7 @@ function toTicket(ticket: BackendTicket): Ticket {
         team: '',
         priority: ticket.priority ?? '',
         status: ticket.statusName ?? '',
+        escalationState: ticket.escalationState,
         createdAt: ticket.createdAt ?? '',
         slaRemaining: formatRemaining(ticket.slaResolutionDeadline),
         type: ticket.typeName,

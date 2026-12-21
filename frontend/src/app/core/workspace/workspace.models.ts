@@ -4,7 +4,15 @@ export interface WorkspaceMetric {
     change: string;
 }
 
+export const escalationLabels = {
+    Pending: 'Ожидает рассмотрения',
+    Controlled: 'Под контролем',
+    Rejected: 'Отклонена',
+    Completed: 'Завершена',
+} as const;
+
 export interface Ticket {
+    escalationState?: keyof typeof escalationLabels | null;
     id: string;
     title: string;
     requester: string;
@@ -215,6 +223,9 @@ export interface AssetMovementRequest {
 }
 
 export interface Escalation {
+    reason?: string;
+    isMaximumCriticality?: boolean;
+    managerUserId?: number | null;
     escalationId: number;
     ticketId: number;
     ticketNumber: string;
@@ -350,6 +361,7 @@ export interface EscalationManagerOption {
 }
 
 export interface EscalationHistoryRecord {
+    state?: keyof typeof escalationLabels;
     id: number;
     ticketNumber: string;
     ticketTitle: string;

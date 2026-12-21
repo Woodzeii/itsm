@@ -305,8 +305,7 @@ describe('TicketQueueComponent real queue', () => {
         const escalatedTicket: Ticket = {
             ...openTicket,
             priority: 'Критический',
-            status: 'Эскалирована',
-            statusId: 6,
+            escalationState: 'Pending',
         };
         const escalationHistory = [{
             id: 'h7',
@@ -322,7 +321,8 @@ describe('TicketQueueComponent real queue', () => {
         component.escalate();
 
         expect(api.escalateTicket).toHaveBeenCalledWith('42', 'Инженер ТП');
-        expect(component.selected?.status).toBe('Эскалирована');
+        expect(component.selected?.status).toBe(openTicket.status);
+        expect(component.selected?.escalationState).toBe('Pending');
         expect(component.selected?.priority).toBe('Критический');
         expect(component.selected?.history).toEqual(escalationHistory);
         expect(component.notice).toBe('Заявка успешно эскалирована.');

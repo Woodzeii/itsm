@@ -20,7 +20,7 @@ describe('SelfServicePortalComponent escalation', () => {
             slaRemaining: '2 ч',
             type: 'Инцидент',
         };
-        const escalatedTicket: Ticket = { ...ticket, priority: 'Высокий', status: 'Эскалирована' };
+        const escalatedTicket: Ticket = { ...ticket, priority: 'Высокий', escalationState: 'Pending' };
         const api = {
             getPortalTickets: vi.fn()
                 .mockReturnValueOnce(of([ticket]))
@@ -64,7 +64,8 @@ describe('SelfServicePortalComponent escalation', () => {
 
         expect(workspace.escalateTicket).toHaveBeenCalledWith('INC-042', 'Автор заявки');
         expect(api.getPortalTickets).toHaveBeenCalledTimes(2);
-        expect(component.active?.status).toBe('Эскалирована');
+        expect(component.active?.status).toBe(ticket.status);
+        expect(component.active?.escalationState).toBe('Pending');
         expect(component.notice).toBe('Эскалация успешно запущена.');
         expect(api.getPortalSlaVisibility).toHaveBeenCalledOnce();
         expect(workspace.getAdminSettings).not.toHaveBeenCalled();
