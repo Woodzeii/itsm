@@ -80,6 +80,9 @@
     "/api/auth/2fa/disable": {
       "$ref": "./modules/identity-admin.json#/paths/~1api~1auth~12fa~1disable"
     },
+    "/api/auth/password-requirements": {
+      "$ref": "./modules/identity-admin.json#/paths/~1api~1auth~1password-requirements"
+    },
     "/api/asset-classes": {
       "$ref": "./modules/asset-management.json#/paths/~1api~1asset-classes"
     },
@@ -434,6 +437,9 @@
       },
       "PasswordPolicy": {
         "$ref": "./components/schemas.json#/components/schemas/PasswordPolicy"
+      },
+      "PasswordRequirementsResponse": {
+        "$ref": "./components/schemas.json#/components/schemas/PasswordRequirementsResponse"
       },
       "UpdatePasswordPolicyRequest": {
         "$ref": "./components/schemas.json#/components/schemas/UpdatePasswordPolicyRequest"
