@@ -363,6 +363,10 @@ public sealed record PendingEscalationResponse(
     int? AcceptedByUserId,
     DateTimeOffset? AcceptedAt);
 
+public sealed record RejectEscalationRequest(
+    [Range(1, int.MaxValue)] int EscalationId,
+    [Required, StringLength(1000)] string Reason);
+
 /// <summary>Запрос на принятие эскалации.</summary>
 public sealed record AcceptEscalationRequest
 {

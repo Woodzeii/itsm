@@ -126,6 +126,12 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     getEscalations() {
         return this.http.get<Escalation[]>(`${this.baseUrl}/escalations`);
     }
+    rejectEscalation(ticketRef: string, escalationId: number, reason: string) {
+        return this.http.post<void>(
+            `${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/reject`,
+            { escalationId, reason },
+        );
+    }
     acceptEscalation(ticketRef: string) {
         return this.http
             .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, {})

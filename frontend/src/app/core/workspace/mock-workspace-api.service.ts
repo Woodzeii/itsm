@@ -282,6 +282,19 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     }
     getAssetClasses(): Observable<AssetClassOption[]> { return of(this.assetClasses.filter(assetClass => assetClass.active).map(assetClass => ({ ...assetClass, attributes: assetClass.attributes.map(attribute => ({ ...attribute, options: [...attribute.options] })) }))); }
     getEscalations(): Observable<Escalation[]> { return of([...this.escalations]); }
+    rejectEscalation(ticketRef: string, escalationId: number, reason: string): Observable<void> {
+        const index = this.escalations.findIndex(item => item.ticketNumber === ticketRef && item.escalationId === escalationId);
+        if (index < 0 || !reason.trim()) return this.fail('Проверьте эскалацию и причину отклонения.');
+        const ticket = this.findTicket(ticketRef);
+        const entry = this.escalationHistory.find(item => item.ticketId === ticketRef);
+        if (entry && ticket.priority === entry.newPriority) ticket.priority = entry.previousPriority;
+        ticket.status = ticket.assigneeId ? 'В работе' : 'Открыта';
+        ticket.statusId = ticket.assigneeId ? 3 : 1;
+        this.escalations.splice(index, 1);
+        this.recordTicketHistory(ticket, 'Эскалация отклонена. Причина: ' + reason, 'Руководитель');
+        return of(undefined);
+    }
+
     acceptEscalation(ticketRef: string): Observable<void> {
         const index = this.escalations.findIndex(item =>
             item.ticketNumber === ticketRef || String(item.ticketId) === ticketRef,

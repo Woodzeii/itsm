@@ -357,6 +357,29 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         return escalations is null ? NotFound() : Ok(escalations);
     }
 
+    [HttpPost("{ticketRef}/escalation/reject")]
+    [Authorize(Roles = "manager")]
+    public async Task<IActionResult> RejectEscalation(string ticketRef, RejectEscalationRequest request, CancellationToken ct)
+    {
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+        if (await service.ResolveTicketIdAsync(ticketRef, ct) is not int id)
+            return NotFound();
+
+        try
+        {
+            return await service.RejectEscalationAsync(id, request, actorId, ct) ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ForbidWithProblem(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new ProblemDetails { Title = "Эскалацию нельзя отклонить", Detail = ex.Message, Status = 409 });
+        }
+    }
+
     [HttpPost("{ticketRef}/escalation/accept")]
     [Authorize(Roles = "admin,tenant_owner,manager,agent")]
     [EndpointSummary("Принять эскалацию заявки")]

@@ -31,6 +31,7 @@ describe('WorkspaceSectionComponent escalations', () => {
     let fixture: ComponentFixture<WorkspaceSectionComponent>;
     let workspace: {
         getEscalations: ReturnType<typeof vi.fn>;
+        rejectEscalation: ReturnType<typeof vi.fn>;
         acceptEscalation: ReturnType<typeof vi.fn>;
     };
     let auth: {
@@ -41,6 +42,7 @@ describe('WorkspaceSectionComponent escalations', () => {
     beforeEach(async () => {
         workspace = {
             getEscalations: vi.fn().mockReturnValue(of([escalation])),
+            rejectEscalation: vi.fn().mockReturnValue(of(undefined)),
             acceptEscalation: vi.fn().mockReturnValue(of(undefined)),
         };
         auth = {
@@ -123,6 +125,26 @@ describe('WorkspaceSectionComponent escalations', () => {
         expect(workspace.getEscalations).toHaveBeenCalledTimes(2);
         expect(fixture.componentInstance.escalations).toEqual([]);
         expect(fixture.nativeElement.textContent).toContain('Заявка INC-042 принята в работу.');
+    });
+
+    it('requires a reason before a manager can reject the selected escalation', () => {
+        expect(fixture.nativeElement.querySelector('.reject-button')).toBeNull();
+        fixture.destroy();
+        auth.getRole.mockReturnValue('manager');
+        fixture = TestBed.createComponent(WorkspaceSectionComponent);
+        fixture.detectChanges();
+        fixture.nativeElement.querySelector('.reject-button').click();
+        fixture.detectChanges();
+        const submit = fixture.nativeElement.querySelector('button[type="submit"]');
+        expect(submit.disabled).toBe(true);
+        const reason = fixture.nativeElement.querySelector('textarea');
+        reason.value = '  Ошибочная эскалация  ';
+        reason.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        submit.click();
+        fixture.detectChanges();
+        expect(workspace.rejectEscalation).toHaveBeenCalledWith('INC-042', 7, 'Ошибочная эскалация');
+        expect(fixture.nativeElement.textContent).toContain('отклонена');
     });
 
     it('does not show the accept action to users without escalation-queue access', () => {

@@ -52,6 +52,7 @@ export abstract class WorkspaceApi {
     abstract getAssets(includeWrittenOff?: boolean, stages?: string[], search?: string): Observable<AssetRecord[]>;
     abstract getAssetClasses(): Observable<AssetClassOption[]>;
     abstract getEscalations(): Observable<Escalation[]>;
+    abstract rejectEscalation(ticketRef: string, escalationId: number, reason: string): Observable<void>;
     abstract acceptEscalation(ticketRef: string): Observable<void>;
     abstract createTicket(request: CreateTicketRequest): Observable<Ticket>;
     abstract getTicketTypes(): Observable<TicketType[]>;

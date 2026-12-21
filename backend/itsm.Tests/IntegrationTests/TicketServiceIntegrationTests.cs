@@ -1572,6 +1572,34 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
 
     [Fact]
+    public async Task RejectionRestoresTicketAndKeepsReadableHistoryAcrossEscalations()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(scope.Db);
+        var head = await CreateUserAsync(scope.Db, "manager");
+        var other = await CreateUserAsync(scope.Db, "manager");
+        var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
+        var status = ticket.StatusId;
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
+        var first = await service.EscalateAsync(ticket.Id, creator.Id);
+        var request = new RejectEscalationRequest(first!.Id, "Уже решается");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.RejectEscalationAsync(ticket.Id, request, other.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(ticket.Id, request with { Reason = " " }, head.Id));
+        Assert.True(await service.RejectEscalationAsync(ticket.Id, request, head.Id));
+        Assert.Equal(status, ticket.StatusId);
+        Assert.Equal("Низкий", ticket.Priority);
+        Assert.Empty((await service.GetPendingEscalationsAsync())!);
+        var history = await service.GetHistoryAsync(ticket.Id, creator.Id, false);
+        Assert.Contains(history!, item => item.Event.Contains("Эскалация отклонена. Причина: Уже решается"));
+        Assert.Contains(history!, item => item.Event.Contains("Средний → Низкий"));
+        Assert.Contains(history!, item => item.Event.Contains("Эскалирована →"));
+        var second = await service.EscalateAsync(ticket.Id, creator.Id);
+        Assert.Equal(second!.Id, Assert.Single((await service.GetPendingEscalationsAsync())!).EscalationId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(ticket.Id, request, head.Id));
+    }
+
+    [Fact]
     public async Task EscalatedTicketIsListedAsPendingUntilAccepted()
     {
         await using var scope = await fixture.CreateScopeAsync();

@@ -32,6 +32,7 @@ public interface ITicketService
     Task<TicketEscalationResponse?> EscalateAsync(int id, int actorId, CancellationToken ct = default);
     Task<IReadOnlyList<TicketEscalationResponse>?> GetTicketEscalationsAsync(int id, CancellationToken ct = default);
     Task<IReadOnlyList<PendingEscalationResponse>?> GetPendingEscalationsAsync(CancellationToken ct = default);
+    Task<bool> RejectEscalationAsync(int id, RejectEscalationRequest request, int actorId, CancellationToken ct = default);
     Task<TicketEscalationResponse?> AcceptEscalationAsync(
         int id,
         AcceptEscalationRequest request,
