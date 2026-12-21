@@ -525,7 +525,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             ticketTypeName: ticket.type ?? '',
             statusId: ticket.statusId ?? 1,
             reason: 'OnManual',
-            managerUserId: policy?.managerUserId,
+            managerUserId: policy?.managerUserId ?? this.serviceDeskHead.userId,
             isMaximumCriticality: nextPriority === this.settings.criticalities.at(-1),
             statusName: ticket.status,
             criticalityLevelId: null,
@@ -752,8 +752,8 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     getAdminSettings(): Observable<AdminSettings> { return of({ ...this.settings, criticalities: [...this.settings.criticalities], statuses: this.settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(this.settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...this.settings.workingDays], holidays: [...this.settings.holidays],     portalSlaFields: [...this.settings.portalSlaFields], portalAccounts: [...(this.settings.portalAccounts ?? [])], engineers: [...(this.settings.engineers ?? [])], passwordPolicy: this.settings.passwordPolicy ? { ...this.settings.passwordPolicy } : undefined, reportAccessRoles: [...(this.settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: this.settings.allowAdminsCreateAdmins ?? true }); }
     getServiceDeskHead(): Observable<ServiceDeskHeadSetting> { return of({ ...this.serviceDeskHead }); }
     saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting> {
-        const user = this.users.find(candidate => candidate.id === userId && candidate.isActive && candidate.roleIds.includes(3));
-        if (!user) return this.fail('Руководителем службы поддержки может быть только активный инженер.');
+        const user = this.users.find(candidate => candidate.id === userId && candidate.isActive && candidate.roleIds.includes(4));
+        if (!user) return this.fail('Выберите активного руководителя.');
         this.serviceDeskHead = { userId: user.id, login: user.username, fullName: user.fullName };
         return this.getServiceDeskHead();
     }

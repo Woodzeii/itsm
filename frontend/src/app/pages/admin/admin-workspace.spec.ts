@@ -215,6 +215,7 @@ describe('AdminWorkspaceComponent user list', () => {
                     portalSlaFields: [],
                     reportAccessRoles: [],
                 }),
+                getServiceDeskHead: () => of({ userId: null, fullName: null }),
                 getEscalationPolicies,
                 getEscalationManagerOptions,
                 getEscalationHistory,
