@@ -28,6 +28,7 @@ public class ItsmDbContextTests
         Assert.Equal(
             new[] { nameof(KnowledgeBaseCategory.Id) },
             categoryEntity.FindPrimaryKey()!.Properties.Select(x => x.Name));
+        Assert.Equal(7, categoryEntity.FindProperty(nameof(KnowledgeBaseCategory.Color))!.GetMaxLength());
         Assert.Contains(
             categoryEntity.GetIndexes(),
             index => index.Properties.Select(property => property.Name)

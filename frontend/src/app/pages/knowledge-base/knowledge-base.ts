@@ -31,6 +31,7 @@ interface KnowledgeImportDraft {
 interface KnowledgeCategory {
     id: number;
     name: string;
+    color: string;
 }
 
 interface KnowledgeAttachment {
@@ -119,7 +120,8 @@ interface KnowledgeAttachment {
 
           <nav class="categories" aria-label="Категории статей">
             @for (category of categories; track category) {
-              <button type="button" [class.active]="selectedCategory === category" (click)="selectCategory(category)">
+              <button type="button" [class.active]="selectedCategory === category" [style.--category-color]="categoryColor(category)" (click)="selectCategory(category)">
+                @if (category !== 'Все') { <span class="category-dot" aria-hidden="true"></span> }
                 {{ category }}
                 <span>
                   @if (listLoading) { ... } @else { {{ countByCategory(category) }} }
@@ -133,12 +135,10 @@ interface KnowledgeAttachment {
               <p class="loading-list">Загрузка списка...</p>
             } @else {
             @for (article of filteredArticles; track article.id) {
-              <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" (click)="selectArticle(article)">
+              <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" [style.--category-color]="categoryColor(article.category || 'Без категории')" (click)="selectArticle(article)">
                 <span class="article-name">
                   <strong>{{ article.title }}</strong>
-                  @if (selectedCategory === 'Все') {
-                    <small>{{ article.category || 'Без категории' }}</small>
-                  }
+                  <small><span class="category-dot" aria-hidden="true"></span>{{ article.category || 'Без категории' }}</small>
                 </span>
               </button>
             }
@@ -193,7 +193,7 @@ interface KnowledgeAttachment {
               </header>
 
               <p class="metadata">
-                Категория: {{ selected.category || 'Без категории' }}
+                Категория: <span class="category-label" [style.--category-color]="categoryColor(selected.category || 'Без категории')">{{ selected.category || 'Без категории' }}</span>
                 <span aria-hidden="true">•</span>
                 Обновлено: {{ formatDate(selected.updatedAt) }}
                 <span aria-hidden="true">•</span>
@@ -251,14 +251,16 @@ interface KnowledgeAttachment {
       .search { height: 58px; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #edf0f4; color: #8792a0; }
       .search input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #dde4ec; border-radius: 5px; font-size: 11px; }
       .categories { display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 12px; border-bottom: 1px solid #edf0f4; }
-      .categories button { min-height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; background: #f6f7f9; color: #5d6877; cursor: pointer; font-size: 10px; }
-      .categories button.active { border-bottom: 2px solid #3478d4; border-radius: 999px 999px 4px 4px; background: #f8fafc; color: #255eb3; font-weight: 700; } .categories button span { color: #98a2af; }
+      .categories button { min-height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--category-color, #64748b) 24%, white); border-radius: 999px; background: color-mix(in srgb, var(--category-color, #64748b) 8%, white); color: color-mix(in srgb, var(--category-color, #64748b) 75%, #202734); cursor: pointer; font-size: 10px; }
+      .categories button.active { border-color: var(--category-color, #3478d4); background: color-mix(in srgb, var(--category-color, #3478d4) 15%, white); color: color-mix(in srgb, var(--category-color, #3478d4) 78%, #202734); font-weight: 700; } .categories button > span:not(.category-dot) { color: #98a2af; }
+      .category-dot { width: 7px; height: 7px; flex: 0 0 7px; display: inline-block; border-radius: 50%; background: var(--category-color, #64748b); }
       .article-list { max-height: 64vh; overflow: auto; }
       .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; padding: 10px 12px; border: 0; border-bottom: 1px solid #f0f2f5; background: #fff; text-align: left; cursor: pointer; }
-      .article-row:hover,.article-row.selected { background: #f5f8fc; } .article-row.selected { box-shadow: inset 3px 0 #3478d4; }
+      .article-row:hover,.article-row.selected { background: color-mix(in srgb, var(--category-color, #64748b) 5%, white); } .article-row.selected { box-shadow: inset 3px 0 var(--category-color, #3478d4); }
       .article-name { width: 100%; min-width: 0; } .article-name strong,.article-name small { display: block; }
       .article-name strong { color: #394352; font-size: 11px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-      .article-name small { margin-top: 4px; color: #929baa; font-size: 9px; }
+      .article-name small { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: color-mix(in srgb, var(--category-color, #64748b) 72%, #64748b); font-size: 9px; }
+      .category-label { padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--category-color, #64748b) 12%, white); color: color-mix(in srgb, var(--category-color, #64748b) 80%, #202734); }
       .reader { min-height: 620px; } .reader article { padding: 20px 24px 28px; }
       .article-head,.editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #edf0f4; }
       .metadata { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 18px; color: #64748b; font-size: 10px; line-height: 1.5; }
@@ -562,6 +564,10 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
     countByCategory(category: string): number {
         if (category === 'Все') return this.articles.length;
         return this.articles.filter(article => (article.category || 'Инструкции по системе') === category).length;
+    }
+
+    categoryColor(category: string): string {
+        return this.categoryOptions.find(item => item.name === category)?.color ?? '#64748b';
     }
 
     get filteredArticles(): KnowledgeArticle[] {
