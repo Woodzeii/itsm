@@ -135,7 +135,7 @@ interface SettingsSnapshot {
                         }</tbody>
                       </table>
                     </div>
-                    @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок</h3>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button><button class="remove-type" type="button" (click)="deleteArchivedType(type)">Удалить</button></div> }</div> }
+                    @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок ({{ archivedTicketTypes.length }})</h3><p>Восстановление вернёт тип с прежними нормативами после сохранения.</p>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button>@if (type.id.startsWith('local-type-')) { <button class="remove-type" type="button" (click)="deleteArchivedType(type)">Убрать черновик</button> }</div> }</div> }
                   }
                   @case ('passwords') {
                     @if (settings.passwordPolicy; as passwordPolicy) { <div class="field-grid"><label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label><label>Срок действия, дней (0 — бессрочно)<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label><label>Неудачных попыток до блокировки<input type="number" min="1" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label><label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label><label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label><label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label></div>
@@ -653,6 +653,9 @@ export class AdminWorkspaceComponent implements OnInit {
                 this.settings = this.normalizeSettings(settings);
                 if (!this.tenantPolicyLoaded) this.allowAdminsCreateAdmins = settings.allowAdminsCreateAdmins ?? this.allowAdminsCreateAdmins;
                 this.manualAssignerUserId = settings.manualAssignerUserId ?? this.manualAssignerUserId;
+                if (this.page === 'ticket-types' && settings.ticketTypes) {
+                    this.loadTypeLists(settings);
+                }
                 this.settingsLoaded = true;
                 this.remapTicketTypeSla();
                 this.refreshDirtyBaselineIfLoaded();
@@ -729,21 +732,7 @@ export class AdminWorkspaceComponent implements OnInit {
                 },
             });
         }
-        if (this.section === 'settings' && this.page === 'ticket-types') {
-            if (this.workspace.supportsTicketTypeConfiguration) {
-                this.workspace.getTicketTypes().subscribe({
-                    next: types => {
-                        this.ticketTypes = types;
-                        this.savedTicketTypes = this.cloneTicketTypes(types);
-                        this.savedArchivedTicketTypes = [];
-                        this.ticketTypesLoaded = true;
-                        this.remapTicketTypeSla();
-                        this.refreshDirtyBaselineIfLoaded();
-                        this.changeDetector.markForCheck();
-                    },
-                    error: err => this.error = err.message,
-                });
-            } else {
+        if (this.section === 'settings' && this.page === 'ticket-types' && !this.workspace.supportsTicketTypeConfiguration) {
                 this.tenantSettingsApi.getFormTicketTypes().subscribe({
                     next: types => {
                         this.ticketTypes = types.map(type => ({
@@ -768,7 +757,6 @@ export class AdminWorkspaceComponent implements OnInit {
                         this.changeDetector.markForCheck();
                     },
                 });
-            }
         }
         if (this.section === 'forms') {
             this.dictionaryApi.getAll().subscribe({
@@ -873,17 +861,9 @@ export class AdminWorkspaceComponent implements OnInit {
             }),
         ).subscribe({
             next: settings => {
-                const types = this.page === 'ticket-types' ? settings.ticketTypes : undefined;
                 this.settings = this.normalizeSettings(settings);
                 this.manualAssignerUserId = settings.manualAssignerUserId ?? null;
-                if (types) {
-                    this.ticketTypes = types;
-                    this.archivedTicketTypes = [];
-                    this.remapTicketTypeSla();
-                    this.savedTicketTypes = this.cloneTicketTypes(types);
-                    this.savedArchivedTicketTypes = [];
-                    this.ticketTypeChangesDirty = false;
-                }
+                if (this.page === 'ticket-types' && settings.ticketTypes) this.loadTypeLists(settings);
                 this.markSettingsClean();
                 this.notice = 'Настройки сохранены.';
             },
@@ -1192,6 +1172,7 @@ export class AdminWorkspaceComponent implements OnInit {
     }
 
     deleteArchivedType(type: TicketType): void {
+        if (!type.id.startsWith('local-type-')) return;
         if (!confirm(`Удалить тип заявки «${type.name}» из локального списка?`)) return;
         this.archivedTicketTypes = this.archivedTicketTypes.filter(item => item.id !== type.id);
         this.ticketTypeChangesDirty = true;
@@ -1543,11 +1524,21 @@ export class AdminWorkspaceComponent implements OnInit {
         };
     }
 
+    private loadTypeLists(settings: AdminSettings): void {
+        this.ticketTypes = this.cloneTicketTypes(settings.ticketTypes ?? []);
+        this.archivedTicketTypes = this.cloneTicketTypes(settings.archivedTicketTypes ?? []);
+        this.remapTicketTypeSla();
+        this.savedTicketTypes = this.cloneTicketTypes(this.ticketTypes);
+        this.savedArchivedTicketTypes = this.cloneTicketTypes(this.archivedTicketTypes);
+        this.ticketTypesLoaded = true;
+        this.ticketTypeChangesDirty = false;
+    }
+
     private remapTicketTypeSla(): void {
         if (!this.settings) return;
         const levels = this.settings.criticalityLevels ?? [];
         const nameById = new Map(levels.map(level => [String(level.id), level.name]));
-        for (const type of this.ticketTypes) {
+        for (const type of [...this.ticketTypes, ...this.archivedTicketTypes]) {
             const cells: NonNullable<TicketType['slaByCriticality']> = {};
             for (const level of this.settings.criticalities) {
                 cells[level] = type.slaByCriticality?.[level] ?? { reaction: '', resolution: '' };

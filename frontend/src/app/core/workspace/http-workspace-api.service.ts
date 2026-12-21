@@ -803,6 +803,7 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
     return {
         ...defaults,
         ticketTypes: settings?.ticketTypes?.map(toTicketType),
+        archivedTicketTypes: settings?.archivedTicketTypes?.map(toTicketType),
         assignmentMode: settings?.assignmentMode === 'manual' ? 'manual' : defaults.assignmentMode,
         manualAssignerUserId: settings?.manualAssignerUserId ?? null,
         statuses: settings?.statuses ?? defaults.statuses,
@@ -1086,6 +1087,7 @@ interface BackendServiceDeskSettings {
     minCriticalityLevels?: number;
     criticalities?: BackendCriticalityLevel[];
     ticketTypes?: BackendTicketType[];
+    archivedTicketTypes?: BackendTicketType[];
     portalAccounts?: string[];
 }
 

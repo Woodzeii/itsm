@@ -222,6 +222,7 @@ public sealed class ServiceDeskSettingsDto
     public int MaxCriticalityLevels { get; set; } = 5;
     public int MinCriticalityLevels { get; set; } = 3;
     public IReadOnlyList<CriticalityLevelDto> Criticalities { get; set; } = [];
+    public IReadOnlyList<TicketTypeDto> ArchivedTicketTypes { get; set; } = [];
     public IReadOnlyList<TicketTypeDto> TicketTypes { get; set; } = [];
     public IReadOnlyList<string> PortalAccounts { get; set; } = [];
 }

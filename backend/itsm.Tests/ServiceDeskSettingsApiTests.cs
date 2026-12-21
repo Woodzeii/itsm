@@ -246,7 +246,18 @@ public class ServiceDeskSettingsApiTests
 
             var deleted = await admin.DeleteAsync($"/api/ticket-types/{typeId}");
             deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
-            typeId = null;
+            var settings = await admin.GetFromJsonAsync<ServiceDeskSettingsDto>("/api/service-desk-settings");
+            settings!.TicketTypes.Should().NotContain(t => t.Id == type.Id);
+            var archived = settings.ArchivedTicketTypes.Single(t => t.Id == type.Id);
+            var restored = await admin.PutAsJsonAsync("/api/service-desk-settings", new
+            {
+                ticketTypes = settings.TicketTypes.Append(archived)
+                    .Select(t => new { t.Id, t.Name, t.IsSlaEnabled, t.IsPortalAvailable })
+            });
+            restored.EnsureSuccessStatusCode();
+            var updated = await restored.Content.ReadFromJsonAsync<ServiceDeskSettingsDto>();
+            updated!.ArchivedTicketTypes.Should().NotContain(t => t.Id == type.Id);
+            updated.TicketTypes.Single(t => t.Id == type.Id).SlaValues.Should().BeEquivalentTo(archived.SlaValues);
         }
         finally
         {

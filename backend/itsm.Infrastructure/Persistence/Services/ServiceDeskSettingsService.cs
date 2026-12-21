@@ -96,6 +96,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             MinCriticalityLevels = MinCriticalityLevels,
             Criticalities = criticalities,
             TicketTypes = ticketTypes,
+            ArchivedTicketTypes = await LoadTicketTypesAsync(true, ct),
             PortalAccounts = portalAccounts
         };
     }
@@ -323,10 +324,13 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     }
 
     public async Task<IReadOnlyList<TicketTypeDto>> GetTicketTypesAsync(CancellationToken ct = default)
+        => await LoadTicketTypesAsync(false, ct);
+
+    private async Task<IReadOnlyList<TicketTypeDto>> LoadTicketTypesAsync(bool archived, CancellationToken ct)
     {
         var types = await db.TicketTypes
             .AsNoTracking()
-            .Where(type => !type.IsArchived)
+            .Where(type => type.IsArchived == archived)
             .OrderBy(type => type.Id)
             .ToArrayAsync(ct);
         var typeIds = types.Select(type => type.Id).ToArray();

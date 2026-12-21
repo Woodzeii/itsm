@@ -389,6 +389,7 @@ export type SettingsSection = 'general' | 'schedule' | 'reports' | 'criticality'
 
 export interface AdminSettings {
     ticketTypes?: TicketType[];
+    archivedTicketTypes?: TicketType[];
     assignmentMode: 'automatic' | 'manual';
     manualAssignerUserId?: number | null;
     manager: string;
