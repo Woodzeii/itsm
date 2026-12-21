@@ -1,3 +1,5 @@
+import { WorkspaceService } from '../../core/workspace/workspace.service';
+import { of } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -32,6 +34,7 @@ describe('AppLayoutComponent role switch', () => {
             imports: [AppLayoutComponent],
             providers: [
                 provideRouter([]),
+                { provide: WorkspaceService, useValue: { getAdminSettings: () => of({ reportAccessRoles: ['admin', 'manager'] }) } },
                 { provide: AuthService, useValue: auth },
             ],
         }).compileComponents();
@@ -50,6 +53,14 @@ describe('AppLayoutComponent role switch', () => {
 
         expect(button).toBeTruthy();
         expect(button!.textContent).toContain('Сменить роль');
+    });
+
+    it.each([['manager', true], ['agent', false]] as const)('shows reports according to configured access for %s', (role, allowed) => {
+        auth.getRole.mockReturnValue(role);
+        auth.isAdmin.mockReturnValue(false);
+        const fixture = TestBed.createComponent(AppLayoutComponent);
+        fixture.detectChanges();
+        expect(!!fixture.nativeElement.querySelector('a[routerLink="/admin/reports"]')).toBe(allowed);
     });
 
     it('groups workspace links by service desk, assets, and administration', () => {

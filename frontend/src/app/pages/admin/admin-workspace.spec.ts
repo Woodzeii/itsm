@@ -162,6 +162,8 @@ describe('AdminWorkspaceComponent user list', () => {
                     useValue: {
                         isTenantAdmin: () => false,
                         isTenantOwner: () => false,
+                        isAdmin: () => true,
+                        getRole: () => 'admin',
                         getLogin: () => 'admin',
                     },
                 },

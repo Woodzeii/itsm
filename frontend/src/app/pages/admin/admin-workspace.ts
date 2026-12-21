@@ -34,7 +34,7 @@ interface SettingsSnapshot {
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Администрирование</p><h1>{{ pageTitle }}</h1></div></header>
-      <nav class="admin-nav"><a routerLink="/admin/settings" routerLinkActive="active">Настройки</a><a routerLink="/admin/forms" routerLinkActive="active">Конструктор форм</a><a routerLink="/admin/escalation-policies" routerLinkActive="active">Эскалация</a><a routerLink="/admin/reports" routerLinkActive="active">Отчёты</a><a routerLink="/admin/users" routerLinkActive="active">Пользователи</a><a routerLink="/dictionaries">Справочники</a><a routerLink="/asset-classes">Классы активов</a></nav>
+      @if (showAdminNavigation) { <nav class="admin-nav"><a routerLink="/admin/settings" routerLinkActive="active">Настройки</a><a routerLink="/admin/forms" routerLinkActive="active">Конструктор форм</a><a routerLink="/admin/escalation-policies" routerLinkActive="active">Эскалация</a>@if (canViewReports) { <a routerLink="/admin/reports" routerLinkActive="active">Отчёты</a> }<a routerLink="/admin/users" routerLinkActive="active">Пользователи</a><a routerLink="/dictionaries">Справочники</a><a routerLink="/asset-classes">Классы активов</a></nav> }
       @if (error) { <p class="feedback error">{{ error }}</p> }
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
@@ -600,6 +600,14 @@ export class AdminWorkspaceComponent implements OnInit {
         if (!this.userQuota) return 0;
         return Math.min(this.userQuota.usersOverLimit, this.userQuota.usersEligibleForDeactivation);
     }
+    get showAdminNavigation(): boolean {
+        return this.section !== 'reports' || this.auth.isAdmin();
+    }
+
+    get canViewReports(): boolean {
+        return this.auth.isTenantOwner() || !!this.settings?.reportAccessRoles?.includes(this.auth.getRole());
+    }
+
     ngOnInit(): void {
         this.section = this.route.snapshot.data['section'] as AdminSection;
         if (this.section === 'reports') {
