@@ -802,6 +802,7 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
 
     return {
         ...defaults,
+        ticketTypes: settings?.ticketTypes?.map(toTicketType),
         assignmentMode: settings?.assignmentMode === 'manual' ? 'manual' : defaults.assignmentMode,
         manualAssignerUserId: settings?.manualAssignerUserId ?? null,
         statuses: settings?.statuses ?? defaults.statuses,

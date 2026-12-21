@@ -1,3 +1,4 @@
+import { settingsPages } from './pages/admin/settings-sections';
 import { Routes } from '@angular/router';
 import { AppLayoutComponent } from './layout/app-layout/app-layout';
 import { authGuard } from './core/auth/auth.guard';
@@ -29,7 +30,13 @@ export const routes: Routes = [
             { path: 'admin', redirectTo: '/admin/settings', pathMatch: 'full' },
             { path: 'admin/users/new', loadComponent: () => import('./pages/admin/user-create').then(module => module.UserCreateComponent), canActivate: [adminOnlyAccessGuard] },
             { path: 'admin/users', loadComponent: () => import('./pages/admin/admin-workspace').then(module => module.AdminWorkspaceComponent), data: { section: 'users' }, canActivate: [adminOnlyAccessGuard], canDeactivate: [pendingChangesGuard] },
-            { path: 'admin/settings', loadComponent: () => import('./pages/admin/admin-workspace').then(module => module.AdminWorkspaceComponent), data: { section: 'settings' }, canActivate: [adminAccessGuard], canDeactivate: [pendingChangesGuard] },
+            ...Object.keys(settingsPages).map(page => ({
+                path: page === 'general' ? 'admin/settings' : 'admin/settings/' + page,
+                loadComponent: () => import('./pages/admin/admin-workspace').then(module => module.AdminWorkspaceComponent),
+                data: { section: 'settings', page },
+                canActivate: [adminAccessGuard],
+                canDeactivate: [pendingChangesGuard],
+            })),
             { path: 'admin/forms', loadComponent: () => import('./pages/admin/admin-workspace').then(module => module.AdminWorkspaceComponent), data: { section: 'forms' }, canActivate: [adminAccessGuard], canDeactivate: [pendingChangesGuard] },
             { path: 'admin/escalation-policies', loadComponent: () => import('./pages/admin/admin-workspace').then(module => module.AdminWorkspaceComponent), data: { section: 'escalations' }, canActivate: [adminAccessGuard], canDeactivate: [pendingChangesGuard] },
             { path: 'admin/reports', loadComponent: () => import('./pages/admin/admin-workspace').then(module => module.AdminWorkspaceComponent), data: { section: 'reports' }, canActivate: [reportAccessGuard], canDeactivate: [pendingChangesGuard] },

@@ -388,6 +388,7 @@ export type SettingsSection = 'general' | 'schedule' | 'reports' | 'criticality'
     | 'ticket-types' | 'passwords' | 'portal-sla';
 
 export interface AdminSettings {
+    ticketTypes?: TicketType[];
     assignmentMode: 'automatic' | 'manual';
     manualAssignerUserId?: number | null;
     manager: string;
