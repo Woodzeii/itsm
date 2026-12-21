@@ -71,6 +71,38 @@ public class ReportServiceTests
     }
 
     [Fact]
+    public async Task Reports_ExposeAllNineTypesAndCsvExportsForRequiredReports()
+    {
+        var (db, _, _) = await CreateDatabase();
+        var service = new ReportService(db);
+
+        var summaries = await service.GetSummariesAsync(null, null);
+        var reportIds = new[]
+        {
+            "tickets-status",
+            "tickets-type",
+            "sla-compliance",
+            "engineer-load",
+            "engineer-performance",
+            "returns",
+            "repairs",
+            "assets-stage",
+            "asset-movements"
+        };
+
+        summaries.Select(report => report.Id).Should().BeEquivalentTo(reportIds);
+        foreach (var reportId in reportIds)
+            (await service.GetDetailsAsync(reportId, null, null, 0, 30)).Should().NotBeNull();
+
+        foreach (var reportId in new[] { "sla-compliance", "returns", "asset-movements" })
+        {
+            var csv = await service.ExportCsvAsync(reportId, null, null);
+            csv.Should().NotBeNull();
+            System.Text.Encoding.UTF8.GetString(csv!).Should().Contain("\r\n");
+        }
+    }
+
+    [Fact]
     public async Task TicketTypesReport_GroupsByTypeAndCriticalityForCreationPeriod()
     {
         var options = new DbContextOptionsBuilder<ItsmDbContext>()
@@ -181,14 +213,36 @@ public class ReportServiceTests
     }
 
     [Fact]
-    public async Task ReturnReport_GroupsReviewToPendingAuditEventsByAssignedEngineer()
+    public async Task ReturnReport_CountsOnlyReviewReturnsInitiatedByTicketAuthor()
     {
         var (db, creator, engineer) = await CreateDatabase();
         var ticket = CreateTicket("RETURN-1", creator.Id, engineer.Id, 2, DateTimeOffset.UtcNow);
         db.Tickets.Add(ticket);
         await db.SaveChangesAsync();
+        var requester = new User
+        {
+            Username = $"requester-{Guid.NewGuid():N}",
+            Email = $"requester-{Guid.NewGuid():N}@example.test",
+            FullName = "Заявитель",
+            TenantId = 1,
+        };
+        db.Users.Add(requester);
+        await db.SaveChangesAsync();
+        var requesterTicket = CreateTicket("RETURN-2", creator.Id, engineer.Id, 2, DateTimeOffset.UtcNow);
+        requesterTicket.RequesterId = requester.Id;
+        db.Tickets.Add(requesterTicket);
+        await db.SaveChangesAsync();
         var returnedAt = new DateTimeOffset(2026, 4, 10, 12, 0, 0, TimeSpan.Zero);
         db.TicketAuditLogs.AddRange(
+            new TicketAuditLog
+            {
+                TicketId = ticket.Id,
+                UserId = engineer.Id,
+                FieldName = "statusId",
+                OldValue = "4",
+                NewValue = "2",
+                ChangedAt = returnedAt.AddMinutes(-30),
+            },
             new TicketAuditLog
             {
                 TicketId = ticket.Id,
@@ -205,6 +259,24 @@ public class ReportServiceTests
                 OldValue = "4",
                 NewValue = "2",
                 ChangedAt = returnedAt,
+            },
+            new TicketAuditLog
+            {
+                TicketId = requesterTicket.Id,
+                UserId = creator.Id,
+                FieldName = "statusId",
+                OldValue = "4",
+                NewValue = "2",
+                ChangedAt = returnedAt.AddMinutes(10),
+            },
+            new TicketAuditLog
+            {
+                TicketId = requesterTicket.Id,
+                UserId = requester.Id,
+                FieldName = "statusId",
+                OldValue = "4",
+                NewValue = "2",
+                ChangedAt = returnedAt.AddMinutes(20),
             });
         await db.SaveChangesAsync();
 
@@ -218,7 +290,7 @@ public class ReportServiceTests
         detail.Should().NotBeNull();
         detail!.Items.Should().ContainSingle();
         detail.Items.Single().Values["assignee"].Should().Be(engineer.FullName);
-        detail.Items.Single().Values["count"].Should().Be("1");
+        detail.Items.Single().Values["count"].Should().Be("2");
     }
 
     [Fact]

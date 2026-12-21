@@ -491,9 +491,18 @@ public sealed class ReportService(ItsmDbContext db) : IReportService
                 && log.OldValue == oldValue
                 && log.NewValue == newValue
                 && log.Ticket.TenantId == db.GetCurrentTenantId())
-            .Select(log => new ReturnEventRow(log.TicketId, log.ChangedAt))
+            .Select(log => new
+            {
+                log.TicketId,
+                log.ChangedAt,
+                log.UserId,
+                AuthorId = log.Ticket.RequesterId ?? log.Ticket.CreatorId
+            })
             .ToArrayAsync(ct);
-        return events.Where(item => InRange(item.ReturnedAt, from, to)).ToList();
+        return events
+            .Where(item => item.UserId == item.AuthorId && InRange(item.ChangedAt, from, to))
+            .Select(item => new ReturnEventRow(item.TicketId, item.ChangedAt))
+            .ToList();
     }
 
     private async Task<ReportDetailResponse> Repairs(DateOnly? from, DateOnly? to, int skip, int take, CancellationToken ct)
