@@ -308,7 +308,10 @@ public class TenantService : ITenantService
         if (owner is null)
             return null;
 
-        var temporaryPassword = GenerateTemporaryPassword();
+        var policy = await _db.ReadPasswordPolicyAsync(tenantId, ct);
+        var temporaryPassword = GenerateTemporaryPassword(policy.MinLength);
+        owner.FailedLoginAttempts = 0;
+        owner.LockedUntil = null;
         owner.PasswordHash = _passwordHasher.Hash(temporaryPassword);
         owner.PasswordChangedAt = DateTimeOffset.UtcNow;
         owner.MustChangePassword = true;
@@ -708,7 +711,7 @@ public class TenantService : ITenantService
             .FirstOrDefaultAsync(ct);
     }
 
-    private static string GenerateTemporaryPassword()
+    private static string GenerateTemporaryPassword(int minLength)
     {
         const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
         const string lower = "abcdefghijkmnopqrstuvwxyz";
@@ -722,7 +725,7 @@ public class TenantService : ITenantService
             digits[RandomNumberGenerator.GetInt32(digits.Length)],
             symbols[RandomNumberGenerator.GetInt32(symbols.Length)]
         };
-        var result = new char[24];
+        var result = new char[Math.Max(24, minLength)];
         Array.Copy(password, result, password.Length);
         for (var index = password.Length; index < result.Length; index++)
             result[index] = all[RandomNumberGenerator.GetInt32(all.Length)];

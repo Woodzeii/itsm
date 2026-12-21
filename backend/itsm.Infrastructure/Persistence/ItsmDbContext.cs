@@ -51,6 +51,10 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
     public DbSet<Dictionary> Dictionaries => Set<Dictionary>();
     public DbSet<DictionaryValue> DictionaryValues => Set<DictionaryValue>();
     public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();
+    public async Task<PasswordPolicy> ReadPasswordPolicyAsync(int? tenantId, CancellationToken ct) =>
+        await PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(policy => policy.Id == tenantId, ct)
+            ?? new PasswordPolicy();
+
     public DbSet<PasswordPolicy> PasswordPolicies => Set<PasswordPolicy>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
@@ -619,6 +623,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
         {
             entity.ToTable("password_policies");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.MinLength).HasDefaultValue(8);
             entity.Property(x => x.RequireDigit).HasDefaultValue(true);
             entity.Property(x => x.RequireUppercase).HasDefaultValue(false);

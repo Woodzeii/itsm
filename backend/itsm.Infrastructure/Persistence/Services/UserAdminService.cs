@@ -105,6 +105,10 @@ public class UserAdminService : IUserAdminService
         await EnsureTenantOwnerRoleChangeAllowedAsync(null, roleIds, isTenantAdmin, ct);
         await EnsureAdminAssignableRolesAsync(null, roleIds, isTenantAdmin, actorId, ct);
 
+        var policy = await _db.ReadPasswordPolicyAsync(tenantId, ct);
+        if (policy.Validate(request.Password) is string error)
+            throw new UserAdminException(UserAdminErrorKind.Validation, error);
+
         var user = new User
         {
             Username = username,
@@ -360,6 +364,9 @@ public class UserAdminService : IUserAdminService
                 throw new UserAdminException(UserAdminErrorKind.Forbidden, "Сбрасывать пароль администратора может только владелец его тенанта");
         }
 
+        var policy = await _db.ReadPasswordPolicyAsync(user.TenantId, ct);
+        if (policy.Validate(newPassword) is string error)
+            throw new UserAdminException(UserAdminErrorKind.Validation, error);
         var old = new { PasswordChanged = false };
         user.PasswordHash = _hasher.Hash(newPassword);
         user.PasswordChangedAt = DateTimeOffset.UtcNow;

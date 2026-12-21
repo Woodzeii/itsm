@@ -20,7 +20,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     public async Task<ServiceDeskSettingsDto> GetAsync(bool canManageAdminCreation, CancellationToken ct = default)
     {
         var tenant = await GetTenantAsync(ct);
-        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
         var criticalities = await LoadCriticalitiesAsync(ct);
         var ticketTypes = await GetTicketTypesAsync(ct);
         var assignment = await db.AssignmentSettings.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct);
@@ -65,6 +65,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
         return new ServiceDeskSettingsDto
         {
+            ReportAccessRoles = tenant.ReportAccessRoles,
             AllowAdminsCreateAdmins = tenant.AllowAdminsCreateAdmins,
             CanManageAdminCreation = canManageAdminCreation,
             SlaEnabled = tenant.SlaEnabled,
@@ -105,6 +106,15 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             if (!canManageAdminCreation && allowAdmins != tenant.AllowAdminsCreateAdmins)
                 throw new UnauthorizedAccessException("Настройку прав администраторов может изменять только владелец тенанта.");
             tenant.AllowAdminsCreateAdmins = allowAdmins;
+        }
+
+        if (request.ReportAccessRoles is { } roles)
+        {
+            if (roles.Any(role => role is not ("admin" or "manager" or "agent")))
+                throw new ArgumentException("Недопустимая роль для отчётов.");
+            if (!canManageAdminCreation && !roles.Order().SequenceEqual(tenant.ReportAccessRoles.Order()))
+                throw new UnauthorizedAccessException("Доступ к отчётам настраивает владелец тенанта.");
+            tenant.ReportAccessRoles = roles.Distinct().ToArray();
         }
 
         if (request.SlaEnabled is bool slaEnabled)
@@ -166,10 +176,10 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         if (request.PasswordPolicy is { } passwordPolicy)
         {
             ValidatePasswordPolicy(passwordPolicy);
-            var existing = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == 1, ct);
+            var existing = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
             if (existing is null)
             {
-                existing = new PasswordPolicy { Id = 1 };
+                existing = new PasswordPolicy { Id = db.CurrentTenantId };
                 db.PasswordPolicies.Add(existing);
             }
 
@@ -198,7 +208,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
     public async Task<PasswordPolicyDto> GetPasswordPolicyAsync(CancellationToken ct = default)
     {
-        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
         return ToPasswordPolicyDto(policy);
     }
 
@@ -206,10 +216,10 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     {
         ValidatePasswordPolicy(request);
 
-        var policy = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var policy = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
         if (policy is null)
         {
-            policy = new PasswordPolicy { Id = 1 };
+            policy = new PasswordPolicy { Id = db.CurrentTenantId };
             db.PasswordPolicies.Add(policy);
         }
 

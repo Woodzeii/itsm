@@ -35,6 +35,74 @@ public class ServiceDeskSettingsApiTests
     }
 
     [Fact]
+    public async Task LoginLocksOnlyTheAffectedAccountAndExpiresOldPasswords()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
+        var client = _factory.CreateClient();
+        var account = new itsm.Domain.Entities.User
+        {
+            TenantId = 1, Username = $"policy{Guid.NewGuid():N}", Email = $"{Guid.NewGuid():N}@example.org",
+            PasswordHash = scope.ServiceProvider.GetRequiredService<IPasswordHasher>().Hash("ValidPass123!"),
+            PasswordChangedAt = DateTimeOffset.UtcNow.AddDays(-10), IsActive = true
+        };
+        var policy = await db.PasswordPolicies.SingleAsync(p => p.Id == 1);
+        var previous = (policy.MaxFailedAttempts, policy.ExpirationDays);
+        policy.MaxFailedAttempts = 2;
+        policy.ExpirationDays = 5;
+        db.Users.Add(account);
+        await db.SaveChangesAsync();
+        try
+        {
+            async Task Attempt(string password)
+            {
+                await client.PostAsJsonAsync("/api/auth/login", new { account.Username, password });
+                await db.Entry(account).ReloadAsync();
+            }
+            await Attempt("wrong");
+            account.FailedLoginAttempts.Should().Be(1);
+            await Attempt("wrong");
+            account.LockedUntil.Should().BeAfter(DateTimeOffset.UtcNow);
+            await Attempt("ValidPass123!");
+            account.FailedLoginAttempts.Should().Be(2);
+            account.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(-1);
+            await db.SaveChangesAsync();
+            await Attempt("ValidPass123!");
+            account.FailedLoginAttempts.Should().Be(0);
+            account.MustChangePassword.Should().BeTrue();
+        }
+        finally
+        {
+            (policy.MaxFailedAttempts, policy.ExpirationDays) = previous;
+            db.Users.Remove(account);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ReportAccessAppliesToSummaryDetailAndExport()
+    {
+        var owner = CreateClient("tenant.owner", "tenant_owner");
+        var admin = CreateClient("admin", "admin");
+        var previous = await owner.GetFromJsonAsync<ServiceDeskSettingsDto>("/api/service-desk-settings");
+        try
+        {
+            var change = new { reportAccessRoles = new[] { "manager" } };
+            (await owner.PutAsJsonAsync("/api/service-desk-settings", change)).EnsureSuccessStatusCode();
+            (await admin.GetAsync("/api/reports")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await admin.GetAsync("/api/reports/tickets-status")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await admin.GetAsync("/api/reports/tickets-status/export.csv")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await admin.PutAsJsonAsync("/api/service-desk-settings", new { reportAccessRoles = new[] { "admin" } }))
+                .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await owner.GetAsync("/api/reports")).EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            (await owner.PutAsJsonAsync("/api/service-desk-settings", new { previous!.ReportAccessRoles })).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task AdminCannotChangeAdminCreationPolicyButOwnerCan()
     {
         var owner = CreateClient("tenant.owner", "tenant_owner");

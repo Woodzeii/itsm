@@ -1488,11 +1488,8 @@ namespace itsm.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("itsm.Domain.Entities.PasswordPolicy", b =>
                 {
                     b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasColumnName("id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int?>("ExpirationDays")
                         .HasColumnType("integer")
@@ -1913,6 +1910,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("portal_sla_resolution_visible");
 
+                    b.PrimitiveCollection<string[]>("ReportAccessRoles")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("report_access_roles");
+
                     b.Property<bool>("SlaEnabled")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1968,6 +1970,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                             Name = "Default Tenant",
                             PortalSlaReactionVisible = true,
                             PortalSlaResolutionVisible = true,
+                            ReportAccessRoles = new[] { "admin", "manager" },
                             SlaEnabled = true,
                             SlaMode = "24/7",
                             TwoFactorGraceDays = 0,
