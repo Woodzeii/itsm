@@ -27,6 +27,10 @@ describe('SelfServicePortalComponent escalation', () => {
                 .mockReturnValueOnce(of([escalatedTicket])),
             getPortalTicketTypes: vi.fn().mockReturnValue(of([])),
             getTicketComments: vi.fn().mockReturnValue(of([])),
+            getPortalSlaVisibility: vi.fn().mockReturnValue(of({
+                showReactionTime: true,
+                showResolutionTime: false,
+            })),
         };
         const workspace = {
             getAdminSettings: vi.fn().mockReturnValue(of({ criticalities: [], portalSlaFields: [] })),
@@ -62,5 +66,64 @@ describe('SelfServicePortalComponent escalation', () => {
         expect(api.getPortalTickets).toHaveBeenCalledTimes(2);
         expect(component.active?.status).toBe('Эскалирована');
         expect(component.notice).toBe('Эскалация успешно запущена.');
+        expect(api.getPortalSlaVisibility).toHaveBeenCalledOnce();
+        expect(workspace.getAdminSettings).not.toHaveBeenCalled();
+    });
+
+    it('sends accept and rework actions to the backend without requesting admin settings', async () => {
+        const ticket: Ticket = {
+            id: '42',
+            ticketNumber: 'INC-042',
+            title: 'Не работает VPN',
+            requester: 'Иван Иванов',
+            team: 'Поддержка',
+            priority: 'Средний',
+            status: 'Проверка',
+            createdAt: '2026-12-01T10:00:00Z',
+            slaRemaining: '2 ч',
+            type: 'Инцидент',
+        };
+        const closedTicket = { ...ticket, status: 'Закрыта' };
+        const pendingTicket = { ...ticket, status: 'Ожидает выполнения' };
+        const api = {
+            getPortalTickets: vi.fn().mockReturnValue(of([ticket])),
+            getPortalTicketTypes: vi.fn().mockReturnValue(of([])),
+            getPortalSlaVisibility: vi.fn().mockReturnValue(of({
+                showReactionTime: true,
+                showResolutionTime: true,
+            })),
+        };
+        const workspace = {
+            getAdminSettings: vi.fn(),
+            reviewPortalTicket: vi.fn()
+                .mockReturnValueOnce(of(closedTicket))
+                .mockReturnValueOnce(of(pendingTicket)),
+        };
+
+        await TestBed.configureTestingModule({
+            imports: [SelfServicePortalComponent],
+            providers: [
+                { provide: HttpWorkspaceApiService, useValue: api },
+                { provide: WorkspaceService, useValue: workspace },
+                { provide: AuthService, useValue: { getLogin: () => 'ivan' } },
+            ],
+        }).compileComponents();
+
+        const fixture = TestBed.createComponent(SelfServicePortalComponent);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        component.active = ticket;
+        component.reply = 'Please correct the issue.';
+
+        component.review(true);
+        expect(workspace.reviewPortalTicket).toHaveBeenNthCalledWith(1, 'INC-042', true, undefined);
+        expect(component.active?.status).toBe('Закрыта');
+
+        component.active = ticket;
+        component.review(false);
+        expect(workspace.reviewPortalTicket).toHaveBeenNthCalledWith(2, 'INC-042', false, 'Please correct the issue.');
+        expect(component.active?.status).toBe('Ожидает выполнения');
+        expect(component.reply).toBe('');
+        expect(workspace.getAdminSettings).not.toHaveBeenCalled();
     });
 });

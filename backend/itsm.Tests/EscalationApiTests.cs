@@ -42,6 +42,7 @@ public class EscalationApiTests
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
 
         var response = await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
 
@@ -66,6 +67,7 @@ public class EscalationApiTests
         var (agentId, agentClient) = await CreateAgentClientAsync("m.multi");
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
@@ -82,6 +84,25 @@ public class EscalationApiTests
         escalation.InitiatorUserId.Should().Be(agentId);
     }
 
+    [Theory]
+    [InlineData("admin", "admin")]
+    [InlineData("tenant.owner", "tenant_owner")]
+    public async Task AdministratorCanRejectEscalationAssignedToAnotherUser(string username, string role)
+    {
+        var admin = CreateClientFor(username, [role]);
+        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var creator = await CreatePortalClientAsync("m.maria");
+        var ticketId = await CreateTicketAsync(creator);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
+        var response = await creator.PostAsync($"/api/tickets/{ticketId}/escalate", null);
+        response.EnsureSuccessStatusCode();
+        var escalation = await response.Content.ReadFromJsonAsync<TicketEscalationResponse>();
+        var rejection = await admin.PostAsJsonAsync($"/api/tickets/{ticketId}/escalation/reject",
+            new { escalationId = escalation!.Id, reason = "Ошибка при эскалации" });
+
+        rejection.StatusCode.Should().Be(HttpStatusCode.NoContent, await rejection.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Accept_Escalation_ReturnsInProgressTicketAssignedToAccepter()
     {
@@ -89,6 +110,7 @@ public class EscalationApiTests
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
         await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
 
         var response = await headClient.PostAsJsonAsync(
@@ -115,6 +137,7 @@ public class EscalationApiTests
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
         await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
         var first = await headClient.PostAsJsonAsync($"/api/tickets/{ticketId}/escalation/accept", new { });
         first.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -131,6 +154,7 @@ public class EscalationApiTests
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
         var firstEscalation = await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
         firstEscalation.StatusCode.Should().Be(HttpStatusCode.OK, await firstEscalation.Content.ReadAsStringAsync());
 
@@ -167,6 +191,7 @@ public class EscalationApiTests
         var (_, otherAgentClient) = await CreateAgentClientAsync("m.multi");
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
         await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
 
         var response = await otherAgentClient.PostAsJsonAsync(
@@ -210,6 +235,7 @@ public class EscalationApiTests
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
+        await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
         await creatorClient.PostAsync($"/api/tickets/{ticketId}/escalate", null);
         await headClient.PostAsJsonAsync($"/api/tickets/{ticketId}/escalation/accept", new { });
 
@@ -266,6 +292,33 @@ public class EscalationApiTests
             setting.UserId = userId;
         }
 
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SetConfiguredTicketSupportHeadAsync(int ticketId, int userId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
+        var ticket = await db.Tickets.IgnoreQueryFilters()
+            .FirstAsync(item => item.Id == ticketId);
+        var rule = await db.EscalationRules.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(item =>
+                item.TicketTypeId == ticket.TypeId
+                && item.TicketType.TenantId == ticket.TenantId);
+        if (rule is null)
+        {
+            rule = new EscalationRule { TicketTypeId = ticket.TypeId };
+            db.EscalationRules.Add(rule);
+        }
+
+        var managerRoleId = await db.SystemRoles.Where(role => role.Code == "manager").Select(role => role.Id).SingleAsync();
+        if (!await db.UserRoleMappings.AnyAsync(mapping => mapping.UserId == userId && mapping.RoleId == managerRoleId))
+            db.UserRoleMappings.Add(new UserRoleMapping { UserId = userId, RoleId = managerRoleId });
+
+        rule.ManagerUserId = userId;
+        rule.OnSlaBreach = true;
+        rule.OnManual = true;
+        rule.IsActive = true;
         await db.SaveChangesAsync();
     }
 

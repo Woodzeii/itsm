@@ -69,6 +69,16 @@ Authorization: Bearer {{token}}
   "statusId": 2
 }
 
+### Accept a reviewed ticket or return it with an optional comment (portal requester only)
+POST {{baseUrl}}/api/tickets/{{ticketId}}/review
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "accepted": false,
+  "comment": "Please correct the reported issue."
+}
+
 ### Close a repair ticket
 PUT {{baseUrl}}/api/tickets/{{ticketId}}/status
 Content-Type: application/json

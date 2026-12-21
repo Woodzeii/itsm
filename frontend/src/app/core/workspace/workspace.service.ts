@@ -37,6 +37,7 @@ export class WorkspaceService {
     getAssets(includeWrittenOff = false, stages?: string[], search?: string) { return this.api.getAssets(includeWrittenOff, stages, search); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
+    rejectEscalation(ticketRef: string, escalationId: number, reason: string) { return this.api.rejectEscalation(ticketRef, escalationId, reason); }
     acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }
     createTicket(request: CreateTicketRequest) { return this.api.createTicket(request); }
     getTicketTypes() { return this.api.getTicketTypes(); }
@@ -89,7 +90,7 @@ export class WorkspaceService {
     getRequesters() { return this.api.getRequesters(); }
     createPortalTicket(request: PortalTicketRequest) { return this.api.createPortalTicket(request); }
     addPortalComment(ticketId: string, message: string, attachments: File[]) { return this.api.addPortalComment(ticketId, message, attachments); }
-    reviewPortalTicket(ticketId: string, accepted: boolean) { return this.api.reviewPortalTicket(ticketId, accepted); }
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string) { return this.api.reviewPortalTicket(ticketId, accepted, comment); }
     createPortalAccount(request: CreatePortalAccountRequest) { return this.api.createPortalAccount(request); }
     getTenants() { return this.api.getTenants(); }
     getTenant(tenantId: number) { return this.api.getTenant(tenantId); }

@@ -154,7 +154,7 @@ interface SettingsModalSnapshot {
       }
 
       @if (section === 'escalations') {
-        <section class="panel"><header><h2>Правила эскалации по типам</h2><p>Автоматический запуск при нарушении срока решения. Для каждого типа укажите активного инженера ТП или менеджера.</p></header>
+        <section class="panel"><header><h2>Правила эскалации по типам</h2><p>Автоматический запуск при нарушении срока решения. Для каждого типа выберите активного пользователя с ролью «Руководитель».</p></header>
           @if (policyLoading) { <p class="empty" role="status">Загрузка правил эскалации…</p> }
           @else if (!policies.length) { <p class="empty">Типы заявок для настройки эскалации не найдены.</p> }
           @else { <div class="policy-list">@for (policy of policies; track policy.ticketTypeId) { <article class="policy-row"><div><h3>{{ policy.ticketTypeName }}</h3></div><label class="check"><input type="checkbox" [name]="'sla-' + policy.ticketTypeId" [(ngModel)]="policy.onSlaBreach" /> Нарушение времени решения</label><label class="check"><input type="checkbox" [name]="'manual-' + policy.ticketTypeId" [(ngModel)]="policy.onManual" /> Разрешить ручную эскалацию</label><label class="check"><input type="checkbox" [name]="'active-' + policy.ticketTypeId" [(ngModel)]="policy.isActive" /> Правило активно</label><label>Руководитель<select [name]="'manager-' + policy.ticketTypeId" [(ngModel)]="policy.managerUserId"><option [ngValue]="null">Выберите руководителя</option>@for (manager of escalationManagers; track manager.id) { <option [ngValue]="manager.id">{{ manager.fullName }} · {{ manager.roleName }}</option> }</select></label></article> }</div>

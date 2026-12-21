@@ -7,28 +7,32 @@ namespace itsm.WebApi.Controllers;
 
 [ApiController]
 [Route("api/sla-settings")]
-[Authorize(Roles = "admin,tenant_owner")]
+[Authorize]
 public sealed class SlaSettingsController(IServiceDeskSettingsService service) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Получить общие настройки SLA")]
     [ProducesResponseType(typeof(SlaSettingsDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<SlaSettingsDto>> Get(CancellationToken ct)
         => Ok(await service.GetSlaSettingsAsync(ct));
 
     [HttpPut]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Сохранить общие настройки SLA")]
     [ProducesResponseType(typeof(SlaSettingsDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<SlaSettingsDto>> Update([FromBody] SlaSettingsDto request, CancellationToken ct)
         => Ok(await service.UpdateSlaSettingsAsync(request, ct));
 
     [HttpGet("portal-visibility")]
+    [Authorize(Roles = "admin,tenant_owner,portal_user")]
     [EndpointSummary("Получить видимость SLA на портале")]
     [ProducesResponseType(typeof(PortalSlaVisibilityDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<PortalSlaVisibilityDto>> GetPortalVisibility(CancellationToken ct)
         => Ok(await service.GetPortalSlaVisibilityAsync(ct));
 
     [HttpPut("portal-visibility")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Сохранить видимость SLA на портале")]
     [ProducesResponseType(typeof(PortalSlaVisibilityDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<PortalSlaVisibilityDto>> UpdatePortalVisibility(
@@ -37,6 +41,7 @@ public sealed class SlaSettingsController(IServiceDeskSettingsService service) :
         => Ok(await service.UpdatePortalSlaVisibilityAsync(request, ct));
 
     [HttpPut("ticket-types/{ticketTypeId:int}")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Включить или выключить SLA для типа заявки")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -57,6 +62,7 @@ public sealed class SlaSettingsController(IServiceDeskSettingsService service) :
     }
 
     [HttpGet("ticket-types/{ticketTypeId:int}/values")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Получить нормативы SLA типа заявки по критичности")]
     [ProducesResponseType(typeof(IReadOnlyList<SlaValueDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<SlaValueDto>>> GetTicketTypeValues(int ticketTypeId, CancellationToken ct)
@@ -72,6 +78,7 @@ public sealed class SlaSettingsController(IServiceDeskSettingsService service) :
     }
 
     [HttpPut("ticket-types/{ticketTypeId:int}/values")]
+    [Authorize(Roles = "admin,tenant_owner")]
     [EndpointSummary("Сохранить нормативы SLA типа заявки по критичности")]
     [ProducesResponseType(typeof(IReadOnlyList<SlaValueDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

@@ -183,6 +183,43 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         }
     }
 
+    [HttpPost("{ticketRef}/review")]
+    [Authorize(Roles = "portal_user")]
+    [EndpointSummary("Принять или вернуть заявку на доработку")]
+    [ProducesResponseType(typeof(TicketResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TicketResponse>> ReviewPortalTicket(
+        string ticketRef,
+        [FromBody] ReviewPortalTicketRequest request,
+        CancellationToken ct)
+    {
+        var resolvedId = await service.ResolveTicketIdAsync(ticketRef, ct);
+        if (resolvedId is not int id)
+            return NotFound();
+        if (!TryGetUserId(out var userId))
+            return Unauthorized();
+
+        try
+        {
+            var updated = await service.ReviewPortalTicketAsync(id, request, userId, ct);
+            return updated is null ? NotFound() : Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ForbidWithProblem(ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new ProblemDetails { Title = "Некорректная проверка заявки", Detail = ex.Message, Status = 400 });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new ProblemDetails { Title = "Проверка заявки невозможна", Detail = ex.Message, Status = 409 });
+        }
+    }
+
     [HttpPost("{ticketRef}/auto-assign")]
     [Authorize(Roles = "admin,tenant_owner,manager,agent")]
     [EndpointSummary("Автоматически распределить заявку на наименее загруженного инженера")]
@@ -318,6 +355,29 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
 
         var escalations = await service.GetTicketEscalationsAsync(id, ct);
         return escalations is null ? NotFound() : Ok(escalations);
+    }
+
+    [HttpPost("{ticketRef}/escalation/reject")]
+    [Authorize(Roles = "admin,tenant_owner,manager")]
+    public async Task<IActionResult> RejectEscalation(string ticketRef, RejectEscalationRequest request, CancellationToken ct)
+    {
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+        if (await service.ResolveTicketIdAsync(ticketRef, ct) is not int id)
+            return NotFound();
+
+        try
+        {
+            return await service.RejectEscalationAsync(id, request, actorId, ct) ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ForbidWithProblem(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new ProblemDetails { Title = "Эскалацию нельзя отклонить", Detail = ex.Message, Status = 409 });
+        }
     }
 
     [HttpPost("{ticketRef}/escalation/accept")]

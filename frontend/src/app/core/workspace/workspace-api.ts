@@ -52,6 +52,7 @@ export abstract class WorkspaceApi {
     abstract getAssets(includeWrittenOff?: boolean, stages?: string[], search?: string): Observable<AssetRecord[]>;
     abstract getAssetClasses(): Observable<AssetClassOption[]>;
     abstract getEscalations(): Observable<Escalation[]>;
+    abstract rejectEscalation(ticketRef: string, escalationId: number, reason: string): Observable<void>;
     abstract acceptEscalation(ticketRef: string): Observable<void>;
     abstract createTicket(request: CreateTicketRequest): Observable<Ticket>;
     abstract getTicketTypes(): Observable<TicketType[]>;
@@ -102,7 +103,7 @@ export abstract class WorkspaceApi {
     abstract getRequesters(): Observable<RequesterOption[]>;
     abstract createPortalTicket(request: PortalTicketRequest): Observable<Ticket>;
     abstract addPortalComment(ticketId: string, message: string, attachments: File[]): Observable<TicketComment>;
-    abstract reviewPortalTicket(ticketId: string, accepted: boolean): Observable<Ticket>;
+    abstract reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string): Observable<Ticket>;
     abstract createPortalAccount(request: CreatePortalAccountRequest): Observable<string>;
     abstract getTenants(): Observable<TenantRecord[]>;
     abstract getTenant(tenantId: number): Observable<TenantRecord>;

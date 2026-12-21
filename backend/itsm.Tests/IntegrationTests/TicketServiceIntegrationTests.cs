@@ -478,9 +478,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var service = CreateService(scope);
         await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
         var creator = await CreateUserAsync(db);
-        var head = await CreateUserAsync(db, "agent");
+        var head = await CreateUserAsync(db, "manager");
+        var globalHead = await CreateUserAsync(db, "agent");
         var admin = await CreateUserAsync(db, "admin");
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
         await service.SetEscalationRuleAsync(
             1,
             new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true, ManagerUserId = head.Id });
@@ -541,6 +542,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.DoesNotContain(escalations, item => item.TicketId == disabledTicket.Id);
         Assert.False(reactionTicket.IsReactionEscalated);
         Assert.True(resolutionTicket.IsResolutionEscalated);
+        Assert.Equal("Средний", resolutionTicket.Priority);
         Assert.True(maxResolutionTicket.IsResolutionEscalated);
 
         var notifications = await db.Notifications
@@ -550,8 +552,17 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.All(notifications, notification => Assert.Equal("TicketEscalated", notification.Type));
         Assert.Single(notifications, item => item.TicketId == resolutionTicket.Id && item.UserId == head.Id);
         Assert.DoesNotContain(notifications, item => item.TicketId == resolutionTicket.Id && item.UserId == admin.Id);
+        Assert.DoesNotContain(notifications, item => item.TicketId == resolutionTicket.Id && item.UserId == globalHead.Id);
         Assert.Contains(notifications, item => item.TicketId == maxResolutionTicket.Id && item.UserId == head.Id);
         Assert.Contains(notifications, item => item.TicketId == maxResolutionTicket.Id && item.UserId == admin.Id);
+        Assert.DoesNotContain(notifications, item => item.TicketId == maxResolutionTicket.Id && item.UserId == globalHead.Id);
+
+        var resolutionEscalation = escalations.Single(item => item.TicketId == resolutionTicket.Id);
+        Assert.Equal(new[] { head.Id }, JsonSerializer.Deserialize<int[]>(resolutionEscalation.NotifiedUserIds!));
+        var maximumEscalation = escalations.Single(item => item.TicketId == maxResolutionTicket.Id);
+        Assert.Equal(
+            new[] { head.Id, admin.Id }.OrderBy(userId => userId),
+            JsonSerializer.Deserialize<int[]>(maximumEscalation.NotifiedUserIds!)!.OrderBy(userId => userId));
 
         var history = await service.GetHistoryAsync(reactionTicket.Id, creator.Id, isStaff: false);
         Assert.DoesNotContain(history!, item => item.Event.Contains("эскалацию", StringComparison.OrdinalIgnoreCase));
@@ -1187,6 +1198,79 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
+    public async Task PortalRequesterCanCloseOwnReviewedTicketAndTransitionIsAudited()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var reviewStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "review")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var closedStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "closed")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var ticket = await CreateTicketAsync(scope.Db, requester.Id, statusId: reviewStatusId);
+
+        var updated = await service.ReviewPortalTicketAsync(
+            ticket.Id,
+            new ReviewPortalTicketRequest { Accepted = true },
+            requester.Id);
+
+        Assert.Equal("Закрыта", updated!.StatusName);
+        Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
+            log.TicketId == ticket.Id
+            && log.FieldName == "statusId"
+            && log.OldValue == reviewStatusId.ToString()
+            && log.NewValue == closedStatusId.ToString()));
+    }
+
+    [Fact]
+    public async Task PortalRequesterCanReturnOwnReviewedTicketWithPublicComment()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var reviewStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "review")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var ticket = await CreateTicketAsync(scope.Db, requester.Id, statusId: reviewStatusId);
+
+        var updated = await service.ReviewPortalTicketAsync(
+            ticket.Id,
+            new ReviewPortalTicketRequest { Accepted = false, Comment = "Нужно исправить." },
+            requester.Id);
+
+        Assert.Equal("Ожидает выполнения", updated!.StatusName);
+        var comment = await scope.Db.TicketMessages.SingleAsync(message => message.TicketId == ticket.Id);
+        Assert.Equal("Нужно исправить.", comment.MessageBody);
+        Assert.False(comment.IsInternal);
+    }
+
+    [Fact]
+    public async Task PortalRequesterCannotReviewAnotherUsersTicket()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var requester = await CreateUserAsync(scope.Db);
+        var otherUser = await CreateUserAsync(scope.Db);
+        var reviewStatusId = await scope.Db.TicketStatuses
+            .Where(status => status.Code == "review")
+            .Select(status => status.Id)
+            .SingleAsync();
+        var ticket = await CreateTicketAsync(scope.Db, requester.Id, statusId: reviewStatusId);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.ReviewPortalTicketAsync(
+                ticket.Id,
+                new ReviewPortalTicketRequest { Accepted = true },
+                otherUser.Id));
+        Assert.Equal(reviewStatusId, (await scope.Db.Tickets.SingleAsync(item => item.Id == ticket.Id)).StatusId);
+    }
+
+    [Fact]
     public async Task AssignmentAcceptsOnlyActiveSupportEngineers()
     {
         await using var scope = await fixture.CreateScopeAsync();
@@ -1340,10 +1424,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
+        var globalHead = await CreateUserAsync(scope.Db, "agent");
         var admin = await CreateUserAsync(scope.Db, "admin");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
         await service.SetEscalationRuleAsync(
             ticket.TypeId,
             new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true, ManagerUserId = head.Id });
@@ -1353,9 +1438,19 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal("OnManual", escalation!.Reason);
         Assert.Equal(1, escalation.FromCriticalityLevelId);
         Assert.Equal(2, escalation.ToCriticalityLevelId);
-        Assert.Contains(head.Id, escalation.NotifiedUserIds);
-        Assert.Contains(admin.Id, escalation.NotifiedUserIds);
-        Assert.Equal(2, await scope.Db.Notifications.CountAsync(notification => notification.TicketId == ticket.Id));
+        Assert.Equal("Средний", (await scope.Db.Tickets.AsNoTracking().SingleAsync(item => item.Id == ticket.Id)).Priority);
+        Assert.Equal(new[] { head.Id }, escalation.NotifiedUserIds);
+        Assert.Equal(new[] { head.Id }, await scope.Db.Notifications
+            .Where(notification => notification.TicketId == ticket.Id)
+            .Select(notification => notification.UserId)
+            .ToArrayAsync());
+        var storedRecipientIds = await scope.Db.TicketEscalations
+            .Where(item => item.TicketId == ticket.Id)
+            .Select(item => item.NotifiedUserIds)
+            .SingleAsync();
+        Assert.Equal(new[] { head.Id }, JsonSerializer.Deserialize<int[]>(storedRecipientIds!)!);
+        Assert.DoesNotContain(admin.Id, escalation.NotifiedUserIds);
+        Assert.DoesNotContain(globalHead.Id, escalation.NotifiedUserIds);
         Assert.Equal(2, (await scope.Db.Tickets.FindAsync(ticket.Id))!.CriticalityLevelId);
         Assert.Equal("Эскалирована", (await service.GetByIdAsync(ticket.Id, creator.Id, isStaff: false))!.StatusName);
         var history = await service.GetHistoryAsync(ticket.Id, creator.Id, isStaff: false);
@@ -1365,7 +1460,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task ManualEscalationUsesDefaultsWhenNoRuleExists()
+    public async Task ManualEscalationRequiresConfiguredHeadAndDoesNotUseGlobalSetting()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
@@ -1374,14 +1469,135 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
 
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.EscalateAsync(ticket.Id, creator.Id));
+
+        Assert.Empty(await scope.Db.TicketEscalations.ToListAsync());
+        Assert.Empty(await scope.Db.Notifications.Where(notification => notification.TicketId == ticket.Id).ToListAsync());
+    }
+
+    [Fact]
+    public async Task ManualEscalationAtMaximumCriticalityNotifiesConfiguredHeadAndAdmins()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(scope.Db);
+        var head = await CreateUserAsync(scope.Db, "manager");
+        var globalHead = await CreateUserAsync(scope.Db, "agent");
+        var admin = await CreateUserAsync(scope.Db, "admin");
+        var maximumCriticalityId = await scope.Db.CriticalityLevels
+            .Where(level => level.IsActive)
+            .OrderByDescending(level => level.SortOrder)
+            .ThenByDescending(level => level.Id)
+            .Select(level => level.Id)
+            .FirstAsync();
+        var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: maximumCriticalityId);
+        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
+
         var escalation = await service.EscalateAsync(ticket.Id, creator.Id);
 
-        Assert.NotNull(escalation);
-        Assert.Equal("OnManual", escalation!.Reason);
-        Assert.Contains(head.Id, escalation.NotifiedUserIds);
+        Assert.Equal(maximumCriticalityId, escalation!.FromCriticalityLevelId);
+        Assert.Null(escalation.ToCriticalityLevelId);
+        Assert.Equal(new[] { head.Id, admin.Id }.OrderBy(userId => userId), escalation.NotifiedUserIds);
+        Assert.Equal(new[] { head.Id, admin.Id }.OrderBy(userId => userId), await scope.Db.Notifications
+            .Where(notification => notification.TicketId == ticket.Id)
+            .Select(notification => notification.UserId)
+            .OrderBy(userId => userId)
+            .ToArrayAsync());
+        Assert.DoesNotContain(globalHead.Id, escalation.NotifiedUserIds);
+    }
+
+    [Theory]
+    [InlineData(false, "missing")]
+    [InlineData(false, "inactive")]
+    [InlineData(false, "not-engineer")]
+    [InlineData(true, "missing")]
+    [InlineData(true, "inactive")]
+    [InlineData(true, "not-engineer")]
+    public async Task EscalationFailsWhenConfiguredHeadIsMissingInactiveOrNotAnEngineer(
+        bool automatic,
+        string headState)
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var db = scope.Db;
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(db);
+        var globalHead = await CreateUserAsync(db, "agent");
+        var head = headState == "missing" ? null : await CreateUserAsync(db, "manager");
+        var ticket = await CreateTicketAsync(db, creator.Id, criticalityLevelId: 1);
+        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
+        await SetEscalationRuleDirectlyAsync(db, ticket.TypeId, head?.Id);
+
+        if (headState == "inactive")
+        {
+            head!.IsActive = false;
+            await db.SaveChangesAsync();
+        }
+        else if (headState == "not-engineer")
+        {
+            var configuredHead = head!;
+            var adminRoleId = await db.SystemRoles
+                .Where(role => role.Code == "admin")
+                .Select(role => role.Id)
+                .SingleAsync();
+            var mapping = await db.UserRoleMappings.SingleAsync(item => item.UserId == configuredHead.Id);
+            db.UserRoleMappings.Remove(mapping);
+            await db.SaveChangesAsync();
+            db.UserRoleMappings.Add(new UserRoleMapping { UserId = configuredHead.Id, RoleId = adminRoleId });
+            await db.SaveChangesAsync();
+        }
+
+        if (automatic)
+        {
+            ticket.ActualReactionTime = DateTimeOffset.UtcNow.AddMinutes(-10);
+            ticket.SlaResolutionDeadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+            await db.SaveChangesAsync();
+        }
+
+        InvalidOperationException exception;
+        if (automatic)
+        {
+            exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ProcessSlaEscalationsAsync());
+        }
+        else
+        {
+            exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.EscalateAsync(ticket.Id, creator.Id));
+        }
+
+        Assert.Contains("Конфигурационная ошибка", exception.Message);
+        Assert.Empty(await db.TicketEscalations.Where(item => item.TicketId == ticket.Id).ToListAsync());
+        Assert.Empty(await db.Notifications.Where(item => item.TicketId == ticket.Id).ToListAsync());
+        Assert.Equal(1, (await db.Tickets.SingleAsync(item => item.Id == ticket.Id)).CriticalityLevelId);
     }
 
 
+    [Fact]
+    public async Task RejectionRestoresTicketAndKeepsReadableHistoryAcrossEscalations()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var creator = await CreateUserAsync(scope.Db);
+        var head = await CreateUserAsync(scope.Db, "manager");
+        var other = await CreateUserAsync(scope.Db, "manager");
+        var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
+        var status = ticket.StatusId;
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
+        var first = await service.EscalateAsync(ticket.Id, creator.Id);
+        var request = new RejectEscalationRequest(first!.Id, "Уже решается");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.RejectEscalationAsync(ticket.Id, request, other.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(ticket.Id, request with { Reason = " " }, head.Id));
+        Assert.True(await service.RejectEscalationAsync(ticket.Id, request, head.Id));
+        Assert.Equal(status, ticket.StatusId);
+        Assert.Equal("Низкий", ticket.Priority);
+        Assert.Empty((await service.GetPendingEscalationsAsync())!);
+        var history = await service.GetHistoryAsync(ticket.Id, creator.Id, false);
+        Assert.Contains(history!, item => item.Event.Contains("Эскалация отклонена. Причина: Уже решается"));
+        Assert.Contains(history!, item => item.Event.Contains("Средний → Низкий"));
+        Assert.Contains(history!, item => item.Event.Contains("Эскалирована →"));
+        var second = await service.EscalateAsync(ticket.Id, creator.Id);
+        Assert.Equal(second!.Id, Assert.Single((await service.GetPendingEscalationsAsync())!).EscalationId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RejectEscalationAsync(ticket.Id, request, head.Id));
+    }
 
     [Fact]
     public async Task EscalatedTicketIsListedAsPendingUntilAccepted()
@@ -1389,9 +1605,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
 
         await service.EscalateAsync(ticket.Id, creator.Id);
 
@@ -1408,9 +1625,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
         await service.EscalateAsync(ticket.Id, creator.Id);
 
         var accepted = await service.AcceptEscalationAsync(
@@ -1444,9 +1662,10 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
         await service.EscalateAsync(ticket.Id, creator.Id);
         await service.AcceptEscalationAsync(ticket.Id, new AcceptEscalationRequest(), head.Id, isAdmin: false);
 
@@ -1463,10 +1682,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var otherAgent = await CreateUserAsync(scope.Db, "agent");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
         await service.EscalateAsync(ticket.Id, creator.Id);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.AcceptEscalationAsync(
@@ -1484,10 +1704,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var admin = await CreateUserAsync(scope.Db, "admin");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
+
+        await ConfigureEscalationRuleAsync(service, ticket.TypeId, head.Id);
         await service.EscalateAsync(ticket.Id, creator.Id);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.AcceptEscalationAsync(
@@ -1810,8 +2031,17 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         Assert.Equal(5, defaults.Count);
         Assert.Contains(defaults, rule => rule.TicketTypeId == ticket.TypeId && rule.OnManual && rule.IsActive);
         var eligibleManagers = await service.GetEscalationManagerOptionsAsync();
-        Assert.Contains(eligibleManagers, manager => manager.Id == creator.Id && manager.RoleName == "Менеджер");
-        Assert.Contains(eligibleManagers, manager => manager.Id == engineer.Id && manager.RoleName == "Инженер ТП");
+        Assert.Contains(eligibleManagers, manager => manager.Id == creator.Id && manager.RoleName == "Руководитель");
+        Assert.DoesNotContain(eligibleManagers, manager => manager.Id == engineer.Id);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SetEscalationRuleAsync(
+            ticket.TypeId,
+            new UpdateEscalationRuleRequest
+            {
+                OnSlaBreach = true,
+                OnManual = true,
+                IsActive = true,
+                ManagerUserId = engineer.Id
+            }));
         await Assert.ThrowsAsync<ArgumentException>(() => service.SetEscalationRuleAsync(
             ticket.TypeId,
             new UpdateEscalationRuleRequest { OnSlaBreach = true, OnManual = true, IsActive = true }));
@@ -1927,6 +2157,40 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             })
             .Build();
         return new TicketService(scope.Db, new PhysicalTicketAttachmentStorage(configuration));
+    }
+
+    private static Task<EscalationRuleResponse?> ConfigureEscalationRuleAsync(
+        TicketService service,
+        int ticketTypeId,
+        int supportHeadId) =>
+        service.SetEscalationRuleAsync(
+            ticketTypeId,
+            new UpdateEscalationRuleRequest
+            {
+                OnSlaBreach = true,
+                OnManual = true,
+                IsActive = true,
+                ManagerUserId = supportHeadId
+            });
+
+    private static async Task SetEscalationRuleDirectlyAsync(
+        ItsmDbContext db,
+        int ticketTypeId,
+        int? supportHeadId)
+    {
+        var rule = await db.EscalationRules
+            .FirstOrDefaultAsync(item => item.TicketTypeId == ticketTypeId);
+        if (rule is null)
+        {
+            rule = new EscalationRule { TicketTypeId = ticketTypeId };
+            db.EscalationRules.Add(rule);
+        }
+
+        rule.ManagerUserId = supportHeadId;
+        rule.OnSlaBreach = true;
+        rule.OnManual = true;
+        rule.IsActive = true;
+        await db.SaveChangesAsync();
     }
 
     private static FormTemplatesController CreateFormTemplatesController(ItsmDbContext db, string role = "admin") =>

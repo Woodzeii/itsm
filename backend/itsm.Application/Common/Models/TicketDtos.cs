@@ -75,6 +75,15 @@ public sealed record ChangeTicketStatusRequest
     public string? RepairToWarehouseCode { get; init; }
 }
 
+/// <summary>Request payload for a portal requester to accept or return a ticket under review.</summary>
+public sealed record ReviewPortalTicketRequest
+{
+    public required bool Accepted { get; init; }
+
+    [StringLength(10000)]
+    public string? Comment { get; init; }
+}
+
 /// <summary>Possible asset lifecycle outcomes after completing a repair ticket.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<RepairOutcome>))]
 public enum RepairOutcome
@@ -353,6 +362,10 @@ public sealed record PendingEscalationResponse(
     DateTimeOffset EscalatedAt,
     int? AcceptedByUserId,
     DateTimeOffset? AcceptedAt);
+
+public sealed record RejectEscalationRequest(
+    [Range(1, int.MaxValue)] int EscalationId,
+    [Required, StringLength(1000)] string Reason);
 
 /// <summary>Запрос на принятие эскалации.</summary>
 public sealed record AcceptEscalationRequest

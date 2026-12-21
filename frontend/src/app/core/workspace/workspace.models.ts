@@ -50,6 +50,11 @@ export interface TicketStatusTransitionOption {
     toStatusName: string;
 }
 
+export interface PortalSlaVisibility {
+    showReactionTime: boolean;
+    showResolutionTime: boolean;
+}
+
 export interface TicketComment {
     id: string;
     author: string;
