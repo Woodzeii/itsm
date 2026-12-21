@@ -289,11 +289,11 @@ describe('TicketQueueComponent real queue', () => {
         const component = createComponent();
         component.select(openTicket);
 
-        expect(component.nextStatus).toEqual({ name: 'Ожидает выполнения', statusId: 2 });
+        expect(component.availableStatuses[0]).toEqual({ name: 'Ожидает выполнения', statusId: 2 });
 
         component.changeStatus(2);
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 2);
-        expect(component.nextStatus).toEqual({ name: 'В работе', statusId: 3 });
+        expect(component.availableStatuses[0]).toEqual({ name: 'В работе', statusId: 3 });
 
         component.changeStatus(3);
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 3);

@@ -88,8 +88,8 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
             @if (selectedFormDefinition && fieldsForTicket(selected).length) { <section class="ticket-form-values"><h3>Поля формы</h3>@for (field of fieldsForTicket(selected); track field.id) { <div><small>{{ field.name }}</small><strong>{{ field.value }}</strong></div> }</section> }
             @if (canManageAssignment && selected.status !== 'Закрыта') { <div class="assignment"><label>Исполнитель<select name="assignee" [(ngModel)]="assigneeDraft"><option value="">Выбрать инженера</option>@for (engineer of engineerOptions; track engineer.id) { <option [value]="engineer.id">{{ engineer.name }}</option> }</select></label><button class="secondary" type="button" [disabled]="!assigneeDraft || isAssigning" (click)="assign()">Назначить</button><button class="secondary" type="button" [disabled]="isAssigning" (click)="autoAssign()">Распределить автоматически</button></div> }
             @if (assignmentSettingLoaded && isEngineer && selected.status !== 'Закрыта' && selected.escalationState !== 'Pending' && !canManageAssignment) { <p class="field-note">Исполнителя может менять только ответственный администратор или руководитель.</p> }
-            @if (isEngineer && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
-            @if (nextStatus; as next) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
+            @if (canEditPriority && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
+            @for (next of availableStatuses; track next.statusId) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
 
             @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Эскалация...' : 'Повысить критичность и эскалировать' }}</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
@@ -366,8 +366,12 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         const query = this.requesterQuery.trim().toLocaleLowerCase();
         return this.requesters.filter(requester => requester.fullName.toLocaleLowerCase().includes(query));
     }
+    get canEditPriority(): boolean {
+        return this.isEngineer && !this.settings?.disabledDeskPermissions?.includes('priority.' + this.auth.getRole());
+    }
     get canManageAssignment(): boolean {
         const role = this.auth.getActiveRole() ?? this.auth.getRole();
+        if (this.settings?.disabledDeskPermissions?.includes('assign.' + role)) return false;
         if (role !== 'admin' && role !== 'tenant_owner' && role !== 'manager') return false;
         if (!this.assignmentSettingLoaded && this.settings?.manualAssignerUserId == null) return false;
         const requiredAssignerId = this.manualAssignerUserId ?? this.settings?.manualAssignerUserId;
@@ -385,12 +389,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         const selectedId = Number(this.newTicketTypeId);
         return this.ticketTypes.some(type => type.id === selectedId && !!type.repair);
     }
-    get nextStatus(): { name: string; statusId: number } | null {
-        if (!this.selected?.statusId) return null;
-        const transition = this.statusTransitions.find(item => item.fromStatusId === this.selected?.statusId);
-        return transition
-            ? { name: transition.toStatusName, statusId: transition.toStatusId }
-            : null;
+    get availableStatuses(): { name: string; statusId: number }[] {
+        return this.statusTransitions
+            .filter(edge => edge.fromStatusId === this.selected?.statusId)
+            .map(edge => ({ name: edge.toStatusName, statusId: edge.toStatusId }));
     }
     get visibleComments() { return (this.selected?.comments ?? []).filter(comment => !comment.internal || this.canUseInternalComments); }
     historyEventKind(event: string): 'manual' | 'automatic' | 'accepted' | 'ordinary' {
@@ -887,7 +889,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
       this.ticketsApi.changeTicketPriority(this.selected.id, this.priorityDraft).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Критичность изменена на «${ticket.priority}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     changeStatus(statusId: number): void {
-      if (!this.selected || this.nextStatus?.statusId !== statusId) return;
+      if (!this.selected || !this.availableStatuses.some(status => status.statusId === statusId)) return;
       this.ticketsApi.changeTicketStatus(this.selected.id, statusId).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Статус изменен на «${ticket.status}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     addComment(): void {
@@ -1046,7 +1048,14 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         }
 
         this.changeDetector.markForCheck();
-    }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } }); }
+    }, error: err => {
+        if (err.status === 403) {
+            this.tickets = [];
+            this.selected = null;
+        }
+        this.error = err.error?.detail ?? err.message;
+        this.changeDetector.markForCheck();
+    } }); }
     private loadHistory(ticketId: string): void {
         this.loadingHistory = true;
         this.loadingOlderHistory = false;

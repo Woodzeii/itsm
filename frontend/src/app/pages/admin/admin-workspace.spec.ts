@@ -162,6 +162,8 @@ describe('AdminWorkspaceComponent user list', () => {
                     useValue: {
                         isTenantAdmin: () => false,
                         isTenantOwner: () => false,
+                        isAdmin: () => true,
+                        getRole: () => 'admin',
                         getLogin: () => 'admin',
                     },
                 },
@@ -215,6 +217,7 @@ describe('AdminWorkspaceComponent user list', () => {
                     portalSlaFields: [],
                     reportAccessRoles: [],
                 }),
+                getServiceDeskHead: () => of({ userId: null, fullName: null }),
                 getEscalationPolicies,
                 getEscalationManagerOptions,
                 getEscalationHistory,
@@ -265,7 +268,7 @@ describe('AdminWorkspaceComponent user list', () => {
 
     it('explains SLA time units and per-criticality settings', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'ticket-types' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -274,8 +277,7 @@ describe('AdminWorkspaceComponent user list', () => {
         fixture.detectChanges();
 
         const component = fixture.componentInstance;
-        (fixture.nativeElement.querySelectorAll('.settings-card')[5] as HTMLElement).click();
-        expect(component.settingsModal).toBe('ticket-types');
+        expect(component.page).toBe('ticket-types');
         fixture.detectChanges();
 
         const pageText = (fixture.nativeElement as HTMLElement).textContent ?? '';
@@ -285,9 +287,9 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(pageText).toContain('Решение, мин');
     });
 
-    it('reverts ticket type and archive edits when the settings modal is cancelled', async () => {
+    it('reverts ticket type and archive edits when changes are discarded', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'ticket-types' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -296,22 +298,37 @@ describe('AdminWorkspaceComponent user list', () => {
 
         const component = fixture.componentInstance;
         const originalName = component.ticketTypes[0]!.name;
-        component.openSettingsModal('ticket-types');
         component.ticketTypes[0]!.name = 'Изменённый тип';
         component.archivedTicketTypes.push({ ...component.ticketTypes[0]!, id: 'archived' });
         component.openTicketTypeEditor(component.ticketTypes[0]);
 
-        component.closeSettingsModal();
+        component.discardSettings();
 
-        expect(component.settingsModal).toBeNull();
         expect(component.ticketTypes[0]!.name).toBe(originalName);
         expect(component.archivedTicketTypes).toEqual([]);
         expect(component.ticketTypeEditorOpen).toBe(false);
     });
 
-    it('closes a settings modal after its changes have been saved', async () => {
+    it('checks reachability while editing the process diagram', () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'statuses' } } },
+        });
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        component.settings!.statuses = ['Открыта', 'В работе', 'Закрыта'].map(name =>
+            ({ name, pausesSla: false, immutable: true }));
+        component.settings!.statusTransitions = { 'Открыта': ['В работе'], 'В работе': [], 'Закрыта': [] };
+        expect(component.workflowError).toContain('закрыть');
+        component.changeEdge('В работе', 'Закрыта');
+        expect(component.workflowError).toBe('');
+        component.changeEdge('Открыта', 'В работе');
+        expect(component.workflowError).not.toBe('');
+    });
+
+    it('saves only portal SLA visibility and clears the dirty flag', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings', page: 'portal-sla' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -319,19 +336,17 @@ describe('AdminWorkspaceComponent user list', () => {
         await fixture.whenStable();
 
         const component = fixture.componentInstance;
-        component.openSettingsModal('portal-sla');
         component.settings!.portalSlaFields.push('Время реакции');
 
-        component.saveSettingsFromModal();
+        component.saveSettings();
 
-        expect(saveAdminSettings).toHaveBeenCalledOnce();
-        expect(component.settingsModal).toBeNull();
+        expect(saveAdminSettings).toHaveBeenCalledWith(expect.anything(), undefined, 'portal-sla');
         expect(component.hasUnsavedSettings).toBe(false);
     });
 
     it('defaults new ticket types to one-hour reaction and four-hour resolution targets', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'ticket-types' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -341,10 +356,16 @@ describe('AdminWorkspaceComponent user list', () => {
         const component = fixture.componentInstance;
         component.openTicketTypeEditor();
 
+        const draft = component.ticketTypeDraft!;
+        const level = component.settings!.criticalities[0]!;
+        component.setTypeSla(draft, level, 'reaction', '300');
+        expect(component.slaError(draft, level)).toContain('раньше');
+        component.setTypeSla(draft, level, 'reaction', '60');
+        expect(component.slaError(draft, level)).toBe('');
         expect(component.ticketTypeDraft?.reactionSla).toBe('1 ч');
         expect(component.ticketTypeDraft?.resolutionSla).toBe('4 ч');
         expect(Object.values(component.ticketTypeDraft?.slaByCriticality ?? {}))
-            .toEqual([{ reaction: '1 ч', resolution: '4 ч' }]);
+            .toEqual([{ reaction: '60', resolution: '240' }]);
     });
 
     it('does not allow built-in form fields to be deleted', async () => {
@@ -415,7 +436,7 @@ describe('AdminWorkspaceComponent user list', () => {
 
     it('supports local ticket type add, edit, archive, restore, and delete', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'ticket-types' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -464,9 +485,9 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(fixture.nativeElement.querySelector('button[aria-label="Редактировать пользователя Тестовый Пользователь"]')?.disabled).toBe(true);
     });
 
-    it('shows and saves the admin creation policy in its modal for the tenant owner', async () => {
+    it('shows and saves the admin creation policy on its own page for the tenant owner', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'admin-rights' } } },
         });
         TestBed.overrideProvider(AuthService, {
             useValue: {
@@ -484,11 +505,10 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(tenantSettingsApi.getTenantAdminCreationPolicy).toHaveBeenCalledOnce();
         expect(fixture.componentInstance.allowAdminsCreateAdmins).toBe(true);
         const component = fixture.componentInstance;
-        (fixture.nativeElement.querySelector('.settings-card') as HTMLElement).click();
         fixture.detectChanges();
-        const section = fixture.nativeElement.querySelector('.modal-content') as HTMLElement;
+        const section = fixture.nativeElement.querySelector('.settings-fields') as HTMLElement;
         expect(section.textContent).toContain('Разрешить администраторам создавать администраторов');
-        expect(fixture.nativeElement.querySelector('.modal > header')?.textContent).toContain('Права администраторов');
+        expect(fixture.nativeElement.querySelector('.settings-panel > header')?.textContent).toContain('Права администраторов');
 
         const toggle = section.querySelector('input[type="checkbox"]') as HTMLInputElement;
         expect(toggle.disabled).toBe(false);
@@ -497,7 +517,7 @@ describe('AdminWorkspaceComponent user list', () => {
         toggle.dispatchEvent(new Event('change'));
         fixture.detectChanges();
 
-        const saveButton = fixture.nativeElement.querySelector('.modal > footer .primary') as HTMLButtonElement;
+        const saveButton = fixture.nativeElement.querySelector('.settings-panel > footer .primary') as HTMLButtonElement;
         saveButton.click();
 
         expect(tenantSettingsApi.saveTenantAdminCreationPolicy).toHaveBeenCalledWith(false);
@@ -506,7 +526,7 @@ describe('AdminWorkspaceComponent user list', () => {
 
     it('enforces criticality limits and protects used levels', () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'criticality' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -541,7 +561,7 @@ describe('AdminWorkspaceComponent user list', () => {
 
     it('tracks unsaved changes and resets the dirty state after save', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'criticality' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -550,32 +570,30 @@ describe('AdminWorkspaceComponent user list', () => {
         const component = fixture.componentInstance;
 
         expect(component.hasUnsavedSettings).toBe(false);
-        (fixture.nativeElement.querySelectorAll('.settings-card')[3] as HTMLElement).click();
         component.settings!.maxCriticalityLevels = 4;
         expect(component.hasUnsavedSettings).toBe(true);
         fixture.detectChanges();
 
-        const saveButton = fixture.nativeElement.querySelector('.modal > footer .primary') as HTMLButtonElement;
+        const saveButton = fixture.nativeElement.querySelector('.settings-panel > footer .primary') as HTMLButtonElement;
         expect(saveButton.disabled).toBe(false);
-        component.saveSettingsFromModal();
+        component.saveSettings();
         await fixture.whenStable();
         fixture.detectChanges();
 
         expect(saveAdminSettings).toHaveBeenCalled();
         expect(component.hasUnsavedSettings).toBe(false);
-        expect(component.settingsModal).toBeNull();
 
-        (fixture.nativeElement.querySelectorAll('.settings-card')[1] as HTMLElement).click();
-        component.twoFactorMode = 'admins';
+        const saved = component.settings!.maxCriticalityLevels;
+        component.settings!.maxCriticalityLevels = 3;
         expect(component.hasUnsavedSettings).toBe(true);
-        component.closeSettingsModal();
-        expect(component.twoFactorMode).toBe('all');
+        component.discardSettings();
+        expect(component.settings!.maxCriticalityLevels).toBe(saved);
         expect(component.hasUnsavedSettings).toBe(false);
     });
 
-    it('saves a changed Service Desk Head with the administration settings', async () => {
+    it('saves a changed Service Desk Head independently of other settings', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
-            useValue: { snapshot: { data: { section: 'settings' } } },
+            useValue: { snapshot: { data: { section: 'settings', page: 'head' } } },
         });
 
         const fixture = TestBed.createComponent(AdminWorkspaceComponent);
@@ -591,6 +609,7 @@ describe('AdminWorkspaceComponent user list', () => {
         await fixture.whenStable();
 
         expect(saveHead).toHaveBeenCalledWith(42);
+        expect(saveAdminSettings).not.toHaveBeenCalled();
         expect(component.hasUnsavedSettings).toBe(false);
     });
 

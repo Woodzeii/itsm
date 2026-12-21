@@ -94,7 +94,7 @@ export interface TicketType {
     slaEnabled: boolean;
     reactionSla: string;
     resolutionSla: string;
-    slaByCriticality?: Record<string, { reaction: string; resolution: string }>;
+    slaByCriticality?: Record<string, { reaction: string; resolution: string; disabled?: boolean }>;
     slaValues?: { criticalityLevelId: number | null; criticalityName: string; reactionTimeMinutes: number | null; resolutionTimeMinutes: number | null; isDisabled: boolean }[];
     activeTicketCount?: number;
 }
@@ -384,7 +384,18 @@ export interface EscalationHistoryEntry {
     recipients: string[];
 }
 
+export type SettingsSection = 'general' | 'schedule' | 'reports' | 'criticality' | 'statuses'
+    | 'ticket-types' | 'passwords' | 'portal-sla';
+
+export interface WorkPeriod { start: string; end: string }
 export interface AdminSettings {
+    calendar?: {
+        timeZone: string;
+        week: Record<string, WorkPeriod[]>;
+        exceptions: { date: string; periods: WorkPeriod[] }[];
+    };
+    ticketTypes?: TicketType[];
+    archivedTicketTypes?: TicketType[];
     assignmentMode: 'automatic' | 'manual';
     manualAssignerUserId?: number | null;
     manager: string;
@@ -398,13 +409,14 @@ export interface AdminSettings {
     maxCriticalityLevels?: number;
     minCriticalityLevels?: number;
     canManageAdminCreation?: boolean;
-    statuses: { name: string; pausesSla: boolean; immutable: boolean }[];
+    statuses: { id?: number | null; name: string; pausesSla: boolean; immutable: boolean; ticketCount?: number }[];
     statusTransitions: Record<string, string[]>;
     portalSlaFields: string[];
     portalAccounts?: string[];
     engineers?: string[];
     tenantMode?: 'on-premise' | 'saas';
     passwordPolicy?: { minLength: number; requireDigit?: boolean; requireUppercase: boolean; requireLowercase?: boolean; requireSpecial: boolean; expiryDays: number; maxFailedAttempts: number; lockoutMinutes: number };
+    disabledDeskPermissions?: string[];
     reportAccessRoles?: string[];
     allowAdminsCreateAdmins?: boolean;
     twoFactorMode?: 'all' | 'admins' | 'optional';

@@ -1223,7 +1223,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new InvalidOperationException("Для типа заявки не настроено активное правило эскалации.");
         }
 
-        if (escalationRule.ManagerUserId is not int supportHeadId)
+        if ((escalationRule.ManagerUserId ?? (await GetServiceDeskHeadAsync(ct))?.UserId) is not int supportHeadId)
             throw new InvalidOperationException("Конфигурационная ошибка эскалации: для типа заявки не выбран руководитель поддержки.");
 
         var isValidSupportHead = await db.Users.AnyAsync(user =>
@@ -1338,7 +1338,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .ToListAsync(ct);
 
         var maximumId = await MaximumCriticalityIdAsync(ct);
-        var managers = await db.EscalationRules.ToDictionaryAsync(rule => rule.TicketTypeId, rule => rule.ManagerUserId, ct);
+        var defaultId = (await GetServiceDeskHeadAsync(ct))?.UserId;
+        var managers = await db.EscalationRules.Where(rule => rule.TicketType.TenantId == db.CurrentTenantId)
+            .ToDictionaryAsync(rule => rule.TicketTypeId, rule => rule.ManagerUserId ?? defaultId, ct);
         return pending.Select(item => ToPendingEscalation(item, maximumId, managers.GetValueOrDefault(item.Ticket.TypeId))).ToArray();
     }
 
@@ -1371,8 +1373,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new UnauthorizedAccessException("Администратор может вмешаться только при максимальной критичности.");
         }
 
-        if (!await EscalationManagers().AnyAsync(user => user.Id == actorId, ct)
-            || !await db.EscalationRules.AnyAsync(rule => rule.TicketTypeId == ticket.TypeId && rule.ManagerUserId == actorId, ct))
+        var rule = await db.EscalationRules.SingleOrDefaultAsync(item => item.TicketTypeId == ticket.TypeId, ct);
+        if (rule == null || (rule.ManagerUserId ?? (await GetServiceDeskHeadAsync(ct))?.UserId) != actorId
+            || !await EscalationManagers().AnyAsync(user => user.Id == actorId, ct))
             throw new UnauthorizedAccessException("Рассмотреть эскалацию может только назначенный руководитель.");
     }
 
@@ -1819,7 +1822,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     public async Task<ServiceDeskHeadSettingResponse?> GetServiceDeskHeadAsync(CancellationToken ct = default)
     {
         var setting = await db.ServiceDeskHeadSettings
-            .Where(item => item.Id == 1)
+            .Where(item => item.Id == 1 && EscalationManagers().Any(user => user.Id == item.UserId))
             .Select(item => new ServiceDeskHeadSettingResponse(
                 item.UserId,
                 item.User.Username,
@@ -1837,10 +1840,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (user is null)
             return null;
 
-        var isActiveAgent = user.IsActive && await db.UserRoleMappings
-            .AnyAsync(mapping => mapping.UserId == user.Id && mapping.Role.Code == "agent", ct);
-        if (!isActiveAgent)
-            throw new ArgumentException("Руководителем службы поддержки может быть только активный инженер.");
+        if (!await EscalationManagers().AnyAsync(item => item.Id == user.Id, ct))
+            throw new ArgumentException("Выберите активного пользователя с ролью «Руководитель».");
 
         var setting = await db.ServiceDeskHeadSettings.FirstOrDefaultAsync(item => item.Id == 1, ct);
         if (setting is null)
@@ -1867,6 +1868,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     {
         var ticketTypes = await db.TicketTypes
             .AsNoTracking()
+            .Where(type => !type.IsArchived)
             .OrderBy(type => type.Id)
             .ToListAsync(ct);
         var rules = await db.EscalationRules
@@ -1892,8 +1894,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (!await db.TicketTypes.AnyAsync(type => type.Id == ticketTypeId, ct))
             return null;
 
-        if (request.OnSlaBreach && request.ManagerUserId is null)
-            throw new ArgumentException("Выберите руководителя для автоматической эскалации по SLA.");
+        if (request.IsActive && (request.OnSlaBreach || request.OnManual) && request.ManagerUserId is null
+            && await GetServiceDeskHeadAsync(ct) == null)
+            throw new ArgumentException("Укажите руководителя в правиле или назначьте руководителя по умолчанию.");
         if (request.ManagerUserId is int managerUserId
             && !await EscalationManagers().AnyAsync(user => user.Id == managerUserId, ct))
         {
@@ -2054,27 +2057,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (reactionDuration <= 0 || resolutionDuration <= 0)
             throw new InvalidOperationException("Длительности реакции и решения в SLA должны быть больше нуля.");
 
-        var scheduleType = tenant.SlaMode == "working-hours" ? "work_hours" : "24x7";
-        var tenantId = db.GetCurrentTenantId();
-        var schedule = await db.WorkingSchedules.AsNoTracking()
-            .Where(item => item.IsActive
-                && item.ScheduleType == scheduleType
-                && (item.TenantId == tenantId || item.TenantId == null))
-            .OrderByDescending(item => item.TenantId == tenantId)
-            .ThenBy(item => item.Id)
-            .FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException($"Не найдено активное расписание SLA типа «{scheduleType}».");
-        var hours = await db.WorkingHours.AsNoTracking()
-            .Where(item => item.WorkingScheduleId == schedule.Id)
-            .ToArrayAsync(ct);
-        var exceptions = (await db.CalendarExceptions.AsNoTracking()
-            .Where(item => item.TenantId == tenantId || item.TenantId == null)
-            .OrderBy(item => item.ExceptionDate)
-            .ToArrayAsync(ct))
-            .GroupBy(item => item.ExceptionDate)
-            .Select(group => group.OrderByDescending(item => item.TenantId == tenantId).First())
-            .ToArray();
-        var calendar = SlaCalendarCalculator.CreateSnapshot(schedule, hours, exceptions);
+        var calendar = await SlaCalendarCalculator.LoadAsync(db, tenant.SlaMode, ct);
 
         ticket.SlaPolicyId = policy?.Id;
         ticket.SlaReactionTimeMinutes = reactionDuration;

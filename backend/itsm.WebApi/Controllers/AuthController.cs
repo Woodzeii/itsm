@@ -86,6 +86,10 @@ public class AuthController : ControllerBase
         if (tenant is null)
             return Conflict(new { message = "Тенант не найден" });
 
+        var policy = await _db.ReadPasswordPolicyAsync(currentTenantId, ct);
+        if (policy.Validate(request.Password) is string error)
+            return BadRequest(new { message = error });
+
         var activeUserCount = await _db.Users.IgnoreQueryFilters()
             .CountAsync(user => user.TenantId == currentTenantId && user.IsActive, ct);
         if (activeUserCount >= tenant.MaxUsers)
@@ -141,24 +145,41 @@ public class AuthController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
             return BadRequest(new { message = "Логин и пароль обязательны" });
 
-        // Ищем пользователя в БД
-        var user = await _db.Users
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(u => u.Username == request.Username, ct);
-
-        if (user is null || !user.IsActive)
+        // Serialize password attempts for the same account, including concurrent logins.
+        await using var transaction = _db.Database.IsNpgsql() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        var accounts = transaction is null ? _db.Users.AsQueryable()
+            : _db.Users.FromSqlInterpolated($"SELECT * FROM users WHERE username = {request.Username} FOR UPDATE");
+        var user = await accounts.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Username == request.Username, ct);
+        var now = DateTimeOffset.UtcNow;
+        if (user is null || !user.IsActive || user.LockedUntil > now)
         {
             _logger.LogWarning("Неудачная попытка входа для {Username}", request.Username);
             return Unauthorized(new { message = "Неверный логин или пароль" });
         }
 
-        // Проверяем пароль через BCrypt
+        var policy = await _db.ReadPasswordPolicyAsync(user.TenantId, ct);
+        if (user.LockedUntil != null)
+        {
+            user.LockedUntil = null;
+            user.FailedLoginAttempts = 0;
+        }
         if (string.IsNullOrEmpty(user.PasswordHash)
             || !_passwordHasher.Verify(request.Password, user.PasswordHash))
         {
+            user.FailedLoginAttempts++;
+            if (user.FailedLoginAttempts >= policy.MaxFailedAttempts)
+                user.LockedUntil = now.AddMinutes(policy.LockoutMinutes);
+            await _db.SaveChangesAsync(ct);
+            if (transaction != null) await transaction.CommitAsync(ct);
             _logger.LogWarning("Неудачная попытка входа для {Username}", request.Username);
             return Unauthorized(new { message = "Неверный логин или пароль" });
         }
+
+        user.FailedLoginAttempts = 0;
+        if (policy.ExpirationDays is int days && (user.PasswordChangedAt ?? user.CreatedAt) <= now.AddDays(-days))
+            user.MustChangePassword = true;
+        await _db.SaveChangesAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
 
         var roles = GetAvailableRoles(await _userService.GetRolesAsync(user.Id, ct));
         if (roles.Count == 0)
@@ -202,7 +223,6 @@ public class AuthController : ControllerBase
         }
 
         var graceDays = tenant?.TwoFactorGraceDays ?? 0;
-        var now = DateTimeOffset.UtcNow;
         if (user.TwoFactorGraceEndsAt is null && graceDays > 0)
         {
             user.TwoFactorGraceEndsAt = user.CreatedAt.AddDays(graceDays);
@@ -564,6 +584,9 @@ public class AuthController : ControllerBase
         if (_passwordHasher.Verify(request.NewPassword, user.PasswordHash))
             return BadRequest(new { message = "Новый пароль должен отличаться от текущего" });
 
+        var policy = await _db.ReadPasswordPolicyAsync(user.TenantId, ct);
+        if (policy.Validate(request.NewPassword) is string error)
+            return BadRequest(new { message = error });
         user.PasswordHash = _passwordHasher.Hash(request.NewPassword);
         user.PasswordChangedAt = DateTimeOffset.UtcNow;
         user.MustChangePassword = false;

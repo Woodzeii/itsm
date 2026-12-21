@@ -12,6 +12,7 @@ import {
     BlockTenantRequest,
     UnblockTenantRequest,
     AdminSettings,
+    SettingsSection,
     ServiceDeskHeadSetting,
     EscalationHistoryEntry,
     EscalationHistoryRecord,
@@ -92,7 +93,7 @@ export abstract class WorkspaceApi {
     abstract getEscalationManagerOptions(): Observable<EscalationManagerOption[]>;
     abstract getEscalationHistory(): Observable<EscalationHistoryRecord[]>;
     abstract getAdminSettings(): Observable<AdminSettings>;
-    abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]): Observable<AdminSettings>;
+    abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection): Observable<AdminSettings>;
     abstract getServiceDeskHead(): Observable<ServiceDeskHeadSetting>;
     abstract saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting>;
     abstract getReports(from?: string, to?: string): Observable<ReportSummary[]>;

@@ -18,6 +18,34 @@ namespace itsm.Tests.IntegrationTests;
 public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 {
     [Fact]
+    public async Task WorkflowPersistsBranchesAndPreventsDeadEnds()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var settings = new ServiceDeskSettingsService(scope.Db);
+        var current = await settings.GetAsync(true);
+        var edges = current.StatusTransitions!;
+        edges["В работе"] = ["Проверка", "Согласование"];
+        edges["Согласование"] = ["Проверка"];
+        var request = new UpdateServiceDeskSettingsRequest
+        {
+            Statuses = [..current.Statuses!, new WorkflowStatus(null, "Согласование", true)],
+            StatusTransitions = edges
+        };
+        var saved = await settings.UpdateAsync(request, true);
+        var custom = Assert.Single(saved.Statuses!, status => status.Name == "Согласование");
+        Assert.True(custom.PausesSla);
+        var service = CreateService(scope);
+        var actor = await CreateUserAsync(scope.Db, "agent");
+        var ticket = await CreateTicketAsync(scope.Db, actor.Id, statusId: 3);
+        var moved = await service.ChangeStatusAsync(ticket.Id, new ChangeTicketStatusRequest { StatusId = custom.Id!.Value }, actor.Id, ["agent"]);
+        Assert.True(moved!.IsSlaPaused);
+        edges["Согласование"] = [];
+        request.Statuses = saved.Statuses;
+        await Assert.ThrowsAsync<ArgumentException>(() => settings.UpdateAsync(request, true));
+        Assert.Contains("Проверка", (await settings.GetAsync(true)).StatusTransitions!["Согласование"]);
+    }
+
+    [Fact]
     public async Task TicketLookupsReturnTheBackendStatusTransitionSequence()
     {
         await using var scope = await fixture.CreateScopeAsync();
@@ -478,7 +506,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await service.UpdateAssignmentSettingAsync(new UpdateAssignmentSettingRequest { Mode = "manual" });
         var creator = await CreateUserAsync(db);
         var head = await CreateUserAsync(db, "manager");
-        var globalHead = await CreateUserAsync(db, "agent");
+        var globalHead = await CreateUserAsync(db, "manager");
         var admin = await CreateUserAsync(db, "admin");
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
         await service.SetEscalationRuleAsync(
@@ -1428,7 +1456,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
         var head = await CreateUserAsync(scope.Db, "manager");
-        var globalHead = await CreateUserAsync(scope.Db, "agent");
+        var globalHead = await CreateUserAsync(scope.Db, "manager");
         var admin = await CreateUserAsync(scope.Db, "admin");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
@@ -1465,12 +1493,12 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task ManualEscalationRequiresConfiguredHeadAndDoesNotUseGlobalSetting()
+    public async Task DefaultManagerAppliesOnlyToConfiguredRules()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, criticalityLevelId: 1);
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
 
@@ -1478,6 +1506,14 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
         Assert.Empty(await scope.Db.TicketEscalations.ToListAsync());
         Assert.Empty(await scope.Db.Notifications.Where(notification => notification.TicketId == ticket.Id).ToListAsync());
+        await service.SetEscalationRuleAsync(ticket.TypeId, new UpdateEscalationRuleRequest
+        {
+            IsActive = true, OnManual = true, OnSlaBreach = true, ManagerUserId = null
+        });
+        var result = await service.EscalateAsync(ticket.Id, creator.Id);
+        Assert.Equal(head.Id, Assert.Single(result!.NotifiedUserIds));
+        Assert.Equal(head.Id, Assert.Single((await service.GetPendingEscalationsAsync())!).ManagerUserId);
+        await service.AcceptEscalationAsync(ticket.Id, new AcceptEscalationRequest(), head.Id, false);
     }
 
     [Fact]
@@ -1487,7 +1523,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
         var head = await CreateUserAsync(scope.Db, "manager");
-        var globalHead = await CreateUserAsync(scope.Db, "agent");
+        var globalHead = await CreateUserAsync(scope.Db, "manager");
         var admin = await CreateUserAsync(scope.Db, "admin");
         var maximumCriticalityId = await scope.Db.CriticalityLevels
             .Where(level => level.IsActive)
@@ -1527,10 +1563,11 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         var db = scope.Db;
         var service = CreateService(scope);
         var creator = await CreateUserAsync(db);
-        var globalHead = await CreateUserAsync(db, "agent");
+        var globalHead = await CreateUserAsync(db, "manager");
         var head = headState == "missing" ? null : await CreateUserAsync(db, "manager");
         var ticket = await CreateTicketAsync(db, creator.Id, criticalityLevelId: 1);
-        await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
+        if (head != null)
+            await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = globalHead.Id });
         await SetEscalationRuleDirectlyAsync(db, ticket.TypeId, head?.Id);
 
         if (headState == "inactive")
@@ -1791,7 +1828,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db);
-        var head = await CreateUserAsync(scope.Db, "agent");
+        var head = await CreateUserAsync(scope.Db, "manager");
         var ticket = await CreateTicketAsync(scope.Db, creator.Id, statusId: 5);
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = head.Id });
 
@@ -2162,8 +2199,8 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
-        var firstEngineer = await CreateUserAsync(scope.Db, "agent");
-        var secondEngineer = await CreateUserAsync(scope.Db, "agent");
+        var firstEngineer = await CreateUserAsync(scope.Db, "manager");
+        var secondEngineer = await CreateUserAsync(scope.Db, "manager");
 
         var firstSetting = await service.SetServiceDeskHeadAsync(
             new SetServiceDeskHeadRequest { UserId = firstEngineer.Id });
@@ -2182,13 +2219,13 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
-        var tenantOneEngineer = await CreateUserAsync(scope.Db, "agent");
+        var tenantOneEngineer = await CreateUserAsync(scope.Db, "manager");
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = tenantOneEngineer.Id });
 
         await CreateTenantAsync(scope.Db, 2);
         scope.Db.ChangeTracker.Clear();
         scope.Db.SetTenantId(2);
-        var tenantTwoEngineer = await CreateUserAsync(scope.Db, "agent");
+        var tenantTwoEngineer = await CreateUserAsync(scope.Db, "manager");
         await service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = tenantTwoEngineer.Id });
         Assert.Equal(2, await scope.Db.ServiceDeskHeadSettings.IgnoreQueryFilters().CountAsync());
 
@@ -2201,12 +2238,12 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task ServiceDeskHeadMustBeActiveSupportEngineer()
+    public async Task ServiceDeskHeadMustBeActiveManager()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var portalUser = await CreateUserAsync(scope.Db);
-        var disabledEngineer = await CreateUserAsync(scope.Db, "agent", isActive: false);
+        var disabledEngineer = await CreateUserAsync(scope.Db, "manager", isActive: false);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
             service.SetServiceDeskHeadAsync(new SetServiceDeskHeadRequest { UserId = portalUser.Id }));

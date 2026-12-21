@@ -76,7 +76,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
         };
         let saved: AdminSettings | undefined;
 
-        service.saveAdminSettings(settings, []).subscribe(result => saved = result);
+        service.saveAdminSettings(settings, [], 'schedule').subscribe(result => saved = result);
 
         const request = http.expectOne(`${environment.apiBaseUrl}/service-desk-settings`);
         expect(request.request.method).toBe('PUT');
@@ -86,6 +86,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
             workingDays: ['Пн', 'Вт'],
             holidays: ['2026-01-01'],
         }));
+        expect(Object.keys(request.request.body).sort()).toEqual(['holidays', 'slaEnabled', 'slaMode', 'workingDays', 'workingHours']);
         request.flush({
             slaEnabled: true,
             slaMode: 'working-hours',
