@@ -211,6 +211,7 @@ public sealed class ServiceDeskSettingsDto
     public bool CanManageAdminCreation { get; set; }
     public bool SlaEnabled { get; set; }
     public string SlaMode { get; set; } = "24/7";
+    public WorkCalendarDto? Calendar { get; set; }
     public string WorkingHours { get; set; } = "09:00-18:00";
     public IReadOnlyList<string> WorkingDays { get; set; } = [];
     public IReadOnlyList<string> Holidays { get; set; } = [];
@@ -235,6 +236,7 @@ public sealed class UpdateServiceDeskSettingsRequest
     public bool? AllowAdminsCreateAdmins { get; set; }
     public bool? SlaEnabled { get; set; }
     public string? SlaMode { get; set; }
+    public WorkCalendarDto? Calendar { get; set; }
     public string? WorkingHours { get; set; }
     public IReadOnlyList<string>? WorkingDays { get; set; }
     public IReadOnlyList<string>? Holidays { get; set; }
@@ -245,3 +247,6 @@ public sealed class UpdateServiceDeskSettingsRequest
     public IReadOnlyList<CriticalitySettingsItem>? Criticalities { get; set; }
     public IReadOnlyList<TicketTypeSettingsItem>? TicketTypes { get; set; }
 }
+public sealed record WorkPeriodDto(string Start, string End);
+public sealed record WorkDateDto(DateOnly Date, WorkPeriodDto[] Periods);
+public sealed record WorkCalendarDto(string TimeZone, Dictionary<string, WorkPeriodDto[]> Week, WorkDateDto[] Exceptions);

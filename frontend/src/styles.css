@@ -2311,3 +2311,17 @@ app-admin-workspace .settings-matrix label { margin-bottom: 8px; }
 @media (max-width: 650px) {
     app-admin-workspace .settings-matrix tbody th:first-child { position: static; }
 }
+
+app-admin-workspace .schedule-line {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 10px; border-bottom: 1px solid var(--app-divider);
+}
+app-admin-workspace .schedule-line strong { min-width: 40px; }
+app-admin-workspace .schedule-line input { width: auto; }
+
+app-admin-workspace .calendar-month {
+    display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; text-align: center; margin: 12px 0;
+}
+app-admin-workspace .calendar-month button { min-width: 0; padding: 6px 0; }
+app-admin-workspace .calendar-month .exception { background: var(--app-selected); color: var(--app-primary); }
+app-admin-workspace .calendar-month small { display: block; overflow-wrap: anywhere; }

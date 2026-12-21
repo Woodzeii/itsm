@@ -387,7 +387,13 @@ export interface EscalationHistoryEntry {
 export type SettingsSection = 'general' | 'schedule' | 'reports' | 'criticality' | 'statuses'
     | 'ticket-types' | 'passwords' | 'portal-sla';
 
+export interface WorkPeriod { start: string; end: string }
 export interface AdminSettings {
+    calendar?: {
+        timeZone: string;
+        week: Record<string, WorkPeriod[]>;
+        exceptions: { date: string; periods: WorkPeriod[] }[];
+    };
     ticketTypes?: TicketType[];
     archivedTicketTypes?: TicketType[];
     assignmentMode: 'automatic' | 'manual';

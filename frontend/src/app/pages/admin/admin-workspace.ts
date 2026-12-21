@@ -86,8 +86,50 @@ interface SettingsSnapshot {
                     <div class="field-grid">
                       <label class="check"><input type="checkbox" name="slaEnabled" [(ngModel)]="settings.slaEnabled" /> SLA включён в системе</label>
                       <label>Учёт SLA<select name="slaMode" [(ngModel)]="settings.slaMode"><option value="24/7">Круглосуточно</option><option value="working-hours">По рабочему графику</option></select></label>
-                      @if (settings.slaMode === 'working-hours') { <label>Рабочий график<input name="workingHours" [(ngModel)]="settings.workingHours" /></label><div class="calendar-settings"><strong>Рабочие дни</strong><div class="day-list">@for (day of weekDays; track day) { <label class="check"><input type="checkbox" [name]="'workday-' + day" [checked]="settings.workingDays.includes(day)" (change)="toggleWorkingDay(day,$event)" /> {{ day }}</label> }</div><strong>Праздничные исключения</strong><div class="inline"><input type="date" name="newHoliday" [(ngModel)]="newHoliday" /><button class="quiet" type="button" [disabled]="!newHoliday" (click)="addHoliday()">Добавить дату</button></div><div class="holiday-list">@for (holiday of settings.holidays; track holiday) { <span>{{ holiday }}<button type="button" [attr.aria-label]="'Убрать праздник ' + holiday" (click)="removeHoliday(holiday)">×</button></span> }</div></div> }
+                      @if (settings.slaMode === 'working-hours' && settings.calendar; as calendar) {
+                        <label>Часовой пояс<input list="time-zones" [(ngModel)]="calendar.timeZone"></label>
+                        <datalist id="time-zones">@for (zone of timeZones; track zone) { <option [value]="zone"></option> }</datalist>
+                      }
                     </div>
+                    @if (settings.slaMode === 'working-hours' && settings.calendar; as calendar) {
+                      <ng-template #intervals let-periods>
+                        @for (period of periods; track period; let i = $index) {
+                          <input type="time" aria-label="Начало" [(ngModel)]="period.start">
+                          <input type="time" aria-label="Окончание" [(ngModel)]="period.end">
+                          <button class="quiet" type="button" aria-label="Убрать интервал" (click)="periods.splice(i,1)">×</button>
+                        } @empty { <span>Выходной</span> }
+                        <button class="quiet" type="button" (click)="periods.push({start:'09:00',end:'18:00'})">+ Интервал</button>
+                      </ng-template>
+                      <p>Для перерыва добавьте второй интервал. День без интервалов считается выходным.</p>
+                      @for (day of weekDays; track day) {
+                        <div class="schedule-line"><strong>{{ day }}</strong>
+                          <ng-container *ngTemplateOutlet="intervals; context: {$implicit: calendar.week[day]}" />
+                        </div>
+                      }
+                      <h3>Исключения по датам</h3>
+                      <label>Месяц<input type="month" [(ngModel)]="calendarMonth"></label>
+                      <div class="calendar-month">
+                        @for (day of weekDays; track day) { <strong>{{ day }}</strong> }
+                        @for (day of monthDays; track $index) {
+                          @if (day) {
+                            <button type="button" class="quiet" [class.exception]="exceptionLabel(day)"
+                              [attr.aria-label]="day + ' ' + exceptionLabel(day)" (click)="newHoliday = day">
+                              {{day.slice(-2)}} <small>{{ exceptionLabel(day) }}</small>
+                            </button>
+                          } @else { <span></span> }
+                        }
+                      </div>
+                      <div class="schedule-line">
+                        <input type="date" aria-label="Дата исключения" [(ngModel)]="newHoliday">
+                        <button class="quiet" type="button" [disabled]="!newHoliday" (click)="addException()">Добавить дату</button>
+                      </div>
+                      @for (item of calendar.exceptions; track item.date; let i = $index) {
+                        <div class="schedule-line"><strong>{{ item.date | date:'dd.MM.yyyy' }}</strong>
+                          <ng-container *ngTemplateOutlet="intervals; context: {$implicit: item.periods}" />
+                          <button class="quiet" type="button" (click)="calendar.exceptions.splice(i,1)">Убрать дату</button>
+                        </div>
+                      }
+                    }
                   }
                   @case ('reports') {
                     <div class="field-grid">
@@ -538,6 +580,34 @@ export class AdminWorkspaceComponent implements OnInit {
     reportFrom = '';
     reportTo = '';
     newHoliday = '';
+    calendarMonth = new Date().toISOString().slice(0, 7);
+    get monthDays(): string[] {
+        if (!this.calendarMonth) return [];
+        const [year, month] = this.calendarMonth.split('-').map(Number);
+        const offset = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+        return [...Array(offset).fill(''), ...Array.from({ length: new Date(year, month, 0).getDate() },
+            (_, i) => this.calendarMonth + '-' + String(i + 1).padStart(2, '0'))];
+    }
+
+    exceptionLabel(date: string): string {
+        const item = this.settings?.calendar?.exceptions.find(value => value.date === date);
+        return item ? (item.periods.length ? 'Рабочий' : 'Выходной') : '';
+    }
+
+    readonly timeZones = Intl.supportedValuesOf('timeZone');
+
+    addException(): void {
+        const dates = this.settings?.calendar?.exceptions;
+        if (!dates || !this.newHoliday) return;
+        if (dates.some(item => item.date === this.newHoliday)) {
+            this.error = 'Эта дата уже добавлена.';
+            return;
+        }
+        dates.push({ date: this.newHoliday, periods: [] });
+        dates.sort((a,b) => a.date.localeCompare(b.date));
+        this.newHoliday = this.error = '';
+    }
+
     readonly weekDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
     get assignableRoles(): RoleSummary[] { return this.availableRoles.filter(role => ['admin', 'manager', 'agent', 'portal_user'].includes(role.code)); }

@@ -266,6 +266,32 @@ public class ServiceDeskSettingsApiTests
         }
     }
 
+    [Fact]
+    public async Task ScheduleSupportsBreaksAndWorkingWeekendsAndRejectsOverlap()
+    {
+        var admin = CreateClient("admin", "admin");
+        const string url = "/api/service-desk-settings";
+        var before = await admin.GetFromJsonAsync<ServiceDeskSettingsDto>(url);
+        var calendar = new WorkCalendarDto("Asia/Yekaterinburg", new()
+        {
+            ["Пн"] = [new("09:00", "12:00"), new("13:00", "17:00")]
+        }, [new(new DateOnly(2032, 1, 3), [new("10:00", "14:00")])]);
+        try
+        {
+            (await admin.PutAsJsonAsync(url, new { calendar })).EnsureSuccessStatusCode();
+            var saved = (await admin.GetFromJsonAsync<ServiceDeskSettingsDto>(url))!.Calendar!;
+            saved.TimeZone.Should().Be(calendar.TimeZone);
+            saved.Week["Пн"].Should().BeEquivalentTo(calendar.Week["Пн"]);
+            saved.Exceptions.Should().BeEquivalentTo(calendar.Exceptions);
+            calendar.Week["Пн"][1] = new("11:00", "13:00");
+            (await admin.PutAsJsonAsync(url, new { calendar })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        finally
+        {
+            (await admin.PutAsJsonAsync(url, new { before!.Calendar })).EnsureSuccessStatusCode();
+        }
+    }
+
     private HttpClient CreateClient(string username, params string[] roles)
     {
         var client = _factory.CreateClient();

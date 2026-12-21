@@ -811,6 +811,7 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
         reportAccessRoles: settings?.reportAccessRoles ?? defaults.reportAccessRoles,
         slaEnabled: settings?.slaEnabled ?? defaults.slaEnabled,
         slaMode: settings?.slaMode === 'working-hours' ? 'working-hours' : defaults.slaMode,
+        calendar: settings?.calendar,
         workingHours: settings?.workingHours ?? defaults.workingHours,
         workingDays: [...(settings?.workingDays ?? defaults.workingDays)],
         holidays: [...(settings?.holidays ?? defaults.holidays)],
@@ -919,7 +920,9 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
         general: { assignmentMode: payload.assignmentMode, manualAssignerUserId: payload.manualAssignerUserId },
         schedule: {
             slaEnabled: payload.slaEnabled, slaMode: payload.slaMode,
-            workingHours: payload.workingHours, workingDays: payload.workingDays, holidays: payload.holidays,
+            ...(settings.calendar ? { calendar: settings.calendar } : {
+                workingHours: payload.workingHours, workingDays: payload.workingDays, holidays: payload.holidays,
+            }),
         },
         reports: { reportAccessRoles: payload.reportAccessRoles },
         criticality: { criticalities: payload.criticalities },
@@ -1068,6 +1071,7 @@ interface BackendCriticalityLevel {
 }
 
 interface BackendServiceDeskSettings {
+    calendar?: AdminSettings['calendar'];
     statuses?: AdminSettings['statuses'];
     statusTransitions?: AdminSettings['statusTransitions'];
     reportAccessRoles?: string[];

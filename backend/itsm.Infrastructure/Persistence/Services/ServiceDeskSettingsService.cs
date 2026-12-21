@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
 using itsm.Domain.Entities;
@@ -37,6 +38,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             .Where(item => item.TenantId == tenant.Id && item.ScheduleType == "work_hours" && item.IsActive)
             .OrderBy(item => item.Id)
             .FirstOrDefaultAsync(ct);
+        var week = new Dictionary<string, WorkPeriodDto[]>();
         var workingHours = DefaultWorkingHours;
         IReadOnlyList<string> workingDays = ["Пн", "Вт", "Ср", "Чт", "Пт"];
         if (workingSchedule is not null)
@@ -53,13 +55,15 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
                 workingHours = $"{start}-{end}";
                 if (hours.Any(hour => hour.DayOfWeek is < 0 or > 6))
                     throw new InvalidOperationException("В сохранённом SLA-расписании указан некорректный день недели.");
-                workingDays = hours.Select(hour => DayNames[hour.DayOfWeek]).ToArray();
+                week = hours.GroupBy(hour => DayNames[hour.DayOfWeek]).ToDictionary(group => group.Key,
+                    group => group.OrderBy(h => h.StartTime).Select(h =>
+                        new WorkPeriodDto(h.StartTime.ToString("HH:mm"), h.EndTime.ToString("HH:mm"))).ToArray());
+                workingDays = week.Keys.ToArray();
             }
         }
         var holidays = await db.CalendarExceptions.AsNoTracking()
             .Where(item => item.TenantId == tenant.Id
-                && item.Description == HolidayDescription
-                && !item.IsWorkDay)
+                && item.Description == HolidayDescription)
             .OrderBy(item => item.ExceptionDate)
             .ToArrayAsync(ct);
 
@@ -82,7 +86,13 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             SlaMode = tenant.SlaMode,
             WorkingHours = workingHours,
             WorkingDays = workingDays,
-            Holidays = holidays.Select(item => item.ExceptionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(),
+            Calendar = new WorkCalendarDto(workingSchedule?.TimeZoneId ?? "Europe/Moscow",
+                DayNames.ToDictionary(day => day, day => week.GetValueOrDefault(day)
+                    ?? (workingDays.Contains(day) ? [new WorkPeriodDto("09:00", "18:00")] : [])),
+                holidays.Select(item => new WorkDateDto(item.ExceptionDate, !item.IsWorkDay ? [] :
+                    (JsonSerializer.Deserialize<SlaWorkingInterval[]>(item.WorkingHoursJson ?? "[]", JsonSerializerOptions.Web) ?? [])
+                        .Select(period => new WorkPeriodDto(FormatMinute(period.StartMinute), FormatMinute(period.EndMinute))).ToArray())).ToArray()),
+            Holidays = holidays.Where(item => !item.IsWorkDay).Select(item => item.ExceptionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(),
             AssignmentMode = assignment?.Mode ?? "auto",
             ManualAssignerUserId = assignment?.ManualAssignerUserId,
             ManualAssignerName = manualAssignerName,
@@ -139,11 +149,12 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             tenant.SlaMode = mode;
         }
 
-        if (request.WorkingHours is not null || request.WorkingDays is not null || request.Holidays is not null)
+        if (request.Calendar is not null || request.WorkingHours is not null || request.WorkingDays is not null || request.Holidays is not null)
             await ApplyWorkingScheduleAsync(
                 request.WorkingHours ?? DefaultWorkingHours,
                 request.WorkingDays ?? ["Пн", "Вт", "Ср", "Чт", "Пт"],
                 request.Holidays ?? [],
+                request.Calendar,
                 ct);
 
         if (request.AssignmentMode is string assignmentMode)
@@ -792,10 +803,33 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             });
     }
 
+    private static string FormatMinute(int minute) => $"{minute / 60:00}:{minute % 60:00}";
+
+    private static SlaWorkingInterval[] ParsePeriods(WorkPeriodDto[] periods)
+    {
+        static int Minute(string value)
+        {
+            if (!TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+                throw new ArgumentException("Укажите начало и конец каждого интервала в формате ЧЧ:ММ.");
+            return time.Hour * 60 + time.Minute;
+        }
+        var result = periods.Select(p => new SlaWorkingInterval(Minute(p.Start), Minute(p.End)))
+            .OrderBy(p => p.StartMinute).ToArray();
+        var last = 0;
+        foreach (var period in result)
+        {
+            if (period.StartMinute >= period.EndMinute || period.StartMinute < last)
+                throw new ArgumentException("Интервалы в пределах дня должны иметь положительную длину и не пересекаться.");
+            last = period.EndMinute;
+        }
+        return result;
+    }
+
     private async Task ApplyWorkingScheduleAsync(
         string workingHoursText,
         IReadOnlyList<string> workingDays,
         IReadOnlyList<string> holidays,
+        WorkCalendarDto? calendar,
         CancellationToken ct)
     {
         var pieces = workingHoursText.Split('-', StringSplitOptions.TrimEntries);
@@ -844,18 +878,33 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         {
             schedule.Version = checked(schedule.Version + 1);
         }
+        if (calendar != null)
+        {
+            if (string.IsNullOrWhiteSpace(calendar.TimeZone) || !TimeZoneInfo.TryFindSystemTimeZoneById(calendar.TimeZone, out _))
+                throw new ArgumentException("Укажите корректный часовой пояс.");
+            if (calendar.Week is null || calendar.Exceptions is null || calendar.Week.Keys.Any(day => !DayNames.Contains(day))
+                || !calendar.Week.Values.Any(intervals => intervals.Length > 0))
+                throw new ArgumentException("Укажите рабочие интервалы хотя бы для одного дня недели.");
+            if (calendar.Exceptions.Select(e => e.Date).Distinct().Count() != calendar.Exceptions.Length)
+                throw new ArgumentException("Дата исключения указана дважды.");
+            schedule.TimeZoneId = calendar.TimeZone;
+            parsedHolidays = calendar.Exceptions.Select(e => e.Date).ToHashSet();
+        }
         schedule.IsActive = true;
         var existingHours = await db.WorkingHours
             .Where(item => item.WorkingScheduleId == schedule.Id)
             .ToArrayAsync(ct);
         db.WorkingHours.RemoveRange(existingHours);
-        db.WorkingHours.AddRange(dayNumbers.Select(day => new WorkingHour
-        {
-            WorkingScheduleId = schedule.Id,
-            DayOfWeek = day,
-            StartTime = start,
-            EndTime = end
-        }));
+        var week = calendar?.Week ?? dayNumbers.ToDictionary(day => DayNames[day],
+            _ => new[] { new WorkPeriodDto(pieces[0], pieces[1]) });
+        foreach (var (day, periods) in week)
+        foreach (var period in ParsePeriods(periods))
+            db.WorkingHours.Add(new WorkingHour
+            {
+                WorkingScheduleId = schedule.Id, DayOfWeek = Array.IndexOf(DayNames, day),
+                StartTime = TimeOnly.MinValue.AddMinutes(period.StartMinute),
+                EndTime = TimeOnly.MinValue.AddMinutes(period.EndMinute)
+            });
 
         var ownedHolidays = await db.CalendarExceptions
             .Where(item => item.TenantId == tenantId && item.Description == HolidayDescription)
@@ -866,25 +915,16 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             var existing = await db.CalendarExceptions.FirstOrDefaultAsync(
                 item => item.TenantId == tenantId && item.ExceptionDate == date,
                 ct);
+            if (existing is not null && existing.Description != HolidayDescription)
+                throw new ArgumentException($"Дата {date:yyyy-MM-dd} уже используется другим календарём.");
             if (existing is null)
             {
-                db.CalendarExceptions.Add(new CalendarException
-                {
-                    TenantId = tenantId,
-                    ExceptionDate = date,
-                    IsWorkDay = false,
-                    Description = HolidayDescription
-                });
+                existing = new CalendarException { TenantId = tenantId, ExceptionDate = date, Description = HolidayDescription };
+                db.CalendarExceptions.Add(existing);
             }
-            else if (existing.Description == HolidayDescription)
-            {
-                existing.IsWorkDay = false;
-            }
-            else if (existing.IsWorkDay)
-            {
-                throw new InvalidOperationException(
-                    $"Дата {date:yyyy-MM-dd} уже настроена как рабочее исключение и не может быть добавлена как праздник.");
-            }
+            var periods = ParsePeriods(calendar?.Exceptions.Single(e => e.Date == date).Periods ?? []);
+            existing.IsWorkDay = periods.Length > 0;
+            existing.WorkingHoursJson = existing.IsWorkDay ? JsonSerializer.Serialize(periods, JsonSerializerOptions.Web) : null;
         }
     }
 
