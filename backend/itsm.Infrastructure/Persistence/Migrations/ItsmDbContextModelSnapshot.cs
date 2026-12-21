@@ -2447,6 +2447,12 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("reason");
 
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
                     b.Property<int>("TicketId")
                         .HasColumnType("integer")
                         .HasColumnName("ticket_id");
@@ -2478,6 +2484,11 @@ namespace itsm.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TicketId", "AcceptedAt")
                         .HasDatabaseName("ix_ticket_escalations_ticket_id_accepted_at");
+
+                    b.HasIndex("TicketId", "State")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ticket_escalations_ticket_id_state")
+                        .HasFilter("state = 'Pending'");
 
                     b.ToTable("ticket_escalations", "public");
                 });
@@ -3762,7 +3773,7 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_ticket_escalations_users_initiator_user_id");
 
                     b.HasOne("itsm.Domain.Entities.Ticket", "Ticket")
-                        .WithMany()
+                        .WithMany("Escalations")
                         .HasForeignKey("TicketId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
@@ -3963,6 +3974,8 @@ namespace itsm.Infrastructure.Persistence.Migrations
                     b.Navigation("AssetMappings");
 
                     b.Navigation("AuditLogs");
+
+                    b.Navigation("Escalations");
 
                     b.Navigation("IncludedInReleases");
 
