@@ -58,6 +58,21 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
     public DbSet<PasswordPolicy> PasswordPolicies => Set<PasswordPolicy>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    public async Task<bool> RequiresPasswordChangeAsync(int userId, CancellationToken ct)
+    {
+        var state = await Users.IgnoreQueryFilters().Where(user => user.Id == userId)
+            .Select(user => new
+            {
+                user.MustChangePassword,
+                PasswordChangedAt = user.PasswordChangedAt ?? user.CreatedAt,
+                ExpirationDays = PasswordPolicies.Where(policy => policy.Id == user.TenantId)
+                    .Select(policy => policy.ExpirationDays).FirstOrDefault()
+            }).SingleOrDefaultAsync(ct);
+
+        return state is not null && (state.MustChangePassword
+            || (state.ExpirationDays is int days && state.PasswordChangedAt <= DateTimeOffset.UtcNow.AddDays(-days)));
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -629,7 +644,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.Property(x => x.RequireUppercase).HasDefaultValue(false);
             entity.Property(x => x.RequireLowercase).HasDefaultValue(true);
             entity.Property(x => x.RequireSpecial).HasDefaultValue(false);
-            entity.Property(x => x.MaxFailedAttempts).HasDefaultValue(5);
+            entity.Property(x => x.MaxFailedAttempts).HasDefaultValue(5).HasSentinel(-1);
             entity.Property(x => x.LockoutMinutes).HasDefaultValue(15);
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
         });

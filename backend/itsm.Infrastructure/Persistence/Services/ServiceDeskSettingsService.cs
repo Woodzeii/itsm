@@ -1005,8 +1005,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     {
         if (request.MinLength < 8)
             throw new ArgumentException("Минимальная длина пароля не может быть меньше 8.");
-        if (request.MaxFailedAttempts < 1)
-            throw new ArgumentException("Число неудачных попыток должно быть положительным.");
+        if (request.MaxFailedAttempts is < 0 or > 100)
+            throw new ArgumentException("Лимит неудачных попыток должен быть от 0 до 100.");
         if (request.LockoutMinutes < 1)
             throw new ArgumentException("Время блокировки должно быть положительным.");
         if (request.ExpirationDays is <= 0)

@@ -3,6 +3,7 @@ import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
+import { PasswordRequirementsService } from '../../core/auth/password-requirements.service';
 import { TwoFactorService } from '../../core/auth/two-factor.service';
 import {
     TwoFactorSetupResponse,
@@ -21,7 +22,7 @@ import {
       </header>
 
       @if (errorMessage) {
-        <div class="error">{{ errorMessage }}</div>
+        <div class="error" role="alert">{{ errorMessage }}</div>
       }
       @if (successMessage) {
         <div class="success">{{ successMessage }}</div>
@@ -170,8 +171,11 @@ import {
         <div class="password-form">
           <input type="password" autocomplete="current-password" placeholder="Текущий пароль" [(ngModel)]="currentPassword" />
           <input type="password" autocomplete="new-password" placeholder="Новый пароль" [(ngModel)]="newPassword" />
+          @if (passwordRequirements) { <small>{{ passwordRequirements }}</small> }
           <input type="password" autocomplete="new-password" placeholder="Повторите новый пароль" [(ngModel)]="confirmPassword" />
-          <button class="primary" (click)="changePassword()" [disabled]="busy || !currentPassword || newPassword.length < 8 || newPassword !== confirmPassword">
+          @if (passwordError) { <div class="error" role="alert">{{ passwordError }}</div> }
+          @if (passwordSuccess) { <div class="success" role="status">{{ passwordSuccess }}</div> }
+          <button class="primary" (click)="changePassword()" [disabled]="busy || !currentPassword || !newPassword || newPassword !== confirmPassword">
             {{ busy ? 'Сохранение...' : 'Сменить пароль' }}
           </button>
         </div>
@@ -285,6 +289,7 @@ import {
     ],
 })
 export class SecurityComponent implements OnInit {
+    private readonly requirements = inject(PasswordRequirementsService);
     private readonly api = inject(TwoFactorService);
     protected readonly auth = inject(AuthService);
     private readonly router = inject(Router);
@@ -301,6 +306,9 @@ export class SecurityComponent implements OnInit {
     currentPassword = '';
     newPassword = '';
     confirmPassword = '';
+    passwordRequirements = '';
+    passwordError = '';
+    passwordSuccess = '';
 
     busy = false;
     errorMessage = '';
@@ -308,6 +316,14 @@ export class SecurityComponent implements OnInit {
 
     ngOnInit(): void {
         this.loadStatus();
+        this.loadPasswordRequirements();
+    }
+
+    private loadPasswordRequirements(): void {
+        this.requirements.describe().subscribe(description => {
+            this.passwordRequirements = description;
+            this.cdr.markForCheck();
+        });
     }
 
     private clearMessages(): void {
@@ -412,7 +428,7 @@ export class SecurityComponent implements OnInit {
     }
 
     disableTwoFactor(): void {
-        if (!this.disablePassword) return;
+        if (this.busy || !this.disablePassword) return;
         this.clearMessages();
         this.busy = true;
         this.api.disable({ password: this.disablePassword }).subscribe({
@@ -424,10 +440,9 @@ export class SecurityComponent implements OnInit {
                 this.loadStatus();
             },
             error: err => {
-                this.errorMessage = err.status === 401
-                    ? 'Неверный пароль'
-                    : `Ошибка: ${err.status} ${err.error?.message ?? ''}`;
+                this.errorMessage = err.error?.message || 'Не удалось отключить 2FA.';
                 this.busy = false;
+                if (err.status === 403) this.loadStatus();
                 this.cdr.detectChanges();
             },
         });
@@ -440,15 +455,15 @@ export class SecurityComponent implements OnInit {
     }
 
     changePassword(): void {
-        if (!this.currentPassword || this.newPassword.length < 8 || this.newPassword !== this.confirmPassword) return;
-        this.clearMessages();
+        if (this.busy || !this.currentPassword || !this.newPassword || this.newPassword !== this.confirmPassword) return;
+        this.passwordError = this.passwordSuccess = '';
         this.busy = true;
         this.api.changePassword({
             currentPassword: this.currentPassword,
             newPassword: this.newPassword,
         }).subscribe({
             next: res => {
-                this.successMessage = res.message;
+                this.passwordSuccess = res.message;
                 this.currentPassword = '';
                 this.newPassword = '';
                 this.confirmPassword = '';
@@ -456,8 +471,9 @@ export class SecurityComponent implements OnInit {
                 this.cdr.detectChanges();
             },
             error: err => {
-                this.errorMessage = err.error?.message || 'Не удалось изменить пароль.';
+                this.passwordError = err.error?.message || 'Не удалось изменить пароль.';
                 this.busy = false;
+                this.loadPasswordRequirements();
                 this.cdr.detectChanges();
             },
         });

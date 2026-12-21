@@ -21,6 +21,11 @@ export const jwtInterceptor: HttpInterceptorFn = (request, next) => {
 
     return next(authenticatedRequest).pipe(
         catchError((error: unknown) => {
+            if (error instanceof HttpErrorResponse && error.status === 403
+                && error.error?.code === 'password_change_required' && auth.isAuthenticated()) {
+                auth.requirePasswordChange();
+                if (router.url !== '/change-password') void router.navigateByUrl('/change-password');
+            }
             if (error instanceof HttpErrorResponse && error.status === 401 && !isAuthRequest(request.url)) {
                 // 401 означает, что сессия недействительна даже если токен ещё лежит в storage.
                 auth.logout();

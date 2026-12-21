@@ -11,6 +11,7 @@ import { AdminService } from '../../core/admin/admin.service';
 import { AuditLogEntry, RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { PasswordRequirementsService } from '../../core/auth/password-requirements.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 import { DictionaryDto, DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
@@ -241,7 +242,17 @@ interface SettingsSnapshot {
                     @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок ({{ archivedTicketTypes.length }})</h3><p>Восстановление вернёт тип с прежними нормативами после сохранения.</p>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button>@if (type.id.startsWith('local-type-')) { <button class="remove-type" type="button" (click)="deleteArchivedType(type)">Убрать черновик</button> }</div> }</div> }
                   }
                   @case ('passwords') {
-                    @if (settings.passwordPolicy; as passwordPolicy) { <div class="field-grid"><label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label><label>Срок действия, дней (0 — бессрочно)<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label><label>Неудачных попыток до блокировки<input type="number" min="1" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label><label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label><label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label><label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label></div>
+                    @if (settings.passwordPolicy; as passwordPolicy) {
+                      <div class="field-grid">
+                        <label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label>
+                        <label>Срок действия, дней (0 — бессрочно)<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label>
+                        <label>Неудачных попыток до блокировки (0 — отключено)<input type="number" min="0" max="100" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label>
+                        <label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label>
+                        <label class="check"><input type="checkbox" name="digit" [(ngModel)]="passwordPolicy.requireDigit" /> Требовать цифру</label>
+                        <label class="check"><input type="checkbox" name="lowercase" [(ngModel)]="passwordPolicy.requireLowercase" /> Требовать строчную букву</label>
+                        <label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label>
+                        <label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label>
+                      </div>
                       @if (passwordPolicyError) { <p class="field-note error" role="alert">{{ passwordPolicyError }}</p> }
                     }
                   }
@@ -549,6 +560,7 @@ export class AdminWorkspaceComponent implements OnInit {
     private readonly tenantSettingsApi = inject(HttpWorkspaceApiService);
     private readonly admin = inject(AdminService);
     private readonly auth = inject(AuthService);
+    private readonly passwordRequirements = inject(PasswordRequirementsService);
     private readonly quotaService = inject(TenantUserQuotaService);
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
@@ -1077,8 +1089,8 @@ export class AdminWorkspaceComponent implements OnInit {
                 this.passwordPolicyError = 'Минимальная длина пароля не может быть меньше 8.';
                 return false;
             }
-            if (!Number.isFinite(policy.maxFailedAttempts) || policy.maxFailedAttempts < 1) {
-                this.passwordPolicyError = 'Число неудачных попыток должно быть положительным.';
+            if (!Number.isInteger(policy.maxFailedAttempts) || policy.maxFailedAttempts < 0 || policy.maxFailedAttempts > 100) {
+                this.passwordPolicyError = 'Лимит неудачных попыток должен быть от 0 до 100.';
                 return false;
             }
             if (!Number.isFinite(policy.lockoutMinutes) || policy.lockoutMinutes < 1) {
@@ -1908,15 +1920,18 @@ export class AdminWorkspaceComponent implements OnInit {
 
     resetUserPassword(user: UserSummary): void {
         if (!this.canEditUser(user)) return;
-        const newPassword = prompt(`Введите новый пароль для «${user.fullName}» (не менее 8 символов):`);
-        if (newPassword === null) return;
-        if (newPassword.length < 8) {
-            this.error = 'Новый пароль должен содержать не менее 8 символов.';
-            return;
-        }
 
-        this.error = '';
-        this.notice = '';
+        this.passwordRequirements.describe().subscribe(description => {
+            const newPassword = prompt(`Введите новый пароль для «${user.fullName}».\n${description}`);
+            if (newPassword === null) return;
+
+            this.error = '';
+            this.notice = '';
+            this.saveUserPassword(user, newPassword);
+        });
+    }
+
+    private saveUserPassword(user: UserSummary, newPassword: string): void {
         this.admin.resetPassword(user.id, newPassword).subscribe({
             next: updated => {
                 this.usersList = this.usersList.map(item => item.id === updated.id ? updated : item);

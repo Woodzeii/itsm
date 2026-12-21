@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using itsm.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace itsm.WebApi.Middlewares;
 
@@ -15,7 +14,8 @@ public sealed class ForcedPasswordChangeMiddleware(RequestDelegate next)
         }
 
         var path = context.Request.Path;
-        if (path.Equals("/api/auth/session") || path.Equals("/api/auth/change-password"))
+        if (path.Equals("/api/auth/session") || path.Equals("/api/auth/change-password")
+            || path.Equals("/api/auth/password-requirements"))
         {
             await next(context);
             return;
@@ -30,13 +30,7 @@ public sealed class ForcedPasswordChangeMiddleware(RequestDelegate next)
             return;
         }
 
-        var mustChangePassword = await db.Users
-            .IgnoreQueryFilters()
-            .Where(user => user.Id == userId)
-            .Select(user => user.MustChangePassword)
-            .FirstOrDefaultAsync(context.RequestAborted);
-
-        if (!mustChangePassword)
+        if (!await db.RequiresPasswordChangeAsync(userId, context.RequestAborted))
         {
             await next(context);
             return;
@@ -44,7 +38,7 @@ public sealed class ForcedPasswordChangeMiddleware(RequestDelegate next)
 
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         await context.Response.WriteAsJsonAsync(
-            new { message = "Сначала необходимо сменить временный пароль." },
+            new { code = "password_change_required", message = "Сначала необходимо сменить пароль." },
             context.RequestAborted);
     }
 }

@@ -20,10 +20,7 @@ public class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
             .MaximumLength(255);
 
         RuleFor(x => x.Password)
-            .NotEmpty().WithMessage("Пароль обязателен")
-            .MinimumLength(8).WithMessage("Пароль должен содержать минимум 8 символов")
-            .Matches("[A-Za-z]").WithMessage("Пароль должен содержать хотя бы одну букву")
-            .Matches("[0-9]").WithMessage("Пароль должен содержать хотя бы одну цифру");
+            .NotEmpty().WithMessage("Пароль обязателен");
 
         RuleFor(x => x.FullName).MaximumLength(255);
         RuleFor(x => x.Department).MaximumLength(255);

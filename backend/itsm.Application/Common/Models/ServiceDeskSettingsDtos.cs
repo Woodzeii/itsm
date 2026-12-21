@@ -2,6 +2,9 @@ using System.ComponentModel.DataAnnotations;
 
 namespace itsm.Application.Common.Models;
 
+public sealed record PasswordRequirementsResponse(
+    int MinLength, bool RequireDigit, bool RequireUppercase, bool RequireLowercase, bool RequireSpecial);
+
 public sealed class PasswordPolicyDto
 {
     public int MinLength { get; set; } = 8;
@@ -28,7 +31,7 @@ public sealed class UpdatePasswordPolicyRequest
     [Range(1, 3650, ErrorMessage = "Срок действия пароля должен быть положительным.")]
     public int? ExpirationDays { get; set; }
 
-    [Range(1, 100, ErrorMessage = "Число неудачных попыток должно быть положительным.")]
+    [Range(0, 100, ErrorMessage = "Лимит неудачных попыток должен быть от 0 до 100.")]
     public int MaxFailedAttempts { get; set; } = 5;
 
     [Range(1, 1440, ErrorMessage = "Время блокировки должно быть положительным.")]
