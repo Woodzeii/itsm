@@ -2295,3 +2295,19 @@ html[data-theme='dark'] app-admin-workspace .archived-types {
     background: var(--app-surface);
     color: var(--app-text);
 }
+
+app-admin-workspace .matrix-scroll { overflow: auto; max-height: 65vh; }
+app-admin-workspace .settings-matrix { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+app-admin-workspace .settings-matrix :is(th,td) {
+    padding: 12px; min-width: 135px; text-align: left; vertical-align: top;
+    border: 1px solid var(--app-border); background: var(--app-surface);
+}
+app-admin-workspace .settings-matrix th:first-child { position: sticky; left: 0; z-index: 1; min-width: 175px; }
+app-admin-workspace .settings-matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--app-surface-2); }
+app-admin-workspace .settings-matrix thead th:first-child { z-index: 3; }
+app-admin-workspace .settings-matrix .type-top { display: grid; gap: 8px; margin-bottom: 10px; }
+app-admin-workspace .settings-matrix td.invalid { background: var(--app-error-bg); color: var(--app-error-text); }
+app-admin-workspace .settings-matrix label { margin-bottom: 8px; }
+@media (max-width: 650px) {
+    app-admin-workspace .settings-matrix tbody th:first-child { position: static; }
+}

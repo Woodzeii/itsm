@@ -909,7 +909,7 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
                 criticalityName: name,
                 reactionTimeMinutes: minutesFromText(type.slaByCriticality?.[name]?.reaction ?? type.reactionSla),
                 resolutionTimeMinutes: minutesFromText(type.slaByCriticality?.[name]?.resolution ?? type.resolutionSla),
-                isDisabled: false,
+                isDisabled: type.slaByCriticality?.[name]?.disabled ?? false,
             })),
         })),
     };

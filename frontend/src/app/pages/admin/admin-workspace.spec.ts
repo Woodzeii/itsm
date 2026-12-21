@@ -339,10 +339,16 @@ describe('AdminWorkspaceComponent user list', () => {
         const component = fixture.componentInstance;
         component.openTicketTypeEditor();
 
+        const draft = component.ticketTypeDraft!;
+        const level = component.settings!.criticalities[0]!;
+        component.setTypeSla(draft, level, 'reaction', '300');
+        expect(component.slaError(draft, level)).toContain('раньше');
+        component.setTypeSla(draft, level, 'reaction', '60');
+        expect(component.slaError(draft, level)).toBe('');
         expect(component.ticketTypeDraft?.reactionSla).toBe('1 ч');
         expect(component.ticketTypeDraft?.resolutionSla).toBe('4 ч');
         expect(Object.values(component.ticketTypeDraft?.slaByCriticality ?? {}))
-            .toEqual([{ reaction: '1 ч', resolution: '4 ч' }]);
+            .toEqual([{ reaction: '60', resolution: '240' }]);
     });
 
     it('does not allow built-in form fields to be deleted', async () => {

@@ -94,7 +94,7 @@ export interface TicketType {
     slaEnabled: boolean;
     reactionSla: string;
     resolutionSla: string;
-    slaByCriticality?: Record<string, { reaction: string; resolution: string }>;
+    slaByCriticality?: Record<string, { reaction: string; resolution: string; disabled?: boolean }>;
     slaValues?: { criticalityLevelId: number | null; criticalityName: string; reactionTimeMinutes: number | null; resolutionTimeMinutes: number | null; isDisabled: boolean }[];
     activeTicketCount?: number;
 }

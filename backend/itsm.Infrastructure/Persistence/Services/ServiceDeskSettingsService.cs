@@ -681,6 +681,9 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             {
                 if (slaItem.ReactionTimeMinutes is < 0 || slaItem.ResolutionTimeMinutes is < 0)
                     throw new ArgumentException("Длительности SLA не могут быть отрицательными.");
+                if (item.IsSlaEnabled && !slaItem.IsDisabled &&
+                    (slaItem.ReactionTimeMinutes is null || slaItem.ResolutionTimeMinutes is null))
+                    throw new ArgumentException($"Заполните оба срока SLA для «{item.Name}».");
                 var criticalityId = await ResolveCriticalityIdAsync(slaItem, ct);
                 await UpsertSlaValueAsync(
                     type.Id,
@@ -741,6 +744,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         value.UpdatedAt = DateTimeOffset.UtcNow;
         if (!isDisabled)
         {
+            if (value.ReactionTimeMinutes > value.ResolutionTimeMinutes)
+                throw new ArgumentException("Срок решения не может быть меньше срока реакции.");
             value.ReactionTimeMinutes ??= 60;
             value.ResolutionTimeMinutes ??= 240;
             if (value.ReactionTimeMinutes is <= 0 || value.ResolutionTimeMinutes is <= 0)

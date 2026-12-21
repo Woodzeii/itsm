@@ -109,7 +109,32 @@ interface SettingsSnapshot {
                   @case ('ticket-types') {
                     <p class="field-note sla-guidance">Укажите время в минутах отдельно для каждого типа заявки и уровня критичности. Например: 60 — 1 час на реакцию, 240 — 4 часа на решение.</p>
                     <div class="type-toolbar"><button class="quiet" type="button" (click)="openTicketTypeEditor()">+ Добавить тип заявки</button></div>
-                    <div class="type-list">@for (type of ticketTypes; track type.id) { <article class="type-row"><div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div><div class="sla-grid">@for (level of settings.criticalities; track level) { <div class="sla-level"><strong>{{ level }}</strong><label>Реакция, мин<input [name]="'reaction-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.reaction || type.reactionSla" (ngModelChange)="setTypeSla(type,level,'reaction',$event)" /></label><label>Решение, мин<input [name]="'resolution-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.resolution || type.resolutionSla" (ngModelChange)="setTypeSla(type,level,'resolution',$event)" /></label></div> }</div></article> }</div>
+                    <div class="matrix-scroll">
+                      <table class="settings-matrix">
+                        <thead><tr><th>Тип заявки</th>@for (level of settings.criticalities; track level) { <th>{{level}}</th> }</tr></thead>
+                        <tbody>@for (type of ticketTypes; track type.id) {
+                          <tr><th><div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div>
+                            <select aria-label="Копировать нормативы из типа" #source (change)="copySla(type,source.value); source.value=''">
+                              <option value="">Копировать из…</option>
+                              @for (other of ticketTypes; track other.id) { @if (type !== other) { <option [value]="other.id">{{other.name}}</option> } }
+                            </select>
+                          </th>
+                          @for (level of settings.criticalities; track level; let first = $first) {
+                            <td [class.invalid]="slaError(type,level)">
+                              @if (type.slaByCriticality?.[level]; as cell) {
+                                <label class="check"><input type="checkbox" [(ngModel)]="cell.disabled" [disabled]="!type.slaEnabled">Без SLA</label>
+                                @if (type.slaEnabled && !cell.disabled) {
+                                  <label>Реакция, мин<input inputmode="numeric" [(ngModel)]="cell.reaction"></label>
+                                  <label>Решение, мин<input inputmode="numeric" [(ngModel)]="cell.resolution"></label>
+                                  @if (slaError(type,level); as message) { <small role="alert">{{message}}</small> }
+                                }
+                                @if (first && type.slaEnabled) { <button class="quiet" type="button" (click)="fillSla(type,level)">На все уровни</button> }
+                              }
+                            </td>
+                          }</tr>
+                        }</tbody>
+                      </table>
+                    </div>
                     @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок</h3>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button><button class="remove-type" type="button" (click)="deleteArchivedType(type)">Удалить</button></div> }</div> }
                   }
                   @case ('passwords') {
@@ -869,6 +894,11 @@ export class AdminWorkspaceComponent implements OnInit {
     private validateSettings(): boolean {
         if (!this.settings) return false;
         this.passwordPolicyError = '';
+        if (this.page === 'ticket-types' && this.ticketTypes.some(type =>
+            this.settings!.criticalities.some(level => this.slaError(type, level)))) {
+            this.error = 'Исправьте выделенные сроки SLA.';
+            return false;
+        }
         const policy = this.settings.passwordPolicy;
         if (this.page === 'passwords' && policy) {
             if (!Number.isFinite(policy.minLength) || policy.minLength < 8) {
@@ -1090,7 +1120,7 @@ export class AdminWorkspaceComponent implements OnInit {
                 reactionSla: '1 ч',
                 resolutionSla: '4 ч',
                 slaByCriticality: Object.fromEntries(
-                    (this.settings?.criticalities ?? []).map(level => [level, { reaction: '1 ч', resolution: '4 ч' }]),
+                    (this.settings?.criticalities ?? []).map(level => [level, { reaction: '60', resolution: '240' }]),
                 ),
             };
         this.ticketTypeEditorOpen = true;
@@ -1179,6 +1209,25 @@ export class AdminWorkspaceComponent implements OnInit {
         this.remapTicketTypeSla();
         this.syncFormTicketTypes();
         this.error = '';
+    }
+
+    slaError(type: TicketType, level: string): string {
+        const cell = type.slaByCriticality?.[level];
+        if (!type.slaEnabled || cell?.disabled) return '';
+        if (!cell || ![cell.reaction, cell.resolution].every(v => /^\d+$/.test(v) && +v > 0 && +v <= 2147483647))
+            return 'Укажите целые положительные минуты';
+        return +cell.reaction > +cell.resolution ? 'Решение раньше реакции' : '';
+    }
+
+    copySla(target: TicketType, id: string): void {
+        const source = this.ticketTypes.find(t => t.id === id);
+        if (source) target.slaByCriticality = structuredClone(source.slaByCriticality);
+    }
+
+    fillSla(type: TicketType, level: string): void {
+        const cell = type.slaByCriticality?.[level];
+        if (cell && this.settings && !this.slaError(type, level))
+            type.slaByCriticality = Object.fromEntries(this.settings.criticalities.map(key => [key, { ...cell }]));
     }
 
     setTypeSla(type: TicketType, level: string, metric: 'reaction' | 'resolution', value: string): void {
@@ -1499,12 +1548,15 @@ export class AdminWorkspaceComponent implements OnInit {
         const levels = this.settings.criticalityLevels ?? [];
         const nameById = new Map(levels.map(level => [String(level.id), level.name]));
         for (const type of this.ticketTypes) {
-            if (!type.slaValues?.length) continue;
-            const cells: Record<string, { reaction: string; resolution: string }> = {};
-            for (const value of type.slaValues) {
+            const cells: NonNullable<TicketType['slaByCriticality']> = {};
+            for (const level of this.settings.criticalities) {
+                cells[level] = type.slaByCriticality?.[level] ?? { reaction: '', resolution: '' };
+            }
+            for (const value of type.slaValues ?? []) {
                 const name = value.criticalityName || nameById.get(String(value.criticalityLevelId)) || '';
                 if (!name) continue;
                 cells[name] = {
+                    disabled: value.isDisabled,
                     reaction: value.reactionTimeMinutes == null ? '' : String(value.reactionTimeMinutes),
                     resolution: value.resolutionTimeMinutes == null ? '' : String(value.resolutionTimeMinutes),
                 };
