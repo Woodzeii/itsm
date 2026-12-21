@@ -200,7 +200,7 @@ public sealed class TicketTypeSettingsItem
     public IReadOnlyList<TicketTypeSlaValueItem>? SlaValues { get; set; }
 }
 
-public sealed record WorkflowStatus(int? Id, string Name, bool PausesSla, bool Immutable = false);
+public sealed record WorkflowStatus(int? Id, string Name, bool PausesSla, bool Immutable = false, int TicketCount = 0);
 
 public sealed class ServiceDeskSettingsDto
 {

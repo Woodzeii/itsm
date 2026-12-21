@@ -309,6 +309,23 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(component.ticketTypeEditorOpen).toBe(false);
     });
 
+    it('checks reachability while editing the process diagram', () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings', page: 'statuses' } } },
+        });
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        component.settings!.statuses = ['Открыта', 'В работе', 'Закрыта'].map(name =>
+            ({ name, pausesSla: false, immutable: true }));
+        component.settings!.statusTransitions = { 'Открыта': ['В работе'], 'В работе': [], 'Закрыта': [] };
+        expect(component.workflowError).toContain('закрыть');
+        component.changeEdge('В работе', 'Закрыта');
+        expect(component.workflowError).toBe('');
+        component.changeEdge('Открыта', 'В работе');
+        expect(component.workflowError).not.toBe('');
+    });
+
     it('saves only portal SLA visibility and clears the dirty flag', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
             useValue: { snapshot: { data: { section: 'settings', page: 'portal-sla' } } },

@@ -69,6 +69,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
         var statuses = await db.TicketStatuses.AsNoTracking().Where(status => status.Code != "escalated")
             .OrderBy(status => status.SortOrder).ThenBy(status => status.Id).ToArrayAsync(ct);
+        var counts = await db.Tickets.GroupBy(t => t.StatusId)
+            .Select(g => new { Id = g.Key, Count = g.Count() }).ToDictionaryAsync(t => t.Id, t => t.Count, ct);
         var transitions = await db.TicketStatusTransitions.AsNoTracking()
             .Where(edge => edge.FromStatus.TenantId == tenant.Id && edge.ToStatus.TenantId == tenant.Id
                 && edge.FromStatus.Code != "escalated" && edge.ToStatus.Code != "escalated")
@@ -76,7 +78,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
         return new ServiceDeskSettingsDto
         {
-            Statuses = statuses.Select(status => new WorkflowStatus(status.Id, status.Name, status.IsSlaPausing, IsSystemStatus(status))).ToArray(),
+            Statuses = statuses.Select(status => new WorkflowStatus(status.Id, status.Name, status.IsSlaPausing, IsSystemStatus(status), counts.GetValueOrDefault(status.Id))).ToArray(),
             StatusTransitions = statuses.ToDictionary(status => status.Name,
                 status => transitions.Where(edge => edge.FromStatusId == status.Id).Select(edge => edge.Name).ToArray()),
             ReportAccessRoles = tenant.ReportAccessRoles,

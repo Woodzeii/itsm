@@ -2325,3 +2325,16 @@ app-admin-workspace .calendar-month {
 app-admin-workspace .calendar-month button { min-width: 0; padding: 6px 0; }
 app-admin-workspace .calendar-month .exception { background: var(--app-selected); color: var(--app-primary); }
 app-admin-workspace .calendar-month small { display: block; overflow-wrap: anywhere; }
+
+app-admin-workspace .workflow-map {
+    display: grid; grid-template-columns: 1fr minmax(80px, 22%) 1fr;
+    align-items: center; gap: 12px; text-align: center; overflow-wrap: anywhere;
+}
+app-admin-workspace .workflow-map button {
+    display: block; width: 100%; padding: 10px; margin: 6px 0; border-radius: 8px;
+    background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border);
+}
+app-admin-workspace .workflow-map button[aria-pressed=true] {
+    background: var(--app-selected); border-color: var(--app-primary); font-weight: bold;
+}
+app-admin-workspace .workflow-map small { display: block; color: var(--app-muted-strong); }

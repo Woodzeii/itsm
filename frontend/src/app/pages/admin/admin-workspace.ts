@@ -144,7 +144,30 @@ interface SettingsSnapshot {
                     <div class="inline add-row"><input name="newCriticality" [(ngModel)]="newCriticality" placeholder="Новый уровень критичности" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)" /><button class="quiet" type="button" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5) || !newCriticality.trim()" (click)="addCriticality()">Добавить уровень</button>@if (settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)) { <small class="field-note">Достигнут лимит {{ settings.maxCriticalityLevels ?? 5 }} уровней</small> }</div>
                   }
                   @case ('statuses') {
-                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [ngModel]="status.name" (change)="renameStatus(index, $event)" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" (click)="removeStatus(index)">×</button> }</div> }</div>
+                    <h3>Схема переходов</h3>
+                    <p>Выберите исходный статус слева. Справа нажмите статус, чтобы добавить или убрать переход.</p>
+                    <div class="workflow-map">
+                      <div>@for (status of settings.statuses; track status; let i = $index) {
+                        <button type="button" [attr.aria-pressed]="sourceIndex === i" (click)="sourceIndex = i">
+                          {{status.name}} · {{status.ticketCount ?? 0}}
+                          @if (status.pausesSla) { <small>Пауза SLA</small> }
+                        </button>
+                      }</div>
+                      @if (settings.statuses[sourceIndex]; as source) {
+                        <strong>{{ source.name }} →</strong>
+                        <div>@for (target of settings.statuses; track target) {
+                          @if (target !== source && target.name !== 'Открыта' && source.name !== 'Закрыта') {
+                            <button type="button" [attr.aria-pressed]="settings.statusTransitions[source.name]?.includes(target.name) ?? false"
+                              (click)="changeEdge(source.name,target.name)">
+                              {{ settings.statusTransitions[source.name]?.includes(target.name) ? '→' : '+' }} {{target.name}}
+                            </button>
+                          }
+                        }</div>
+                      }
+                    </div>
+                    @if (workflowError) { <p class="feedback error" role="alert">{{workflowError}}</p> }
+                    <h3>Свойства статусов</h3>
+                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [ngModel]="status.name" (change)="renameStatus(index, $event)" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" [disabled]="!!status.ticketCount" (click)="removeStatus(index)">×</button> }</div> }</div>
                     <div class="inline add-row"><input name="newStatus" [(ngModel)]="newStatus" placeholder="Дополнительный статус" /><button class="quiet" type="button" [disabled]="!newStatus.trim()" (click)="addStatus()">Добавить статус</button></div>
                     <div class="transition-matrix"><h3>Допустимые переходы</h3>@for (source of settings.statuses; track source.name) { <div class="transition-row"><strong>{{ source.name }}</strong><div>@for (target of settings.statuses; track target.name) { <label class="check"><input type="checkbox" [name]="'transition-' + source.name + '-' + target.name" [checked]="settings.statusTransitions[source.name]?.includes(target.name)" [disabled]="source.name === target.name || source.name === 'Закрыта' || target.name === 'Открыта'" (change)="toggleStatusTransition(source.name,target.name,$event)" /> {{ target.name }}</label> }</div></div> }</div>
                   }
@@ -613,7 +636,7 @@ export class AdminWorkspaceComponent implements OnInit {
     get assignableRoles(): RoleSummary[] { return this.availableRoles.filter(role => ['admin', 'manager', 'agent', 'portal_user'].includes(role.code)); }
     get canManageAdminCreationSetting(): boolean { return this.settings?.canManageAdminCreation ?? this.auth.isTenantOwner(); }
     get saveDisabled(): boolean {
-        return !this.hasUnsavedSettings || this.settingsSaving || this.savingTenantPolicy
+        return !!this.workflowError || !this.hasUnsavedSettings || this.settingsSaving || this.savingTenantPolicy
             || (['admin-rights', 'security', 'reports'].includes(this.page) && !this.canManageAdminCreationSetting)
             || (this.page === 'head' && this.serviceDeskHeadUserId == null);
     }
@@ -903,6 +926,7 @@ export class AdminWorkspaceComponent implements OnInit {
         if (!this.ready || this.settingsSaving || this.savingTenantPolicy) return;
         const snapshot = JSON.parse(this.savedSettingsSnapshot) as SettingsSnapshot;
         Object.assign(this, snapshot);
+        this.sourceIndex = 0;
         this.ticketTypeChangesDirty = false;
         this.newCriticality = this.newStatus = this.newHoliday = '';
         this.error = this.notice = this.passwordPolicyError = '';
@@ -1142,6 +1166,7 @@ export class AdminWorkspaceComponent implements OnInit {
     }
     removeStatus(index: number): void {
       if (!this.settings || this.settings.statuses[index].immutable) return;
+      this.sourceIndex = 0;
       const [removed] = this.settings.statuses.splice(index, 1);
       delete this.settings.statusTransitions[removed.name];
       for (const transitions of Object.values(this.settings.statusTransitions)) {
@@ -1149,11 +1174,36 @@ export class AdminWorkspaceComponent implements OnInit {
         if (transitionIndex >= 0) transitions.splice(transitionIndex, 1);
       }
     }
+    sourceIndex = 0;
+
+    get workflowError(): string {
+        if (!this.settings || this.page !== 'statuses') return '';
+        const { statuses, statusTransitions } = this.settings;
+        const reachable = new Set(['Открыта']);
+        const closable = new Set(['Закрыта']);
+        for (let pass = 0; pass < statuses.length; pass++) {
+            for (const [source, targets] of Object.entries(statusTransitions)) {
+                if (reachable.has(source)) targets.forEach(name => reachable.add(name));
+                if (targets.some(name => closable.has(name))) closable.add(source);
+            }
+        }
+        for (const { name } of statuses) {
+            if (!reachable.has(name)) return 'Нет пути из начального статуса в «' + name + '».';
+            if (!closable.has(name)) return 'Из статуса «' + name + '» нельзя закрыть заявку.';
+        }
+        return '';
+    }
+
+    changeEdge(source: string, target: string, enabled?: boolean): void {
+        if (!this.settings) return;
+        const targets = new Set(this.settings.statusTransitions[source]);
+        if (enabled ?? !targets.has(target)) targets.add(target);
+        else targets.delete(target);
+        this.settings.statusTransitions[source] = [...targets];
+    }
+
     toggleStatusTransition(source: string, target: string, event: Event): void {
-      if (!this.settings) return;
-      const allowed = this.settings.statusTransitions[source] ?? [];
-      const enabled = (event.target as HTMLInputElement).checked;
-      this.settings.statusTransitions[source] = enabled ? [...new Set([...allowed, target])] : allowed.filter(status => status !== target);
+        this.changeEdge(source, target, (event.target as HTMLInputElement).checked);
     }
     openTicketTypeEditor(type?: TicketType): void {
         if (type?.builtIn || type?.repair) return;
