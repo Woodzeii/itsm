@@ -152,7 +152,8 @@ public sealed record TicketResponse(
     DateTimeOffset? SlaResolutionBreachedAt,
     decimal? SlaReactionElapsedMinutes,
     decimal? SlaResolutionElapsedMinutes,
-    bool IsSlaPaused);
+    bool IsSlaPaused,
+    string? EscalationState = null);
 
 /// <summary>A message and its author returned for a ticket.</summary>
 public sealed record TicketMessageResponse(
@@ -242,7 +243,8 @@ public sealed record EscalationHistoryResponse(
     IReadOnlyList<string> Recipients,
     DateTimeOffset CreatedAt,
     string? AcceptedBy,
-    DateTimeOffset? AcceptedAt);
+    DateTimeOffset? AcceptedAt,
+    string? State = null);
 
 /// <summary>Ticket summary returned in an asset's ticket history.</summary>
 public sealed record AssetTicketHistoryItem(
@@ -295,7 +297,8 @@ public sealed record TicketEscalationResponse(
     DateTimeOffset EscalatedAt,
     int? AcceptedByUserId = null,
     DateTimeOffset? AcceptedAt = null,
-    string? Comment = null);
+    string? Comment = null,
+    string? State = null);
 
 /// <summary>Текущий режим назначения исполнителей.</summary>
 public sealed record AssignmentSettingResponse(
@@ -361,7 +364,10 @@ public sealed record PendingEscalationResponse(
     string? InitiatorName,
     DateTimeOffset EscalatedAt,
     int? AcceptedByUserId,
-    DateTimeOffset? AcceptedAt);
+    DateTimeOffset? AcceptedAt,
+    string Reason,
+    bool IsMaximumCriticality,
+    int? ManagerUserId);
 
 public sealed record RejectEscalationRequest(
     [Range(1, int.MaxValue)] int EscalationId,
@@ -370,6 +376,9 @@ public sealed record RejectEscalationRequest(
 /// <summary>Запрос на принятие эскалации.</summary>
 public sealed record AcceptEscalationRequest
 {
+    public int? EscalationId { get; init; }
+    public int? AssigneeId { get; init; }
+
     [StringLength(2000)]
     public string? Comment { get; init; }
 }

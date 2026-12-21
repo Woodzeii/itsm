@@ -368,7 +368,8 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
 
         try
         {
-            return await service.RejectEscalationAsync(id, request, actorId, ct) ? NoContent() : NotFound();
+            var isAdmin = User.IsInRole("admin") || User.IsInRole("tenant_owner");
+            return await service.RejectEscalationAsync(id, request, actorId, ct, isAdmin) ? NoContent() : NotFound();
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -381,8 +382,8 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
     }
 
     [HttpPost("{ticketRef}/escalation/accept")]
-    [Authorize(Roles = "admin,tenant_owner,manager,agent")]
-    [EndpointSummary("Принять эскалацию заявки")]
+    [Authorize(Roles = "admin,tenant_owner,manager")]
+    [EndpointSummary("Принять эскалацию под контроль")]
     [ProducesResponseType(typeof(TicketEscalationResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

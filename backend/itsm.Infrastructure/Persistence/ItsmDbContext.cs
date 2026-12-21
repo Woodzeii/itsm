@@ -287,13 +287,15 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
         modelBuilder.Entity<TicketEscalation>(entity =>
         {
             entity.ToTable("ticket_escalations");
+            entity.Property(x => x.State).HasConversion<string>().IsConcurrencyToken();
+            entity.HasIndex(x => new { x.TicketId, x.State }).IsUnique().HasFilter("state = 'Pending'");
             entity.HasKey(x => x.Id);
             entity.HasIndex(x => x.TicketId);
             entity.HasIndex(x => x.EscalatedAt);
             entity.HasIndex(x => new { x.TicketId, x.AcceptedAt });
             entity.Property(x => x.EscalatedAt).HasDefaultValueSql("now()");
 
-            entity.HasOne(x => x.Ticket).WithMany().HasForeignKey(x => x.TicketId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Ticket).WithMany(ticket => ticket.Escalations).HasForeignKey(x => x.TicketId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.Initiator).WithMany().HasForeignKey(x => x.InitiatorUserId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.AcceptedByUser).WithMany().HasForeignKey(x => x.AcceptedByUserId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.FromCriticalityLevel).WithMany().HasForeignKey(x => x.FromCriticalityLevelId).OnDelete(DeleteBehavior.Restrict);

@@ -43,6 +43,11 @@ describe('AuthService multi-role session', () => {
 
     afterEach(() => localStorage.clear());
 
+    it('identifies the assigned manager using the Id claim emitted by JwtService', () => {
+        localStorage.setItem('itsm_access_token', makeToken({ Id: '8', activeRole: 'manager' }));
+        expect(service.getUserId()).toBe(8);
+    });
+
     it('stores all roles from the 2FA token and asks for a role selection', () => {
         api.verifyTwoFactor.mockReturnValue(of(tokenResponse({
             Login: 'm.multi',

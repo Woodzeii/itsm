@@ -36,9 +36,9 @@ public class EscalationApiTests
     }
 
     [Fact]
-    public async Task Escalate_Ticket_MovesToEscalatedStatusAndNotifiesHead()
+    public async Task Escalate_Ticket_PreservesStatusAndNotifiesHead()
     {
-        var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
+        var (headId, headClient) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -53,7 +53,8 @@ public class EscalationApiTests
         escalation.AcceptedAt.Should().BeNull();
 
         var ticket = await creatorClient.GetFromJsonAsync<TicketResponse>($"/api/tickets/{ticketId}");
-        ticket!.StatusName.Should().Be("Эскалирована");
+        ticket!.StatusName.Should().Be("Открыта");
+        ticket.EscalationState.Should().Be("Pending");
 
         var pending = await headClient.GetFromJsonAsync<List<PendingEscalationResponse>>("/api/escalations");
         pending!.Should().Contain(item => item.TicketId == ticketId);
@@ -62,9 +63,9 @@ public class EscalationApiTests
     [Fact]
     public async Task AgentCanManuallyEscalateTicket()
     {
-        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var (headId, _) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
-        var (agentId, agentClient) = await CreateAgentClientAsync("m.multi");
+        var (agentId, agentClient) = CreateStaffClient("m.multi", "agent");
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
         await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
@@ -90,7 +91,7 @@ public class EscalationApiTests
     public async Task AdministratorCanRejectEscalationAssignedToAnotherUser(string username, string role)
     {
         var admin = CreateClientFor(username, [role]);
-        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var (headId, _) = CreateStaffClient("p.petrov", "manager");
         var creator = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creator);
         await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
@@ -104,9 +105,9 @@ public class EscalationApiTests
     }
 
     [Fact]
-    public async Task Accept_Escalation_ReturnsInProgressTicketAssignedToAccepter()
+    public async Task Accept_Escalation_KeepsWorkflow()
     {
-        var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
+        var (headId, headClient) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -123,8 +124,8 @@ public class EscalationApiTests
         accepted.Comment.Should().Be("РџСЂРёРЅРёРјР°СЋ РІ СЂР°Р±РѕС‚Сѓ");
 
         var ticket = await headClient.GetFromJsonAsync<TicketResponse>($"/api/tickets/{ticketId}");
-        ticket!.StatusName.Should().Be("В работе");
-        ticket.AssigneeId.Should().Be(headId);
+        ticket!.StatusName.Should().Be("Открыта");
+        ticket.EscalationState.Should().Be("Controlled");
 
         var pending = await headClient.GetFromJsonAsync<List<PendingEscalationResponse>>("/api/escalations");
         pending!.Should().NotContain(item => item.TicketId == ticketId);
@@ -133,7 +134,7 @@ public class EscalationApiTests
     [Fact]
     public async Task Accept_EscalationTwice_ReturnsConflict()
     {
-        var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
+        var (headId, headClient) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -150,7 +151,7 @@ public class EscalationApiTests
     [Fact]
     public async Task EscalatingAlreadyEscalatedTicket_IsRejected()
     {
-        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var (headId, _) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -166,7 +167,7 @@ public class EscalationApiTests
     [Fact]
     public async Task EscalatingClosedTicket_ReturnsConflict()
     {
-        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var (headId, _) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -186,9 +187,9 @@ public class EscalationApiTests
     [Fact]
     public async Task Accept_WithoutRights_ReturnsForbidden()
     {
-        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var (headId, _) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
-        var (_, otherAgentClient) = await CreateAgentClientAsync("m.multi");
+        var (_, otherAgentClient) = CreateStaffClient("m.multi", "agent");
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
         await SetConfiguredTicketSupportHeadAsync(ticketId, headId);
@@ -204,7 +205,7 @@ public class EscalationApiTests
     [Fact]
     public async Task Accept_NonEscalatedTicket_ReturnsConflict()
     {
-        var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
+        var (headId, headClient) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -219,7 +220,7 @@ public class EscalationApiTests
     [Fact]
     public async Task PortalUser_CannotReadEscalationQueue()
     {
-        var (headId, _) = await CreateAgentClientAsync("p.petrov");
+        var (headId, _) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
 
@@ -231,7 +232,7 @@ public class EscalationApiTests
     [Fact]
     public async Task EscalationHistoryIsReturnedForTicket()
     {
-        var (headId, headClient) = await CreateAgentClientAsync("p.petrov");
+        var (headId, headClient) = CreateStaffClient("p.petrov", "manager");
         await SetServiceDeskHeadAsync(headId);
         var creatorClient = await CreatePortalClientAsync("m.maria");
         var ticketId = await CreateTicketAsync(creatorClient);
@@ -250,10 +251,10 @@ public class EscalationApiTests
     private async Task<HttpClient> CreatePortalClientAsync(string username) =>
         CreateClientFor(username, ["portal_user"]);
 
-    private async Task<(int UserId, HttpClient Client)> CreateAgentClientAsync(string username)
+    private (int UserId, HttpClient Client) CreateStaffClient(string username, string role)
     {
-        var client = CreateClientFor(username, ["agent"], out var userId);
-        return await Task.FromResult((userId, client));
+        var client = CreateClientFor(username, [role], out var userId);
+        return (userId, client);
     }
 
     private HttpClient CreateClientFor(string username, string[] roles)
@@ -329,7 +330,7 @@ public class EscalationApiTests
             title = $"Р­СЃРєР°Р»Р°С†РёСЏ {Guid.NewGuid():N}",
             description = "Р—Р°СЏРІРєР° РґР»СЏ РїСЂРѕРІРµСЂРєРё СЌСЃРєР°Р»Р°С†РёРё",
             typeId = 1,
-            priority = "РЎСЂРµРґРЅРёР№"
+            priority = "Средний"
         });
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         var ticket = await response.Content.ReadFromJsonAsync<TicketResponse>();

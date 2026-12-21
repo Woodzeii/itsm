@@ -81,9 +81,9 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
 
     private readonly escalations: Escalation[] = [
-        { escalationId: 1, ticketId: 1044, ticketNumber: 'INC-1044', title: 'Медленная работа CRM', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T09:00:00Z', acceptedByUserId: null, acceptedAt: null },
-        { escalationId: 2, ticketId: 1039, ticketNumber: 'INC-1039', title: 'Недоступен файловый сервер', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:30:00Z', acceptedByUserId: null, acceptedAt: null },
-        { escalationId: 3, ticketId: 1031, ticketNumber: 'SR-1031', title: 'Подключение нового офиса', ticketTypeId: 2, ticketTypeName: 'Запрос на обслуживание', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 2, criticalityName: 'Средний', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:00:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 1, ticketId: 1044, ticketNumber: 'INC-1044', title: 'Медленная работа CRM', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 3, statusName: 'В работе', reason: 'OnSlaBreach:resolution', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T09:00:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 2, ticketId: 1039, ticketNumber: 'INC-1039', title: 'Недоступен файловый сервер', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 3, statusName: 'В работе', reason: 'OnSlaBreach:resolution', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:30:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 3, ticketId: 1031, ticketNumber: 'SR-1031', title: 'Подключение нового офиса', ticketTypeId: 2, ticketTypeName: 'Запрос на обслуживание', statusId: 3, statusName: 'В работе', reason: 'OnSlaBreach:resolution', criticalityLevelId: 2, criticalityName: 'Средний', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:00:00Z', acceptedByUserId: null, acceptedAt: null },
     ];
 
     private readonly ticketTypes: TicketType[] = [
@@ -285,21 +285,37 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     rejectEscalation(ticketRef: string, escalationId: number, reason: string): Observable<void> {
         const index = this.escalations.findIndex(item => item.ticketNumber === ticketRef && item.escalationId === escalationId);
         if (index < 0 || !reason.trim()) return this.fail('Проверьте эскалацию и причину отклонения.');
+        if (this.escalations[index].reason !== 'OnManual') return this.fail('Автоматическую эскалацию нельзя отклонить.');
         const ticket = this.findTicket(ticketRef);
         const entry = this.escalationHistory.find(item => item.ticketId === ticketRef);
         if (entry && ticket.priority === entry.newPriority) ticket.priority = entry.previousPriority;
-        ticket.status = ticket.assigneeId ? 'В работе' : 'Открыта';
-        ticket.statusId = ticket.assigneeId ? 3 : 1;
+        ticket.escalationState = 'Rejected';
         this.escalations.splice(index, 1);
         this.recordTicketHistory(ticket, 'Эскалация отклонена. Причина: ' + reason, 'Руководитель');
         return of(undefined);
     }
 
-    acceptEscalation(ticketRef: string): Observable<void> {
+    getEscalationAssignees() {
+        const role = this.systemRoles.find(item => item.code === 'agent');
+        return of(this.users.filter(user => user.isActive && role && user.roleIds.includes(role.id))
+            .map(user => ({ id: user.id, name: user.fullName })));
+    }
+    acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number): Observable<void> {
         const index = this.escalations.findIndex(item =>
             item.ticketNumber === ticketRef || String(item.ticketId) === ticketRef,
         );
         if (index < 0) return this.fail(`Эскалация по заявке «${ticketRef}» не найдена.`);
+        const item = this.escalations[index];
+        if (escalationId != null && item.escalationId !== escalationId) return this.fail('Эскалация изменилась.');
+        const ticket = this.tickets.find(value => value.id === item.ticketNumber);
+        if (ticket) {
+            ticket.escalationState = 'Controlled';
+            const user = this.users.find(value => value.id === assigneeId);
+            if (user) {
+                ticket.assigneeId = user.id;
+                ticket.assignee = user.fullName;
+            }
+        }
         this.escalations.splice(index, 1);
         return of(undefined);
     }
@@ -493,8 +509,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         if (current < 0) return this.fail(`Критичность «${previousPriority}» отсутствует в настроенной шкале.`);
         const nextPriority = this.settings.criticalities[Math.min(current + 1, this.settings.criticalities.length - 1)] ?? previousPriority;
         ticket.priority = nextPriority;
-        ticket.status = 'Эскалирована';
-        ticket.statusId = 6;
+        ticket.escalationState = 'Pending';
         const head = this.settings.manager || 'Руководитель службы поддержки';
         const recipients = current >= this.settings.criticalities.length - 1 ? [head, 'Администратор'] : [head];
         const entry: EscalationHistoryEntry = { ticketId, initiator, createdAt: this.now(), previousPriority, newPriority: nextPriority, recipients };
@@ -508,7 +523,10 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             title: ticket.title,
             ticketTypeId: Number(ticket.typeId) || 1,
             ticketTypeName: ticket.type ?? '',
-            statusId: ticket.statusId ?? 6,
+            statusId: ticket.statusId ?? 1,
+            reason: 'OnManual',
+            managerUserId: policy?.managerUserId,
+            isMaximumCriticality: nextPriority === this.settings.criticalities.at(-1),
             statusName: ticket.status,
             criticalityLevelId: null,
             criticalityName: ticket.priority,

@@ -38,7 +38,10 @@ export class WorkspaceService {
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
     rejectEscalation(ticketRef: string, escalationId: number, reason: string) { return this.api.rejectEscalation(ticketRef, escalationId, reason); }
-    acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }
+    getEscalationAssignees() { return this.api.getEscalationAssignees(); }
+    acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number) {
+        return this.api.acceptEscalation(ticketRef, escalationId, assigneeId);
+    }
     createTicket(request: CreateTicketRequest) { return this.api.createTicket(request); }
     getTicketTypes() { return this.api.getTicketTypes(); }
     saveTicketTypes(types: TicketType[]) { return this.api.saveTicketTypes(types); }

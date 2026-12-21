@@ -67,5 +67,6 @@ public class Ticket : IMultiTenant
     public ICollection<ReleaseTicketMapping> IncludedInReleases { get; set; } = new List<ReleaseTicketMapping>();
     public ICollection<TicketApproval> Approvals { get; set; } = new List<TicketApproval>();
     public ICollection<TicketMessage> Messages { get; set; } = new List<TicketMessage>();
+    public ICollection<TicketEscalation> Escalations { get; set; } = new List<TicketEscalation>();
     public ICollection<TicketAuditLog> AuditLogs { get; set; } = new List<TicketAuditLog>();
 }

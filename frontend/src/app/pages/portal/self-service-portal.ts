@@ -3,7 +3,7 @@ import { ChangeDetectorRef, Component, OnInit, ViewChild, inject } from '@angula
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../core/auth/auth.service';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { PortalSlaVisibility, PortalTicketRequest, Ticket, TicketAttachment, TicketFormDefinition, PortalTicketType } from '../../core/workspace/workspace.models';
+import { escalationLabels, PortalSlaVisibility, PortalTicketRequest, Ticket, TicketAttachment, TicketFormDefinition, PortalTicketType } from '../../core/workspace/workspace.models';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
@@ -48,6 +48,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
           <button class="back" type="button" (click)="view = 'list'">← Мои заявки</button>
           <div class="detail-grid"><article class="detail-main">
             <div class="ticket-header"><div><p>{{ active.type }} · {{ active.createdOn || active.createdAt }}</p><h2>{{ active.title }}</h2></div><span class="status">{{ active.status }}</span></div>
+            @if (active.escalationState) { <p>Эскалация · {{ escalationLabels[active.escalationState] }}</p> }
             <div class="ticket-meta"><span>Критичность <strong>{{ active.priority }}</strong></span><span>Исполнитель <strong>{{ active.assignee || 'Назначается' }}</strong></span></div>
             @if (activeFormDefinition && fieldsForTicket(active).length) { <section class="ticket-form-values"><h3>Поля формы</h3>@for (field of fieldsForTicket(active); track field.id) { <div><small>{{ field.name }}</small><strong>{{ field.value }}</strong></div> }</section> }
             @if (portalSlaVisibility?.showReactionTime) { <p class="sla-line">Время реакции: <strong>{{ active.reactionSla || 'ожидается' }}</strong></p> }
@@ -58,7 +59,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
           </article>
           <aside class="actions-panel"><h3>Действия</h3>
             @if (active.status === 'Проверка') { <p>Исполнитель завершил работу. Проверьте результат.</p><button class="primary full" type="button" [disabled]="isReviewing" (click)="review(true)">{{ isReviewing ? 'Сохранение…' : 'Закрыть заявку' }}</button><button class="outline full" type="button" [disabled]="isReviewing" (click)="review(false)">Вернуть на доработку</button> }
-            @if (active.status !== 'Закрыта' && active.status !== 'Эскалирована') { <button class="outline full" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Отправка…' : 'Повысить критичность и эскалировать' }}</button> }
+            @if (active.status !== 'Закрыта' && active.escalationState !== 'Pending') { <button class="outline full" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Отправка…' : 'Повысить критичность и эскалировать' }}</button> }
             @if (active.status === 'Закрыта') { <p>Заявка закрыта. Повторное открытие не предусмотрено.</p> }
           </aside></div>
         </section>
@@ -104,6 +105,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
     `],
 })
 export class SelfServicePortalComponent implements OnInit {
+    readonly escalationLabels = escalationLabels;
     @ViewChild(DynamicTicketFormComponent) dynamicForm?: DynamicTicketFormComponent;
     private readonly workspace = inject(WorkspaceService);
     private readonly portalApi = inject(HttpWorkspaceApiService);
@@ -359,7 +361,7 @@ export class SelfServicePortalComponent implements OnInit {
     }
 
     escalate(): void {
-        if (!this.active || this.isEscalating || this.active.status === 'Закрыта' || this.active.status === 'Эскалирована') return;
+        if (!this.active || this.isEscalating || this.active.status === 'Закрыта' || this.active.escalationState === 'Pending') return;
         const ticketRef = this.active.ticketNumber || this.active.id;
         this.isEscalating = true;
         this.error = '';
