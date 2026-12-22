@@ -485,6 +485,41 @@ describe('AdminWorkspaceComponent user list', () => {
         expect(fixture.nativeElement.querySelector('button[aria-label="Редактировать пользователя Тестовый Пользователь"]')?.disabled).toBe(true);
     });
 
+    it('edits auto-assignment roles and exclusions and lets the user discard changes', async () => {
+        TestBed.overrideProvider(ActivatedRoute, {
+            useValue: { snapshot: { data: { section: 'settings', page: 'general' } } },
+        });
+        const workspace = TestBed.inject(WorkspaceService);
+        vi.spyOn(workspace, 'getUsers').mockReturnValue(of([{ ...user, fullName: 'Иван Иванов', department: 'IT' }]));
+
+        const fixture = TestBed.createComponent(AdminWorkspaceComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const component = fixture.componentInstance;
+        const page = fixture.nativeElement as HTMLElement;
+        const roles = page.querySelectorAll<HTMLInputElement>('.assignment-roles input');
+        expect(roles[0].checked).toBe(true);
+        roles[1].click();
+        component.excludedUserDraft = user.id;
+        fixture.detectChanges();
+        page.querySelector<HTMLButtonElement>('.assignment-options .inline button')!.click();
+
+        expect(component.hasUnsavedSettings).toBe(true);
+        expect(component.settings?.autoAssignmentExcludedUserIds).toEqual([user.id]);
+        component.saveSettings();
+        expect(saveAdminSettings).toHaveBeenCalledWith(
+            expect.objectContaining({ autoAssignmentRoles: ['agent', 'manager'], autoAssignmentExcludedUserIds: [user.id] }),
+            undefined,
+            'general',
+        );
+
+        component.removeAutoAssignmentExclusion(user.id);
+        component.discardSettings();
+        expect(component.settings?.autoAssignmentExcludedUserIds).toEqual([user.id]);
+        expect(component.hasUnsavedSettings).toBe(false);
+    });
+
     it('shows and saves the admin creation policy on its own page for the tenant owner', async () => {
         TestBed.overrideProvider(ActivatedRoute, {
             useValue: { snapshot: { data: { section: 'settings', page: 'admin-rights' } } },

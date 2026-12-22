@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { forkJoin, map, Observable, of, switchMap, throwError } from 'rxjs';
+import { EMPTY, expand, forkJoin, map, Observable, of, reduce, switchMap, throwError } from 'rxjs';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { WorkspaceApi } from './workspace-api';
 import { AssetLifecycle } from './workspace.models';
@@ -65,6 +65,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     private readonly assigneeIds = new Map<string, number>();
     private readonly assetClassCodes = new Map<string, string>();
     private readonly assigneeNames = new Map<string, string>();
+    private assignableAssignees: BackendTicketLookups['assignees'] = [];
 
     getOverview(periodDays = 7, timeZoneId = 'UTC') {
         return this.http.get<OverviewData>(`${this.baseUrl}/dashboard/overview`, {
@@ -612,7 +613,8 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
                 for (const status of lookups.statuses) {
                     this.statusIds.set(status.name.toLocaleLowerCase(), status.id);
                 }
-                for (const assignee of lookups.assignees ?? []) {
+                this.assignableAssignees = lookups.assignees ?? [];
+                for (const assignee of this.assignableAssignees) {
                     const key = assignee.name.toLocaleLowerCase();
                     this.assigneeIds.set(key, assignee.id);
                     this.assigneeNames.set(key, assignee.name);
@@ -674,9 +676,19 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     blockTenant(tenantId: number, request: BlockTenantRequest) { return this.http.post<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}/block`, request); }
     unblockTenant(tenantId: number) { return this.http.post<TenantRecord>(`${this.baseUrl}/tenants/${tenantId}/unblock`, {}); }
     deleteTenant(tenantId: number) { return this.http.delete<void>(`${this.baseUrl}/tenants/${tenantId}`); }
-    getUsers() {
-        return this.http.get<{ items: UserRecord[] }>(`${this.baseUrl}/users`)
-            .pipe(map(response => response.items));
+    getUsers(allPages = false) {
+        const url = `${this.baseUrl}/users`;
+        if (!allPages) {
+            return this.http.get<{ items: UserRecord[] }>(url).pipe(map(response => response.items));
+        }
+
+        const loadPage = (page: number) => this.http.get<{
+            items: UserRecord[]; total: number; page: number; pageSize: number;
+        }>(url, { params: { page, pageSize: 200 } });
+        return loadPage(1).pipe(
+            expand(result => result.page * result.pageSize < result.total ? loadPage(result.page + 1) : EMPTY),
+            reduce((users, result) => users.concat(result.items), [] as UserRecord[]),
+        );
     }
     getSystemRoles() { return this.http.get<SystemRoleOption[]>(`${this.baseUrl}/users/roles`); }
     createUser(request: CreateUserRequest) { return this.http.post<UserRecord>(`${this.baseUrl}/users`, request); }
@@ -710,8 +722,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     }
 
     knownAssignableAssignees(): { id: number; name: string }[] {
-        return [...this.assigneeIds.entries()]
-            .map(([name, id]) => ({ id, name: this.assigneeNames.get(name) ?? name }))
+        return [...this.assignableAssignees]
             .sort((left, right) => left.name.localeCompare(right.name, 'ru'));
     }
 
@@ -812,6 +823,8 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
         archivedTicketTypes: settings?.archivedTicketTypes?.map(toTicketType),
         assignmentMode: settings?.assignmentMode === 'manual' ? 'manual' : defaults.assignmentMode,
         manualAssignerUserId: settings?.manualAssignerUserId ?? null,
+        autoAssignmentRoles: settings?.autoAssignmentRoles ?? ['agent'],
+        autoAssignmentExcludedUserIds: settings?.autoAssignmentExcludedUserIds ?? [],
         statuses: settings?.statuses ?? defaults.statuses,
         statusTransitions: settings?.statusTransitions ?? defaults.statusTransitions,
         disabledDeskPermissions: settings?.disabledDeskPermissions ?? [],
@@ -886,6 +899,8 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
         slaEnabled: settings.slaEnabled,
         assignmentMode: settings.assignmentMode === 'manual' ? 'manual' : 'auto',
         manualAssignerUserId: settings.assignmentMode === 'manual' ? (settings.manualAssignerUserId ?? null) : null,
+        autoAssignmentRoles: settings.autoAssignmentRoles,
+        autoAssignmentExcludedUserIds: settings.autoAssignmentExcludedUserIds,
         slaMode: settings.slaMode,
         workingHours: settings.workingHours,
         workingDays: [...settings.workingDays],
@@ -924,7 +939,12 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
     };
     if (!section) return payload;
     const sections = {
-        general: { assignmentMode: payload.assignmentMode, manualAssignerUserId: payload.manualAssignerUserId },
+        general: {
+            assignmentMode: payload.assignmentMode,
+            manualAssignerUserId: payload.manualAssignerUserId,
+            autoAssignmentRoles: payload.autoAssignmentRoles,
+            autoAssignmentExcludedUserIds: payload.autoAssignmentExcludedUserIds,
+        },
         schedule: {
             slaEnabled: payload.slaEnabled, slaMode: payload.slaMode,
             ...(settings.calendar ? { calendar: settings.calendar } : {
@@ -1092,6 +1112,8 @@ interface BackendServiceDeskSettings {
     holidays?: string[];
     assignmentMode?: string;
     manualAssignerUserId?: number | null;
+    autoAssignmentRoles?: AdminSettings['autoAssignmentRoles'];
+    autoAssignmentExcludedUserIds?: number[];
     manualAssignerName?: string | null;
     portalSlaFields?: { showReactionTime?: boolean; showResolutionTime?: boolean };
     passwordPolicy?: AdminSettings['passwordPolicy'] & { expirationDays?: number | null };

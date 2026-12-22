@@ -6,7 +6,7 @@ import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-
 import { finalize, map } from 'rxjs';
 import { SettingsPage, settingsGroups, settingsPages } from './settings-sections';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { escalationLabels, AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
+import { escalationLabels, AdminSettings, AutoAssignmentRole, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
 import { AdminService } from '../../core/admin/admin.service';
 import { AuditLogEntry, RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
@@ -34,8 +34,7 @@ interface SettingsSnapshot {
     imports: [CommonModule, DragDropModule, FormsModule, RouterLink],
     template: `
     <section class="page">
-      <header class="heading"><div><p class="eyebrow">Администрирование</p><h1>{{ pageTitle }}</h1></div></header>
-      @if (showAdminNavigation) { <nav class="admin-nav"><a routerLink="/admin/settings" routerLinkActive="active">Настройки</a><a routerLink="/admin/forms" routerLinkActive="active">Конструктор форм</a><a routerLink="/admin/escalation-policies" routerLinkActive="active">Эскалация</a>@if (canViewReports) { <a routerLink="/admin/reports" routerLinkActive="active">Отчёты</a> }<a routerLink="/admin/users" routerLinkActive="active">Пользователи</a><a routerLink="/dictionaries">Справочники</a><a routerLink="/asset-classes">Классы активов</a></nav> }
+      <header class="heading"><div>@if (section !== 'settings') { <p class="eyebrow">Администрирование</p> }<h1>{{ pageTitle }}</h1></div></header>
       @if (error) { <p class="feedback error">{{ error }}</p> }
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
@@ -47,7 +46,10 @@ interface SettingsSnapshot {
               <h3>{{ group.name }}</h3>
               @for (key of group.pages; track key) {
                 <a [routerLink]="key === 'general' ? '/admin/settings' : '/admin/settings/' + key"
-                   [attr.aria-current]="page === key ? 'page' : null">{{ pages[key][0] }}</a>
+                   [attr.aria-current]="page === key ? 'page' : null">
+                  <svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="pages[key][2]"/></svg>
+                  <span>{{ pages[key][0] }}</span>
+                </a>
               }
             } @empty { <p>Разделы не найдены</p> }
           </nav>
@@ -94,6 +96,45 @@ interface SettingsSnapshot {
                       <label>Назначение исполнителя<select name="assignment" [(ngModel)]="settings.assignmentMode"><option value="automatic">Автоматическое: минимальная открытая очередь</option><option value="manual">Ручное</option></select></label>
                       @if (settings.assignmentMode === 'manual') { <label>Ответственный за ручное назначение<select name="manualAssigner" [(ngModel)]="manualAssignerUserId"><option [ngValue]="null">Любой администратор или менеджер</option>@for (user of assignerOptions; track user.id) { <option [ngValue]="user.id">{{ user.fullName }}</option> }</select></label> }
                     </div>
+                    <fieldset class="assignment-options">
+                      <legend>Роли для автораспределения</legend>
+                      <div class="assignment-roles">
+                        @for (role of autoAssignmentRoleOptions; track role.code) {
+                          <label>
+                            <input type="checkbox" [checked]="settings.autoAssignmentRoles?.includes(role.code)"
+                              (change)="setAutoAssignmentRole(role.code, $any($event.target).checked)" />
+                            {{ role.label }}
+                          </label>
+                        }
+                      </div>
+                      @if (!settings.autoAssignmentRoles?.length) {
+                        <p class="field-note" role="status">Выберите хотя бы одну роль.</p>
+                      }
+                    </fieldset>
+                    <fieldset class="assignment-options">
+                      <legend>Исключения из автораспределения</legend>
+                      <p class="field-note">Выбранные сотрудники не получают заявки автоматически. Их можно назначить вручную, если это разрешено их ролью.</p>
+                      <div class="inline">
+                        <select aria-label="Сотрудник для исключения" name="excludedUser" [(ngModel)]="excludedUserDraft">
+                          <option [ngValue]="null">Выберите сотрудника</option>
+                          @for (user of exclusionOptions; track user.id) {
+                            <option [ngValue]="user.id">{{ user.fullName }} ({{ user.username }})</option>
+                          }
+                        </select>
+                        <button class="quiet" type="button" [disabled]="excludedUserDraft === null" (click)="addAutoAssignmentExclusion()">Исключить</button>
+                      </div>
+                      @if (settings.autoAssignmentExcludedUserIds?.length) {
+                        <ul class="assignment-exclusions">
+                          @for (userId of settings.autoAssignmentExcludedUserIds; track userId) {
+                            <li>
+                              <span>{{ exclusionName(userId) }}</span>
+                              <button class="quiet" type="button" [attr.aria-label]="'Убрать из исключений: ' + exclusionName(userId)"
+                                (click)="removeAutoAssignmentExclusion(userId)">Убрать</button>
+                            </li>
+                          }
+                        </ul>
+                      }
+                    </fieldset>
                   }
                   @case ('head') {
                     <div class="field-grid">
@@ -367,7 +408,7 @@ interface SettingsSnapshot {
           @if (usersReadOnly) {
             <p class="field-note">Изменение пользователей ограничено владельцем тенанта.</p>
           } @else {
-            <div class="users-toolbar"><button class="quiet" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
+            <div class="users-toolbar"><button class="primary" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
           }
           @if (usersLoading) {
             <p class="empty" style="padding:16px;">Загрузка пользователей…</p>
@@ -492,6 +533,13 @@ interface SettingsSnapshot {
       .holiday-list span { display:flex; align-items:center; gap:5px; padding:4px 7px; border-radius:4px; background:#fff; color:#576273; font-size:9px; }
       .holiday-list button { width:18px; height:18px; border:0; background:transparent; color:#a34a4a; cursor:pointer; }
       .check { display:flex; align-items:center; gap:6px; min-height:30px; color:#5e6978; font-size:9px; }
+      .assignment-options { margin:16px 0 0; padding:12px; min-width:0; border:1px solid var(--app-border); border-radius:6px; }
+      .assignment-options legend { padding:0 6px; font-size:13px; font-weight:600; }
+      .assignment-roles { display:flex; flex-wrap:wrap; gap:8px 18px; }
+      .assignment-roles label { display:flex; flex-direction:row; align-items:center; gap:6px; color:inherit; font-size:13px; }
+      .assignment-options .inline select { flex:1; min-width:0; }
+      .assignment-exclusions { list-style:none; margin:8px 0 0; padding:0; }
+      .assignment-exclusions li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 0; overflow-wrap:anywhere; }
       .list-editor,.status-list,.type-list,.policy-list,.fields,.report-list { padding:4px 16px 12px; }
       .list-editor { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; padding-top:13px; }
       .inline { display:flex; gap:7px; align-items:center; } .inline input { flex:1; } .align-end { align-self:end; }
@@ -590,6 +638,14 @@ export class AdminWorkspaceComponent implements OnInit {
     passwordPolicyError = '';
     manualAssignerUserId: number | null = null;
     assignerOptions: { id: number; fullName: string }[] = [];
+    readonly autoAssignmentRoleOptions: { code: AutoAssignmentRole; label: string }[] = [
+        { code: 'agent', label: 'Инженеры' },
+        { code: 'manager', label: 'Руководители' },
+        { code: 'admin', label: 'Администраторы' },
+    ];
+    private autoAssignmentUsers: UserRecord[] = [];
+    private autoAssignmentRoleIds = new Set<number>();
+    excludedUserDraft: number | null = null;
     defaultManagerName: string | null = null;
     serviceDeskHeadUserId: number | null = null;
     serviceDeskHeadOptions: UserRecord[] = [];
@@ -699,7 +755,42 @@ export class AdminWorkspaceComponent implements OnInit {
     get saveDisabled(): boolean {
         return this.slaReadOnly || !!this.workflowError || !this.hasUnsavedSettings || this.settingsSaving || this.savingTenantPolicy
             || (['admin-rights', 'security', 'reports'].includes(this.page) && !this.canManageAdminCreationSetting)
-            || (this.page === 'head' && this.serviceDeskHeadUserId == null);
+            || (this.page === 'head' && this.serviceDeskHeadUserId == null)
+            || (this.page === 'general' && !this.settings?.autoAssignmentRoles?.length);
+    }
+
+    get exclusionOptions(): UserRecord[] {
+        const excluded = new Set(this.settings?.autoAssignmentExcludedUserIds);
+        return this.autoAssignmentUsers.filter(user =>
+            user.isActive && !excluded.has(user.id) && user.roleIds.some(roleId => this.autoAssignmentRoleIds.has(roleId)));
+    }
+
+    exclusionName(userId: number): string {
+        const user = this.autoAssignmentUsers.find(item => item.id === userId);
+        return user ? `${user.fullName} (${user.username})` : `Пользователь №${userId}`;
+    }
+
+    setAutoAssignmentRole(role: AutoAssignmentRole, checked: boolean): void {
+        if (!this.settings) return;
+        const roles = new Set(this.settings.autoAssignmentRoles);
+        if (checked) roles.add(role);
+        else roles.delete(role);
+        this.settings.autoAssignmentRoles = [...roles].sort();
+    }
+
+    addAutoAssignmentExclusion(): void {
+        const userId = this.excludedUserDraft;
+        if (!this.settings || userId == null || !this.exclusionOptions.some(user => user.id === userId)) return;
+        this.settings.autoAssignmentExcludedUserIds = [...(this.settings.autoAssignmentExcludedUserIds ?? []), userId]
+            .sort((left, right) => left - right);
+        this.excludedUserDraft = null;
+    }
+
+    removeAutoAssignmentExclusion(userId: number): void {
+        if (this.settings) {
+            this.settings.autoAssignmentExcludedUserIds =
+                this.settings.autoAssignmentExcludedUserIds?.filter(id => id !== userId);
+        }
     }
 
     get hasUnsavedSettings(): boolean {
@@ -710,7 +801,7 @@ export class AdminWorkspaceComponent implements OnInit {
         if (this.auth.isTenantOwner() || this.auth.isTenantAdmin()) return true;
         return this.auth.isAdmin() && this.allowAdminsCreateAdmins;
     }
-    get pageTitle(): string { return { settings: 'Настройки Service Desk', forms: 'Конструктор форм', escalations: 'Процесс эскалации', reports: 'Отчёты', users: 'Управление пользователями' }[this.section]; }
+    get pageTitle(): string { return { settings: 'Настройки', forms: 'Конструктор форм', escalations: 'Процесс эскалации', reports: 'Отчёты', users: 'Управление пользователями' }[this.section]; }
     get repairOutcomeSlices(): { label: string; value: number; color: string; percentage: number }[] {
         const colors: Record<string, string> = {
             'В эксплуатацию': '#22a06b',
@@ -889,8 +980,13 @@ export class AdminWorkspaceComponent implements OnInit {
                     const assignmentRoleIds = new Set(roles
                         .filter(role => ['admin', 'tenant_owner', 'manager'].includes(role.code))
                         .map(role => role.id));
-                    this.workspace.getUsers().subscribe({
+                    this.autoAssignmentRoleIds = new Set(roles
+                        .filter(role => this.autoAssignmentRoleOptions.some(option => option.code === role.code))
+                        .map(role => role.id));
+                    this.workspace.getUsers(this.page === 'general').subscribe({
                         next: users => {
+                            this.autoAssignmentUsers = [...users]
+                                .sort((left, right) => left.fullName.localeCompare(right.fullName, 'ru'));
                             this.assignerOptions = users
                                 .filter(user => user.isActive && user.roleIds.some(roleId => assignmentRoleIds.has(roleId)))
                                 .map(user => ({ id: user.id, fullName: user.fullName }));
@@ -1039,6 +1135,7 @@ export class AdminWorkspaceComponent implements OnInit {
         this.sourceIndex = 0;
         this.ticketTypeChangesDirty = false;
         this.newCriticality = this.newStatus = this.newHoliday = '';
+        this.excludedUserDraft = null;
         this.error = this.notice = this.passwordPolicyError = '';
         this.closeTicketTypeEditor();
     }
@@ -1791,6 +1888,9 @@ export class AdminWorkspaceComponent implements OnInit {
             }));
         return {
             ...settings,
+            autoAssignmentRoles: [...(settings.autoAssignmentRoles ?? ['agent'])].sort(),
+            autoAssignmentExcludedUserIds: [...(settings.autoAssignmentExcludedUserIds ?? [])]
+                .sort((left, right) => left - right),
             criticalities: [...settings.criticalities],
             criticalityLevels: levels,
             maxCriticalityLevels: settings.maxCriticalityLevels ?? 5,

@@ -755,6 +755,19 @@ html[data-theme='dark'] .notice:not(.error):not(.success) {
     color: var(--app-muted) !important;
 }
 
+html[data-theme='dark'] app-workspace-section .accept-button {
+    background: var(--app-success-bg) !important;
+    border-color: var(--app-success-border) !important;
+    color: var(--app-success-text) !important;
+}
+
+html[data-theme='dark'] app-workspace-section .reject-button,
+html[data-theme='dark'] app-workspace-section .rejection .reject-button {
+    background: var(--app-error-bg) !important;
+    border-color: var(--app-error-border) !important;
+    color: var(--app-error-text) !important;
+}
+
 html[data-theme='dark'] .avatar,
 html[data-theme='dark'] .option-icon,
 html[data-theme='dark'] .sidebar-profile {
@@ -1919,17 +1932,43 @@ app-admin-workspace .settings-sidebar {
 }
 
 app-admin-workspace .settings-sidebar h3 {
-    margin: 16px 9px 5px;
-    font-size: 12px;
+    margin: 14px 7px 5px;
+    padding-top: 12px;
+    border-top: 1px solid var(--app-divider);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
     color: var(--app-muted-strong);
 }
 
+app-admin-workspace .settings-sidebar h3:first-of-type {
+    margin-top: 7px;
+    padding-top: 0;
+    border-top: 0;
+}
+
 app-admin-workspace .settings-sidebar a {
-    padding: 10px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 38px;
+    padding: 8px 9px;
     border-radius: 6px;
     color: var(--app-text);
     font-size: 14px;
     text-decoration: none;
+}
+
+app-admin-workspace .settings-sidebar .settings-icon {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 app-admin-workspace .settings-sidebar a:hover { background: var(--app-hover); }
@@ -2009,9 +2048,9 @@ app-admin-workspace .policy-toggle {
     align-items: flex-start;
     gap: 12px;
     padding: 15px;
-    border: 1px solid #e2e7ed;
+    border: 1px solid var(--app-border);
     border-radius: 10px;
-    background: #f7f9fb;
+    background: var(--app-surface-2);
 }
 
 app-admin-workspace .policy-toggle input {
@@ -2024,14 +2063,33 @@ app-admin-workspace .policy-toggle span {
 }
 
 app-admin-workspace .policy-toggle strong {
-    color: #3e4a5a;
+    color: var(--app-text);
     font-size: 11px;
 }
 
 app-admin-workspace .policy-toggle small {
-    color: #778393;
+    color: var(--app-muted);
     font-size: 10px;
     line-height: 1.5;
+}
+
+app-assets-page .heading > .primary,
+app-ticket-queue .heading-actions > .primary,
+app-dictionaries .primary-button,
+app-asset-classes .header-actions > button:not(.basic-classes-button),
+app-admin-workspace .users-toolbar > button.primary,
+app-tenant-management .create-trigger,
+app-self-service-portal .portal-toolbar > button.primary,
+app-overview .primary-button {
+    min-height: 42px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 5px;
+    background: #2563eb;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
 }
 
 @keyframes modalFadeIn {

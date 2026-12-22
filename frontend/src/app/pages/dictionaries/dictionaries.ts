@@ -190,7 +190,8 @@ import { DictionaryDto, DictionaryValueDto } from '../../core/dictionaries/dicti
       button { padding: 8px 13px; border: 1px solid #315fac; border-radius: 7px; background: #3f6fbd; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
       button:hover:not(:disabled) { background: #315fac; }
       button:disabled { border-color: #e2e5e9; background: #e8eaed; color: #a0a5ad; cursor: not-allowed; }
-      .primary-button { white-space: nowrap; }
+      .primary-button { min-height:42px; padding:0 16px; border:0; border-radius:5px; background:#2563eb; color:#fff; font-size:12px; font-weight:650; white-space:nowrap; }
+      .primary-button:hover:not(:disabled) { background:#3b82f6; }
       .secondary { border-color: #d7dce4; background: #fff; color: #4b5563; }
       .secondary:hover:not(:disabled) { background: #f4f6f8; }
       .danger { border-color: #f0caca; background: #fff; color: #b42323; }

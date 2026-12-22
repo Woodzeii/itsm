@@ -37,7 +37,7 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
                 </div>
               }
             </label>
-            <label>Email (логин)
+            <label>Email
               <input name="newUserEmail" type="email" [(ngModel)]="form.email" autocomplete="off" required />
               @if (getFieldErrors('email').length > 0) {
                 <div class="field-errors">
@@ -47,7 +47,7 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
                 </div>
               }
             </label>
-            <label>Username
+            <label>Username (логин)
               <input name="newUserLogin" [(ngModel)]="form.username" autocomplete="off" required />
               @if (getFieldErrors('username').length > 0) {
                 <div class="field-errors">

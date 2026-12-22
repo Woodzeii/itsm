@@ -125,10 +125,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 source.Name,
                 target.Name))
             .ToArrayAsync(ct);
-        var assignees = await db.Users
+        var assignees = await ActiveAssignees()
             .AsNoTracking()
-            .Where(user => user.IsActive
-               && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"))
             .OrderBy(user => user.FullName)
             .ThenBy(user => user.Id)
             .Select(user => new TicketAssigneeLookup(user.Id, user.FullName))
@@ -344,9 +342,10 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             NewValue = ticket.StatusId.ToString(),
             ChangedAt = now
         });
-        if (await IsAutoAssignmentEnabledAsync(ct)
+        var assignment = await LoadAssignmentSettingAsync(ct);
+        if (string.Equals(assignment.Mode, "auto", StringComparison.OrdinalIgnoreCase)
             && ticket.Type.Code != RepairTypeCode
-            && await PickLeastLoadedAgentAsync(type.AssignmentGroupId, null, ct) is { } autoAssignee)
+            && await PickLeastLoadedAssigneeAsync(assignment, type.AssignmentGroupId, null, ct) is { } autoAssignee)
         {
             ticket.AssigneeId = autoAssignee.UserId;
             ticket.AssigneeGroupId = type.AssignmentGroupId;
@@ -433,7 +432,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             };
 
             if (assigneeId is int userId)
-                await ValidateActiveAgentAsync(userId, ct);
+                await ValidateActiveAssigneeAsync(userId, ct);
 
             AddAudit(ticket, actorId, "assigneeId", ticket.AssigneeId?.ToString(), assigneeId?.ToString());
             ticket.AssigneeId = assigneeId;
@@ -771,7 +770,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         if (ticket.Status.Code == ClosedStatusCode)
             throw new InvalidOperationException("В закрытой заявке нельзя изменить исполнителя.");
 
-        await ValidateActiveAgentAsync(request.AssigneeId, ct);
+        await ValidateActiveAssigneeAsync(request.AssigneeId, ct);
         var oldAssigneeId = ticket.AssigneeId;
         ticket.AssigneeId = request.AssigneeId;
         ticket.Assignee = await db.Users.FirstAsync(user => user.Id == request.AssigneeId, ct);
@@ -804,8 +803,9 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new InvalidOperationException("Закрытую заявку нельзя перераспределить.");
 
         var groupId = ticket.Type.AssignmentGroupId;
-        var candidate = await PickLeastLoadedAgentAsync(groupId, null, ct)
-            ?? throw new InvalidOperationException("Нет доступных активных инженеров для назначения.");
+        var assignment = await LoadAssignmentSettingAsync(ct);
+        var candidate = await PickLeastLoadedAssigneeAsync(assignment, groupId, null, ct)
+            ?? throw new InvalidOperationException("Нет доступных исполнителей по настройкам автораспределения.");
 
         var oldAssigneeId = ticket.AssigneeId;
         if (oldAssigneeId == candidate.UserId && ticket.AssigneeGroupId == groupId)
@@ -814,7 +814,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
                 candidate.UserId,
                 candidate.FullName,
                 candidate.OpenTickets,
-                "Наименее загруженный инженер уже назначен на заявку.");
+                "Наименее загруженный исполнитель уже назначен на заявку.");
 
         ticket.AssigneeId = candidate.UserId;
         ticket.Assignee = await db.Users.FirstAsync(user => user.Id == candidate.UserId, ct);
@@ -839,7 +839,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             candidate.UserId,
             candidate.FullName,
             candidate.OpenTickets,
-            "Назначен наименее загруженный инженер.");
+            "Назначен наименее загруженный исполнитель.");
     }
 
     public async Task<AssignmentSettingResponse> GetAssignmentSettingAsync(CancellationToken ct = default)
@@ -901,23 +901,18 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             throw new UnauthorizedAccessException("Ручное назначение разрешено только ответственному руководителю.");
     }
 
-    private async Task<bool> IsAutoAssignmentEnabledAsync(CancellationToken ct)
-    {
-        var mode = await db.AssignmentSettings
-            .Where(item => item.Id == 1)
-            .Select(item => item.Mode)
-            .FirstOrDefaultAsync(ct);
-
-        return string.Equals(mode ?? "auto", "auto", StringComparison.OrdinalIgnoreCase);
-    }
+    private async Task<AssignmentSetting> LoadAssignmentSettingAsync(CancellationToken ct) =>
+        await db.AssignmentSettings.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct)
+        ?? new AssignmentSetting();
 
     private async Task<int> CountActiveAgentsAsync(CancellationToken ct) =>
         await db.Users.CountAsync(user => user.IsActive
             && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"), ct);
 
-    private sealed record AgentCandidate(int UserId, string FullName, int OpenTickets);
+    private sealed record AssigneeCandidate(int UserId, string FullName, int OpenTickets);
 
-    private async Task<AgentCandidate?> PickLeastLoadedAgentAsync(int? groupId, int? excludeUserId, CancellationToken ct)
+    private async Task<AssigneeCandidate?> PickLeastLoadedAssigneeAsync(
+        AssignmentSetting assignment, int? groupId, int? excludeUserId, CancellationToken ct)
     {
         // Группа без участников не должна блокировать назначение — откатываемся на общий пул.
         if (groupId is int knownGroupId
@@ -926,11 +921,6 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             groupId = null;
         }
 
-        return await PickLeastLoadedFromPoolAsync(groupId, excludeUserId, ct);
-    }
-
-    private async Task<AgentCandidate?> PickLeastLoadedFromPoolAsync(int? groupId, int? excludeUserId, CancellationToken ct)
-    {
         var closedStatusId = await db.TicketStatuses
             .Where(status => status.Code == ClosedStatusCode)
             .Select(status => (int?)status.Id)
@@ -939,7 +929,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         return await db.Users
             .AsNoTracking()
             .Where(user => user.IsActive
-                && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent")
+                && user.RoleMappings.Any(mapping => assignment.AutoAssignmentRoles.Contains(mapping.Role.Code))
+                && !assignment.AutoAssignmentExcludedUserIds.Contains(user.Id)
                 && (user.LockedUntil == null || user.LockedUntil <= DateTimeOffset.UtcNow)
                 && (groupId == null || db.AgentGroupMembers.Any(member => member.AgentGroupId == groupId && member.UserId == user.Id && member.AgentGroup.TenantId == db.CurrentTenantId))
                 && (excludeUserId == null || user.Id != excludeUserId))
@@ -957,7 +948,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .OrderBy(agent => agent.OpenTickets)
             .ThenBy(agent => agent.LastAssignedAt ?? DateTimeOffset.MinValue)
             .ThenBy(agent => agent.Id)
-            .Select(agent => new AgentCandidate(agent.Id, agent.FullName, agent.OpenTickets))
+            .Select(agent => new AssigneeCandidate(agent.Id, agent.FullName, agent.OpenTickets))
             .FirstOrDefaultAsync(ct);
     }
 
@@ -1073,10 +1064,14 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
     public async Task ReassignTicketsFromUserAsync(int userId, int actorId, CancellationToken ct = default)
     {
         var tickets = await db.Tickets.Where(ticket => ticket.AssigneeId == userId && ticket.Status.Code != ClosedStatusCode).ToListAsync(ct);
+        if (tickets.Count == 0)
+            return;
+
+        var assignment = await LoadAssignmentSettingAsync(ct);
         foreach (var ticket in tickets)
         {
             var groupId = await db.TicketTypes.Where(type => type.Id == ticket.TypeId).Select(type => type.AssignmentGroupId).FirstOrDefaultAsync(ct);
-            var candidate = await PickLeastLoadedAgentAsync(groupId, userId, ct);
+            var candidate = await PickLeastLoadedAssigneeAsync(assignment, groupId, userId, ct);
             ticket.AssigneeId = candidate?.UserId;
             ticket.AssigneeGroupId = candidate is null ? ticket.AssigneeGroupId : groupId;
             AddAudit(ticket, actorId, "assigneeId", userId.ToString(), candidate?.UserId.ToString());
@@ -1444,9 +1439,8 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         ticket.UpdatedAt = now;
         if (request.AssigneeId is int assigneeId)
         {
-            var assignee = await db.Users.FirstOrDefaultAsync(user => user.Id == assigneeId && user.IsActive
-                && (user.Id == actorId || user.RoleMappings.Any(mapping => mapping.Role.Code == "agent")), ct)
-                ?? throw new InvalidOperationException("Выберите активного инженера или возьмите заявку на себя.");
+            var assignee = await ActiveAssignees(actorId).FirstOrDefaultAsync(user => user.Id == assigneeId, ct)
+                ?? throw new InvalidOperationException("Выберите активного инженера или руководителя техподдержки либо возьмите заявку на себя.");
             AddAudit(ticket, actorId, "assigneeId", ticket.AssigneeId?.ToString(), assignee.Id.ToString());
             ticket.Assignee = assignee;
             ticket.AssigneeId = assignee.Id;
@@ -2213,13 +2207,15 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
             .Include(ticket => ticket.CriticalityLevel)
             .Include(ticket => ticket.Escalations.OrderByDescending(item => item.EscalatedAt).ThenByDescending(item => item.Id).Take(1));
 
-    private async Task ValidateActiveAgentAsync(int userId, CancellationToken ct)
+    private IQueryable<User> ActiveAssignees(int? selfAssignmentUserId = null) =>
+        db.Users.Where(user => user.IsActive
+            && (user.Id == selfAssignmentUserId || user.RoleMappings.Any(mapping =>
+                mapping.Role.Code == "agent" || mapping.Role.Code == "manager")));
+
+    private async Task ValidateActiveAssigneeAsync(int userId, CancellationToken ct)
     {
-        var isActiveAgent = await db.Users
-            .AnyAsync(user => user.Id == userId && user.IsActive
-                && user.RoleMappings.Any(mapping => mapping.Role.Code == "agent"), ct);
-        if (!isActiveAgent)
-            throw new ArgumentException("Исполнитель должен быть активным инженером технической поддержки.");
+        if (!await ActiveAssignees().AnyAsync(user => user.Id == userId, ct))
+            throw new ArgumentException("Исполнителем может быть активный инженер или руководитель технической поддержки.");
     }
 
     private static JsonElement? CloneObject(JsonElement? element)
