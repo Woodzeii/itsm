@@ -426,7 +426,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         var name = request.Name.Trim();
         await EnsureTicketTypeNameUniqueAsync(name, id, ct);
         type.Name = name;
-        type.IsPortalAvailable = request.IsPortalAvailable;
+        type.IsPortalAvailable = type.Code != "repair" && request.IsPortalAvailable;
         if (request.IsSlaEnabled is bool slaEnabled)
             type.IsSlaEnabled = slaEnabled;
         await db.SaveChangesAsync(ct);
@@ -684,7 +684,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
                 type.IsArchived = false;
                 await EnsureTicketTypeNameUniqueAsync(item.Name, type.Id, ct);
                 type.Name = item.Name.Trim();
-                type.IsPortalAvailable = item.IsPortalAvailable;
+                type.IsPortalAvailable = type.Code != "repair" && item.IsPortalAvailable;
                 type.IsSlaEnabled = item.IsSlaEnabled;
             }
             else
@@ -732,7 +732,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     {
         var type = await db.TicketTypes.FirstOrDefaultAsync(item => item.Id == id && !item.IsArchived, ct)
             ?? throw new KeyNotFoundException("Тип заявки не найден.");
-        if (type.IsBuiltIn)
+        if (type.IsBuiltIn || type.Code == "repair")
             throw new InvalidOperationException("Встроенный тип заявки нельзя удалить.");
 
         var closedStatusId = await db.TicketStatuses
@@ -1102,6 +1102,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
     private async Task EnsureTicketTypeCodeUniqueAsync(string code, int? excludedId, CancellationToken ct)
     {
+        if (code == "repair" && excludedId is null)
+            throw new InvalidOperationException("Код типа заявки «repair» зарезервирован.");
         var exists = await db.TicketTypes.AnyAsync(
             type => type.Code == code && (excludedId == null || type.Id != excludedId),
             ct);
