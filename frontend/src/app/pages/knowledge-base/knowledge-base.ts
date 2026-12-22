@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { marked } from 'marked';
-import { Subject, catchError, debounceTime, distinctUntilChanged, forkJoin, map, merge, of, switchMap, takeUntil, tap, timeout } from 'rxjs';
+import { Subject, catchError, debounceTime, distinctUntilChanged, forkJoin, map, of, switchMap, takeUntil, tap, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 
@@ -19,6 +19,22 @@ interface KnowledgeArticle {
     isPublished: boolean | null;
     createdAt: string;
     updatedAt: string;
+}
+
+type SearchableArticle = Pick<KnowledgeArticle, 'title' | 'category' | 'content'>;
+
+export function searchArticles<T extends SearchableArticle>(articles: T[], query: string): T[] {
+    const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е').trim();
+    const phrase = normalize(query);
+    if (!phrase) return articles;
+    const words = phrase.split(/\s+/);
+    return articles.flatMap(article => {
+        const title = normalize(article.title);
+        const text = normalize(article.category + ' ' + article.content);
+        if (!words.every(word => title.includes(word) || text.includes(word))) return [];
+        const score = title.includes(phrase) ? words.length + 1 : words.filter(word => title.includes(word)).length;
+        return [{ article, score }];
+    }).sort((a, b) => b.score - a.score).map(hit => hit.article);
 }
 
 interface KnowledgeImportDraft {
@@ -115,7 +131,7 @@ interface KnowledgeAttachment {
         <aside class="panel navigation">
           <label class="search">
             <span aria-hidden="true">⌕</span>
-            <input [(ngModel)]="query" (ngModelChange)="onSearchChange()" placeholder="Поиск по названию или содержимому" aria-label="Поиск статей" />
+            <input [(ngModel)]="query" (ngModelChange)="onSearchChange()" type="search" placeholder="Поиск по статьям и разделам" aria-label="Поиск статей" />
           </label>
 
           <nav class="categories" aria-label="Категории статей">
@@ -258,7 +274,7 @@ interface KnowledgeAttachment {
       .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; padding: 10px 12px; border: 0; border-bottom: 1px solid #f0f2f5; background: #fff; text-align: left; cursor: pointer; }
       .article-row:hover,.article-row.selected { background: color-mix(in srgb, var(--category-color, #64748b) 5%, white); } .article-row.selected { box-shadow: inset 3px 0 var(--category-color, #3478d4); }
       .article-name { width: 100%; min-width: 0; } .article-name strong,.article-name small { display: block; }
-      .article-name strong { color: #394352; font-size: 11px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .article-name strong { color: #394352; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
       .article-name small { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: color-mix(in srgb, var(--category-color, #64748b) 72%, #64748b); font-size: 9px; }
       .category-label { padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--category-color, #64748b) 12%, white); color: color-mix(in srgb, var(--category-color, #64748b) 80%, #202734); }
       .reader { min-height: 620px; } .reader article { padding: 20px 24px 28px; }
@@ -344,19 +360,17 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         this.loadCategories();
-        merge(
-            this.reload$.pipe(map(() => this.query)),
-            this.search$.pipe(debounceTime(250), distinctUntilChanged())
-        ).pipe(
+        this.search$.pipe(debounceTime(150), distinctUntilChanged(), takeUntil(this.destroy$))
+            .subscribe(() => this.updateResults(true));
+        this.reload$.pipe(
             tap(() => {
                 this.listLoading = true;
                 this.cdr.markForCheck();
             }),
-            switchMap(search => {
-                const params = search.trim() ? new HttpParams().set('search', search.trim()) : undefined;
-                return this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`, { params }).pipe(
+            switchMap(() => {
+                return this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`).pipe(
                     catchError(() => {
-                        this.error = search.trim() ? 'Не удалось выполнить поиск статей' : 'Не удалось загрузить базу знаний';
+                        this.error = 'Не удалось загрузить базу знаний';
                         this.cdr.markForCheck();
                         return of(this.articles);
                     }),
@@ -508,10 +522,20 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
             seen.add(key);
             return true;
         });
-        if (this.editorOpen) return;
+        this.updateResults(false);
+    }
 
-        const visible = this.getFilteredArticles(articles);
-        const selectedId = this.selectedArticleId;
+    private matches: KnowledgeArticle[] = [];
+    filteredArticles: KnowledgeArticle[] = [];
+
+    private updateResults(selectFirst: boolean): void {
+        this.matches = searchArticles(this.articles, this.query);
+        this.filteredArticles = this.matches.filter(a => this.selectedCategory === 'Все' ||
+            (a.category || 'Инструкции по системе') === this.selectedCategory);
+        this.cdr.markForCheck();
+        if (this.editorOpen) return;
+        const visible = this.filteredArticles;
+        const selectedId = selectFirst ? null : this.selectedArticleId;
         const next = selectedId
             ? visible.find(article => article.id === selectedId) ?? visible[0] ?? null
             : visible[0] ?? null;
@@ -529,49 +553,20 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         this.openArticle(next);
     }
 
-    private getFilteredArticles(articles: KnowledgeArticle[]): KnowledgeArticle[] {
-        const term = this.query.trim().toLocaleLowerCase();
-        return articles.filter(article => {
-            const category = article.category || 'Инструкции по системе';
-            const categoryMatch = this.selectedCategory === 'Все' || category === this.selectedCategory;
-            const textMatch = !term || article.title.toLocaleLowerCase().includes(term) || article.content.toLocaleLowerCase().includes(term);
-            return categoryMatch && textMatch;
-        });
-    }
-
     onSearchChange(): void { this.search$.next(this.query); }
 
     selectCategory(category: string): void {
         this.selectedCategory = category;
-        const visible = this.getFilteredArticles(this.articles);
-
-        if (!visible.length) {
-            this.selected = null;
-            this.selectedArticleId = null;
-            this.attachments = [];
-            this.articleLoading = false;
-            this.cdr.markForCheck();
-            return;
-        }
-
-        if (!visible.some(article => article.id === this.selectedArticleId)) {
-            this.openArticle(visible[0]);
-        } else {
-            this.cdr.markForCheck();
-        }
+        this.updateResults(true);
     }
 
     countByCategory(category: string): number {
-        if (category === 'Все') return this.articles.length;
-        return this.articles.filter(article => (article.category || 'Инструкции по системе') === category).length;
+        if (category === 'Все') return this.matches.length;
+        return this.matches.filter(article => (article.category || 'Инструкции по системе') === category).length;
     }
 
     categoryColor(category: string): string {
         return this.categoryOptions.find(item => item.name === category)?.color ?? '#64748b';
-    }
-
-    get filteredArticles(): KnowledgeArticle[] {
-        return this.getFilteredArticles(this.articles);
     }
 
     private openArticle(article: KnowledgeArticle): void {
