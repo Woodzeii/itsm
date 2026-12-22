@@ -44,6 +44,7 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         => Ok(await service.GetPortalTicketTypesAsync(ct));
 
     [HttpGet("repair-assets")]
+    [Authorize(Roles = "admin,tenant_owner,manager,agent")]
     [EndpointSummary("Получить активы пользователя, доступные для заявки на ремонт")]
     [ProducesResponseType(typeof(IReadOnlyList<RepairAssetOptionResponse>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<RepairAssetOptionResponse>>> GetRepairAssets(CancellationToken ct)

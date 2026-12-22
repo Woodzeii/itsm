@@ -14,15 +14,15 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
     imports: [CommonModule, FormsModule, DynamicTicketFormComponent],
     template: `
     <section class="portal">
-      <header class="portal-head"><div><p>ITSM NC · Портал самообслуживания</p><h1>{{ active ? active.id : view === 'create' ? 'Новая заявка' : 'Мои заявки' }}</h1></div><div class="account"><span>{{ loginInitial }}</span>{{ login }}</div></header>
+      <header class="portal-head"><div><p>ITSM NC · Портал самообслуживания</p><h1>{{ view === 'detail' && active ? 'Заявка ' + ticketLabel(active) : view === 'create' ? 'Новая заявка' : 'Мои заявки' }}</h1></div><div class="account"><span>{{ loginInitial }}</span>{{ login }}</div></header>
       @if (error) { <p class="feedback error">{{ error }}</p> }
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
       @if (view === 'list') {
-        <div class="toolbar"><div><h2>Мои заявки</h2><p>Здесь отображаются только ваши обращения</p></div><button class="primary" type="button" (click)="openCreate()">＋ Создать заявку</button></div>
+        <div class="portal-toolbar"><div><h2>Мои заявки</h2><p>Здесь отображаются только ваши обращения</p></div><button class="primary" type="button" (click)="openCreate()">＋ Создать заявку</button></div>
         <section class="ticket-list">
           @for (ticket of tickets; track ticket.id) {
-            <button class="ticket-row" type="button" (click)="openTicket(ticket)"><span class="ticket-id">{{ ticket.ticketNumber || ticket.id }}</span><span class="ticket-summary"><strong>{{ ticket.title }}</strong><small>{{ ticket.type }} · {{ ticket.createdOn || ticket.createdAt }}</small></span><span class="status">{{ ticket.status }}</span><span class="priority">{{ ticket.priority }}</span><span class="open" aria-hidden="true">→</span></button>
+            <button class="ticket-row" type="button" (click)="openTicket(ticket)"><span class="ticket-id">{{ ticketLabel(ticket) }}</span><span class="ticket-summary"><strong>{{ ticket.title }}</strong><small>{{ ticket.type }} · {{ formatPortalDate(ticket.createdAt || ticket.createdOn) }}</small></span><span class="status">{{ ticket.status }}</span><span class="priority">{{ ticket.priority }}</span><span class="open" aria-hidden="true">→</span></button>
           }
           @if (!tickets.length) { <p class="empty">У вас пока нет заявок.</p> }
         </section>
@@ -30,7 +30,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
 
       @if (view === 'create') {
         <section class="form-page">
-          <button class="back" type="button" (click)="view = 'list'">← Мои заявки</button>
+          <button class="back" type="button" (click)="backToList()">← Мои заявки</button>
           <form class="request-form" (ngSubmit)="submitTicket()">
             <div class="form-title"><p>Новая заявка</p><h2>Опишите, что случилось</h2></div>
             @if (isLoadingTypes) { <p class="empty wide">Загружаем доступные типы заявок...</p> }
@@ -45,15 +45,15 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
 
       @if (view === 'detail' && active) {
         <section class="detail-page">
-          <button class="back" type="button" (click)="view = 'list'">← Мои заявки</button>
+          <button class="back" type="button" (click)="backToList()">← Мои заявки</button>
           <div class="detail-grid"><article class="detail-main">
-            <div class="ticket-header"><div><p>{{ active.type }} · {{ active.createdOn || active.createdAt }}</p><h2>{{ active.title }}</h2></div><span class="status">{{ active.status }}</span></div>
+            <div class="ticket-header"><div><p>{{ active.type }} · {{ formatPortalDate(active.createdAt || active.createdOn) }}</p><h2>{{ active.title }}</h2></div><span class="status">{{ active.status }}</span></div>
             @if (active.escalationState) { <p>Эскалация · {{ escalationLabels[active.escalationState] }}</p> }
             <div class="ticket-meta"><span>Критичность <strong>{{ active.priority }}</strong></span><span>Исполнитель <strong>{{ active.assignee || 'Назначается' }}</strong></span></div>
             @if (activeFormDefinition && fieldsForTicket(active).length) { <section class="ticket-form-values"><h3>Поля формы</h3>@for (field of fieldsForTicket(active); track field.id) { <div><small>{{ field.name }}</small><strong>{{ field.value }}</strong></div> }</section> }
             @if (portalSlaVisibility?.showReactionTime) { <p class="sla-line">Время реакции: <strong>{{ active.reactionSla || 'ожидается' }}</strong></p> }
             @if (portalSlaVisibility?.showResolutionTime) { <p class="sla-line">Время решения: <strong>{{ active.resolutionSla || active.slaRemaining }}</strong></p> }
-            <section class="conversation"><h3>Переписка</h3>@if (loadingComments) { <p class="empty">Загрузка сообщений...</p> }@for (comment of publicComments; track comment.id) { <article><strong>{{ comment.author }}</strong><p>{{ comment.message }}</p><small>{{ comment.createdAt }}</small>@if (comment.attachmentRecords?.length) { @for (attachment of comment.attachmentRecords; track attachment.id) { <button class="attachment" type="button" (click)="downloadAttachment(attachment)">📎 {{ attachment.fileName }}</button> } }@else { @for (file of comment.attachments; track file) { <span class="attachment">📎 {{ file }}</span> } }</article> }
+            <section class="conversation"><h3>Переписка</h3>@if (loadingComments) { <p class="empty">Загрузка сообщений...</p> }@for (comment of publicComments; track comment.id) { <article><strong>{{ comment.author }}</strong><p>{{ comment.message }}</p><small>{{ formatPortalDate(comment.createdAt) }}</small>@if (comment.attachmentRecords?.length) { @for (attachment of comment.attachmentRecords; track attachment.id) { <button class="attachment" type="button" (click)="downloadAttachment(attachment)">📎 {{ attachment.fileName }}</button> } }@else { @for (file of comment.attachments; track file) { <span class="attachment">📎 {{ file }}</span> } }</article> }
               <form (ngSubmit)="sendComment()"><textarea name="reply" [(ngModel)]="reply" placeholder="Напишите сообщение" required></textarea><label class="file-label">Прикрепить файлы<input type="file" multiple (change)="pickCommentFiles($event)" /></label><button class="primary" type="submit" [disabled]="isSendingComment || !reply.trim()">Отправить сообщение</button></form>
             </section>
           </article>
@@ -67,19 +67,19 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
     </section>
   `,
     styles: [`
-      :host { display:block; min-height:100%; color:#222b38; background:#f5f7fa; }
+      :host { display:block; min-height:100%; color:var(--app-text); background:var(--app-bg); }
       .portal { max-width:1160px; margin:auto; padding:26px 28px 40px; }
-      .portal-head { display:flex; align-items:center; justify-content:space-between; min-height:60px; margin-bottom:28px; padding-bottom:15px; border-bottom:1px solid #e2e7ed; }
+      .portal-head { display:flex; align-items:center; justify-content:space-between; min-height:60px; margin-bottom:28px; padding-bottom:15px; border-bottom:1px solid var(--app-border); }
       .portal-head p,.ticket-header p { margin:0 0 5px; color:#778392; font-size:10px; } h1 { margin:0; font-size:20px; } h2 { margin:0; font-size:17px; } h3 { margin:0 0 13px; font-size:13px; }
-      .account { display:flex; align-items:center; gap:8px; color:#566171; font-size:11px; } .account span { width:29px; height:29px; display:grid; place-items:center; border-radius:50%; background:#e6efff; color:#2867c4; font-weight:700; }
-      .toolbar { display:flex; align-items:end; justify-content:space-between; gap:15px; margin-bottom:14px; } .toolbar h2 { font-size:15px; } .toolbar p { margin:5px 0 0; color:#8792a0; font-size:10px; }
+      .account { display:flex; align-items:center; gap:8px; color:var(--app-muted-strong); font-size:11px; } .account span { width:29px; height:29px; display:grid; place-items:center; border-radius:50%; background:var(--app-selected); color:var(--app-primary); font-weight:700; }
+      .portal-toolbar { display:flex; align-items:end; justify-content:space-between; gap:15px; margin-bottom:14px; background:transparent; } .portal-toolbar h2 { font-size:15px; } .portal-toolbar p { margin:5px 0 0; color:var(--app-muted-strong); font-size:10px; }
       button,input,select,textarea { font:inherit; } .primary,.quiet,.outline { min-height:36px; padding:0 13px; border:0; border-radius:5px; cursor:pointer; font-size:10px; font-weight:650; }
       .primary { background:#2563eb; color:#fff; } .quiet { background:#edf0f4; color:#5d6875; } .outline { border:1px solid #dfe5ed; background:#fff; color:#4f5d6e; }
-      .ticket-list { overflow:hidden; border:1px solid #e1e6ed; border-radius:8px; background:#fff; }
-      .ticket-row { width:100%; min-height:68px; display:flex; align-items:center; gap:17px; padding:12px 16px; border:0; border-bottom:1px solid #edf0f4; background:#fff; text-align:left; cursor:pointer; }
-      .ticket-row:hover { background:#f8fafd; } .ticket-id { color:#3475d1; font-size:10px; font-weight:700; }
+      .ticket-list { overflow:hidden; border:1px solid var(--app-border); border-radius:8px; background:var(--app-surface); }
+      .ticket-row { width:100%; min-height:68px; display:flex; align-items:center; gap:17px; padding:12px 16px; border:0; border-bottom:1px solid var(--app-divider); background:var(--app-surface); text-align:left; cursor:pointer; }
+      .ticket-row:hover,.ticket-row:focus-visible { background:var(--app-hover); } .ticket-id { color:var(--app-primary); font-size:10px; font-weight:700; }
       .ticket-summary { min-width:0; flex:1; } .ticket-summary strong,.ticket-summary small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .ticket-summary strong { color:#3c4654; font-size:11px; } .ticket-summary small { margin-top:5px; color:#929baa; font-size:9px; }
+      .ticket-summary strong { color:var(--app-text); font-size:11px; } .ticket-summary small { margin-top:5px; color:var(--app-muted-strong); font-size:9px; }
       .status,.priority { padding:5px 7px; border-radius:4px; background:#eff4fc; color:#3a69a5; font-size:9px; white-space:nowrap; }
       .priority { background:#f2f3f5; color:#697586; } .open { color:#3475d1; } .empty { padding:28px; color:#8993a1; font-size:11px; }
       .form-page,.detail-page { max-width:900px; margin:auto; } .back { margin-bottom:14px; padding:5px 0; border:0; background:none; color:#3475d1; font-size:10px; cursor:pointer; }
@@ -101,7 +101,7 @@ import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dyn
       .file-label { font-weight:400; } .file-label input { font-size:9px; }
       .actions-panel p { color:#7b8694; font-size:10px; line-height:1.5; } .actions-panel button { margin-top:8px; }
       .full { width:100%; } .feedback { padding:10px 12px; border-radius:5px; font-size:10px; } .error { color:#a93232; background:#fff0ef; } .success { color:#176f52; background:#eaf7f1; }
-      @media(max-width:720px) { .portal { padding:18px 13px 30px; } .ticket-row { align-items:flex-start; flex-wrap:wrap; gap:8px 12px; } .ticket-summary { flex-basis:calc(100% - 100px); } .ticket-row .status { margin-left:auto; } .request-form { grid-template-columns:1fr; padding:16px; } .form-title,.wide,.form-footer { grid-column:auto; } .detail-grid { grid-template-columns:1fr; } .ticket-meta { flex-wrap:wrap; } .toolbar { align-items:flex-start; flex-direction:column; } }
+      @media(max-width:720px) { .portal { padding:18px 13px 30px; } .ticket-row { align-items:flex-start; flex-wrap:wrap; gap:8px 12px; } .ticket-summary { flex-basis:calc(100% - 100px); } .ticket-row .status { margin-left:auto; } .request-form { grid-template-columns:1fr; padding:16px; } .form-title,.wide,.form-footer { grid-column:auto; } .detail-grid { grid-template-columns:1fr; } .ticket-meta { flex-wrap:wrap; } .portal-toolbar { align-items:flex-start; flex-direction:column; } }
     `],
 })
 export class SelfServicePortalComponent implements OnInit {
@@ -145,6 +145,30 @@ export class SelfServicePortalComponent implements OnInit {
         return this.ticketTypes.some(type => type.id === Number(this.typeId) && type.repair);
     }
     get publicComments() { return (this.active?.comments ?? []).filter(comment => !comment.internal); }
+    private readonly dateFormatter = new Intl.DateTimeFormat('ru-RU', {
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+
+    ticketLabel(ticket: Ticket): string {
+        return ticket.ticketNumber?.trim() || 'Без номера';
+    }
+
+    formatPortalDate(value?: string): string {
+        if (!value) return 'Дата не указана';
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? 'Дата не указана' : this.dateFormatter.format(date);
+    }
+
+    backToList(): void {
+        this.view = 'list';
+        this.active = null;
+        this.activeFormDefinition = null;
+        this.loadingComments = false;
+        this.error = '';
+        this.notice = '';
+        this.changeDetector.markForCheck();
+    }
     ngOnInit(): void {
         this.portalApi.getPortalTickets().subscribe({
             next: tickets => { this.tickets = tickets; this.changeDetector.markForCheck(); },
@@ -303,7 +327,7 @@ export class SelfServicePortalComponent implements OnInit {
     private finishCreatedTicket(ticket: Ticket, attachmentError?: { error?: { detail?: string }; message?: string }): void {
         this.tickets = [ticket, ...this.tickets];
         this.view = 'detail';
-        this.notice = `Заявка ${ticket.ticketNumber || ticket.id} зарегистрирована.`;
+        this.notice = ticket.ticketNumber ? `Заявка ${ticket.ticketNumber} зарегистрирована.` : 'Заявка зарегистрирована.';
         this.openTicket(ticket);
         this.isSubmitting = false;
         if (attachmentError) {

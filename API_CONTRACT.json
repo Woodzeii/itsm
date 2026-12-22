@@ -76,7 +76,7 @@
         },
         "responses": {
           "200": {
-            "description": "2FA challenge and, if required, setup QR code",
+            "description": "Access token or 2FA challenge with a setup QR code when required",
             "content": {
               "application/json": {
                 "schema": {
@@ -84,6 +84,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Sign-in failed. The response is shared by invalid credentials and locked accounts."
           }
         }
       }
@@ -105,7 +108,7 @@
         },
         "responses": {
           "200": {
-            "description": "JWT issued after successful authenticator code verification",
+            "description": "JWT issued after successful authenticator or recovery code verification",
             "content": {
               "application/json": {
                 "schema": {
@@ -113,6 +116,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Invalid or expired challenge or code. A failed code can include the remaining attempts."
+          },
+          "423": {
+            "description": "Sign-in is locked until the time indicated by lockedUntil."
           }
         }
       }
@@ -145,6 +154,9 @@
           },
           "403": {
             "description": "2FA setup cannot be skipped for this user"
+          },
+          "423": {
+            "description": "Sign-in is locked until the time indicated by lockedUntil."
           }
         }
       }
@@ -218,6 +230,32 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "400": {
+            "description": "The current password is missing or incorrect."
+          },
+          "403": {
+            "description": "The account is required to use 2FA."
+          }
+        }
+      }
+    },
+    "/api/auth/password-requirements": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Get password requirements for the current account",
+        "responses": {
+          "200": {
+            "description": "The effective password requirements of the account's tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRequirementsResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3420,6 +3458,10 @@
           },
           "code": {
             "type": "string"
+          },
+          "useRecoveryCode": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -3435,6 +3477,12 @@
           "expiresIn": {
             "type": "integer",
             "format": "int32"
+          },
+          "recoveryCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -4519,7 +4567,9 @@
           "maxFailedAttempts": {
             "type": "integer",
             "format": "int32",
-            "minimum": 1
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Zero disables account lockout."
           },
           "lockoutMinutes": {
             "type": "integer",
@@ -4529,6 +4579,35 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PasswordRequirementsResponse": {
+        "type": "object",
+        "required": [
+          "minLength",
+          "requireDigit",
+          "requireUppercase",
+          "requireLowercase",
+          "requireSpecial"
+        ],
+        "properties": {
+          "minLength": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 8
+          },
+          "requireDigit": {
+            "type": "boolean"
+          },
+          "requireUppercase": {
+            "type": "boolean"
+          },
+          "requireLowercase": {
+            "type": "boolean"
+          },
+          "requireSpecial": {
+            "type": "boolean"
           }
         }
       },
@@ -4571,7 +4650,9 @@
           "maxFailedAttempts": {
             "type": "integer",
             "format": "int32",
-            "minimum": 1
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Zero disables account lockout."
           },
           "lockoutMinutes": {
             "type": "integer",

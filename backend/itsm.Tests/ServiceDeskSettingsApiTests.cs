@@ -50,31 +50,102 @@ public class ServiceDeskSettingsApiTests
         var previous = (policy.MaxFailedAttempts, policy.ExpirationDays);
         policy.MaxFailedAttempts = 2;
         policy.ExpirationDays = 5;
+        var portalRole = await db.SystemRoles.SingleAsync(role => role.Code == "portal_user");
+        account.RoleMappings.Add(new itsm.Domain.Entities.UserRoleMapping { RoleId = portalRole.Id });
+        account.IsTwoFactorEnabled = true;
+        account.TwoFaSecret = "test-secret";
         db.Users.Add(account);
         await db.SaveChangesAsync();
         try
         {
-            async Task Attempt(string password)
+            async Task<HttpResponseMessage> Attempt(string password)
             {
-                await client.PostAsJsonAsync("/api/auth/login", new { account.Username, password });
+                var response = await client.PostAsJsonAsync("/api/auth/login", new { account.Username, password });
                 await db.Entry(account).ReloadAsync();
+                return response;
             }
-            await Attempt("wrong");
+            var failure = await Attempt("wrong");
+            failure.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await failure.Content.ReadAsStringAsync()).Should().Contain("временно заблокирован");
             account.FailedLoginAttempts.Should().Be(1);
-            await Attempt("wrong");
+            (await Attempt("wrong")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             account.LockedUntil.Should().BeAfter(DateTimeOffset.UtcNow);
-            await Attempt("ValidPass123!");
+            (await Attempt("ValidPass123!")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             account.FailedLoginAttempts.Should().Be(2);
             account.LockedUntil = DateTimeOffset.UtcNow.AddMinutes(-1);
             await db.SaveChangesAsync();
-            await Attempt("ValidPass123!");
+
+            var login = (await (await Attempt("ValidPass123!")).Content.ReadFromJsonAsync<LoginResponse>())!;
             account.FailedLoginAttempts.Should().Be(0);
-            account.MustChangePassword.Should().BeTrue();
+
+            Task<HttpResponseMessage> Verify(string code) =>
+                client.PostAsJsonAsync("/api/auth/verify-2fa", new { login.ChallengeId, code });
+            var wrongCode = await Verify("000000");
+            wrongCode.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await wrongCode.Content.ReadAsStringAsync()).Should().Contain("Осталось попыток до блокировки: 1");
+            (await Attempt("ValidPass123!")).EnsureSuccessStatusCode();
+            account.FailedLoginAttempts.Should().Be(1);
+            ((int)(await Verify("000000")).StatusCode).Should().Be(423);
+            ((int)(await Verify(CustomWebApplicationFactory.ValidCode)).StatusCode).Should().Be(423);
+
+            policy.MaxFailedAttempts = 0;
+            await db.SaveChangesAsync();
+            var verification = await Verify(CustomWebApplicationFactory.ValidCode);
+            verification.EnsureSuccessStatusCode();
+            var token = (await verification.Content.ReadFromJsonAsync<VerifyTwoFactorResponse>())!;
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
+            var session = await client.GetFromJsonAsync<SessionResponse>("/api/auth/session");
+            session!.MustChangePassword.Should().BeTrue();
+
+            policy.ExpirationDays = null;
+            await db.SaveChangesAsync();
+            session = await client.GetFromJsonAsync<SessionResponse>("/api/auth/session");
+            session!.MustChangePassword.Should().BeFalse();
         }
         finally
         {
             (policy.MaxFailedAttempts, policy.ExpirationDays) = previous;
             db.Users.Remove(account);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AccountSecurityReturnsPasswordErrorsWithoutInvalidatingTheSession()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ItsmDbContext>();
+        var policy = await db.PasswordPolicies.SingleAsync(p => p.Id == 1);
+        var previous = (policy.MinLength, policy.RequireUppercase, policy.RequireSpecial);
+        var client = CreateClient("a.anna", "portal_user");
+        try
+        {
+            policy.MinLength = 12;
+            policy.RequireUppercase = true;
+            policy.RequireSpecial = true;
+            await db.SaveChangesAsync();
+            var requirements = await client.GetFromJsonAsync<PasswordRequirementsResponse>("/api/auth/password-requirements");
+            requirements!.MinLength.Should().Be(12);
+
+            policy.MinLength = 8;
+            policy.RequireUppercase = false;
+            policy.RequireSpecial = false;
+            await db.SaveChangesAsync();
+            requirements = await client.GetFromJsonAsync<PasswordRequirementsResponse>("/api/auth/password-requirements");
+            requirements!.MinLength.Should().Be(8);
+            requirements.RequireUppercase.Should().BeFalse();
+            requirements.RequireSpecial.Should().BeFalse();
+
+            (await client.PostAsJsonAsync("/api/auth/2fa/disable", new { password = "wrong" }))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await client.PostAsJsonAsync("/api/auth/change-password",
+                new { currentPassword = "wrong", newPassword = "testpass123" }))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await client.GetAsync("/api/auth/session")).EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            (policy.MinLength, policy.RequireUppercase, policy.RequireSpecial) = previous;
             await db.SaveChangesAsync();
         }
     }

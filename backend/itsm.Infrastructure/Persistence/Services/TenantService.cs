@@ -209,6 +209,14 @@ public class TenantService : ITenantService
                 Code = "access",
                 Name = "Запрос на доступ",
                 IsPortalAvailable = true
+            },
+            new TicketType
+            {
+                TenantId = tenant.Id,
+                Code = "repair",
+                Name = "Тикет на ремонт",
+                IsBuiltIn = true,
+                IsPortalAvailable = false
             }
         };
         var criticalityLevels = new[]

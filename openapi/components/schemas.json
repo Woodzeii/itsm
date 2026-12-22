@@ -1799,6 +1799,35 @@
           }
         }
       },
+      "PasswordRequirementsResponse": {
+        "type": "object",
+        "required": [
+          "minLength",
+          "requireDigit",
+          "requireUppercase",
+          "requireLowercase",
+          "requireSpecial"
+        ],
+        "properties": {
+          "minLength": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 8
+          },
+          "requireDigit": {
+            "type": "boolean"
+          },
+          "requireUppercase": {
+            "type": "boolean"
+          },
+          "requireLowercase": {
+            "type": "boolean"
+          },
+          "requireSpecial": {
+            "type": "boolean"
+          }
+        }
+      },
       "PasswordPolicy": {
         "type": "object",
         "required": [
@@ -1838,7 +1867,9 @@
           "maxFailedAttempts": {
             "type": "integer",
             "format": "int32",
-            "minimum": 1
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Zero disables account lockout."
           },
           "lockoutMinutes": {
             "type": "integer",
@@ -1890,7 +1921,9 @@
           "maxFailedAttempts": {
             "type": "integer",
             "format": "int32",
-            "minimum": 1
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Zero disables account lockout."
           },
           "lockoutMinutes": {
             "type": "integer",

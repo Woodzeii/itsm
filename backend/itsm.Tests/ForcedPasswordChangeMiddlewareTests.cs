@@ -45,6 +45,7 @@ public class ForcedPasswordChangeMiddlewareTests
     [Theory]
     [InlineData("/api/auth/session")]
     [InlineData("/api/auth/change-password")]
+    [InlineData("/api/auth/password-requirements")]
     public async Task AllowsSessionAndPasswordChangeRoutes(string path)
     {
         var options = new DbContextOptionsBuilder<ItsmDbContext>()

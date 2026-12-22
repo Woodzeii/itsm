@@ -32,7 +32,8 @@ public sealed class FormTemplatesController(ItsmDbContext db) : ControllerBase
             .FirstOrDefaultAsync(item => item.TenantId == db.CurrentTenantId && item.Id == ticketTypeId, ct);
         if (ticketType is null)
             return NotFound();
-        if (User.IsInRole("portal_user") && !IsStaff() && !ticketType.IsPortalAvailable)
+        if (User.IsInRole("portal_user") && !IsStaff()
+            && (!ticketType.IsPortalAvailable || ticketType.Code == "repair"))
             return NotFound();
 
         var template = await db.FormTemplates

@@ -918,7 +918,7 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task PortalUserCanCreateRepairRequestForTheirAssetWithoutChangingItsLifecycleBeforeEngineerStartsWork()
+    public async Task PortalUserCannotCreateRepairRequestForAnyAsset()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);

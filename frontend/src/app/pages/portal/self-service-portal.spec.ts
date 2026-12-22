@@ -7,6 +7,43 @@ import { Ticket } from '../../core/workspace/workspace.models';
 import { SelfServicePortalComponent } from './self-service-portal';
 
 describe('SelfServicePortalComponent escalation', () => {
+    it('shows the public ticket number and a readable date, and restores the list heading on return', async () => {
+        const ticket: Ticket = {
+            id: '1', ticketNumber: 'ACV-840-13735', title: 'Не работает VPN',
+            requester: 'Иван Иванов', team: '', priority: 'Средний', status: 'Открыта',
+            createdAt: '2026-12-22T00:30:24Z', slaRemaining: '', type: 'Инцидент',
+        };
+        const api = {
+            getPortalTickets: () => of([ticket]),
+            getPortalTicketTypes: () => of([]),
+            getPortalSlaVisibility: () => of({ showReactionTime: false, showResolutionTime: false }),
+            getTicketComments: () => of([]),
+        };
+        await TestBed.configureTestingModule({
+            imports: [SelfServicePortalComponent],
+            providers: [
+                { provide: HttpWorkspaceApiService, useValue: api },
+                { provide: WorkspaceService, useValue: {} },
+                { provide: AuthService, useValue: { getLogin: () => 'ivan' } },
+            ],
+        }).compileComponents();
+        const fixture = TestBed.createComponent(SelfServicePortalComponent);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        const heading = () => fixture.nativeElement.querySelector('h1').textContent.trim();
+        expect(heading()).toBe('Мои заявки');
+        expect(fixture.nativeElement.textContent).toContain('ACV-840-13735');
+        expect(fixture.nativeElement.textContent).not.toContain('2026-12-22T');
+        expect(component.formatPortalDate(ticket.createdAt)).toMatch(/\d{2}\.\d{2}\.2026,?\s+\d{2}:\d{2}/);
+        component.openTicket(ticket);
+        fixture.detectChanges();
+        expect(heading()).toBe('Заявка ACV-840-13735');
+        component.backToList();
+        fixture.detectChanges();
+        expect(heading()).toBe('Мои заявки');
+        expect(component.ticketLabel({ ...ticket, ticketNumber: undefined })).toBe('Без номера');
+    });
+
     it('sends the author escalation request and refreshes the ticket without loading admin-only rules', async () => {
         const ticket: Ticket = {
             id: '42',

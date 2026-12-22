@@ -175,7 +175,7 @@ public sealed class TicketService(ItsmDbContext db, ITicketAttachmentStorage att
         var type = await db.TicketTypes.FirstOrDefaultAsync(type => type.Id == request.TypeId && !type.IsArchived, ct)
             ?? throw new ArgumentException("Тип заявки не найден.");
 
-        if (!isStaff && !type.IsPortalAvailable && type.Code != RepairTypeCode)
+        if (!isStaff && (!type.IsPortalAvailable || type.Code == RepairTypeCode))
             throw new UnauthorizedAccessException("Создание заявок этого типа недоступно пользователю портала.");
 
         var formTemplate = await db.FormTemplates

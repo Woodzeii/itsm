@@ -327,6 +327,10 @@ export class AuthService {
         return localStorage.getItem(MUST_CHANGE_PASSWORD_KEY) === 'true';
     }
 
+    requirePasswordChange(): void {
+        localStorage.setItem(MUST_CHANGE_PASSWORD_KEY, 'true');
+    }
+
     isOnPremiseDeployment(): boolean {
         return localStorage.getItem(DEPLOYMENT_MODE_KEY) === 'OnPremise';
     }

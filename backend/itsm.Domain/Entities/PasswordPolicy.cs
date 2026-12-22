@@ -4,6 +4,7 @@ public class PasswordPolicy
 {
     public string? Validate(string password)
     {
+        if (string.IsNullOrWhiteSpace(password)) return "Пароль обязателен.";
         if (password.Length < MinLength) return $"Пароль должен содержать минимум {MinLength} символов.";
         if (RequireDigit && !password.Any(char.IsDigit)) return "Добавьте в пароль цифру.";
         if (RequireLowercase && !password.Any(char.IsLower)) return "Добавьте в пароль строчную букву.";

@@ -313,9 +313,9 @@ export class LoginComponent {
         if (this.busy) return;
 
         const u = this.username.trim();
-        const p = this.password.trim();
+        const p = this.password;
 
-        if (!u || !p) {
+        if (!u || !p.trim()) {
             this.error = 'Введите логин и пароль';
             return;
         }
@@ -349,11 +349,11 @@ export class LoginComponent {
                 });
             },
             error: (err) => {
-                this.error = err.status === 401
+                this.error = err.error?.message ?? (err.status === 401
                     ? 'Неверный логин или пароль'
                   : err.status === 423 || err.status === 429
                     ? 'Учетная запись временно заблокирована. Повторите попытку позже.'
-                    : err.message || 'Ошибка: ' + err.status;
+                    : err.message || 'Ошибка: ' + err.status);
                 this.busy = false;
                 this.cdr.detectChanges();
             },
@@ -393,9 +393,9 @@ export class LoginComponent {
                 this.completeLogin();
             },
             error: (err) => {
-                this.error = err.status === 401
+                this.error = err.error?.message ?? (err.status === 401
                     ? 'Неверный или истёкший код'
-                  : err.message || 'Ошибка: ' + err.status;
+                  : err.message || 'Ошибка: ' + err.status);
                 this.busy = false;
                 this.cdr.detectChanges();
             },
@@ -413,7 +413,7 @@ export class LoginComponent {
                 this.completeLogin();
             },
             error: (err) => {
-                this.error = err.message || 'Не удалось пропустить настройку 2FA';
+                this.error = err.error?.message || err.message || 'Не удалось пропустить настройку 2FA';
                 this.busy = false;
                 this.cdr.detectChanges();
             },

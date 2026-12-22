@@ -344,8 +344,8 @@ public class UserAdminService : IUserAdminService
 
     public async Task<UserAdminDto> ResetPasswordAsync(int id, string newPassword, int actorId, string? ip, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 8)
-            throw new UserAdminException(UserAdminErrorKind.Validation, "Новый пароль должен содержать не менее 8 символов");
+        if (string.IsNullOrWhiteSpace(newPassword))
+            throw new UserAdminException(UserAdminErrorKind.Validation, "Новый пароль обязателен");
 
         var user = await LoadAsync(id, ct);
         if (user.Id == actorId)

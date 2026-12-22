@@ -34,25 +34,38 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
           @else {
             <label>Тип заявки<select name="newTicketType" required [(ngModel)]="newTicketTypeId" (ngModelChange)="loadCreateForm($event)"><option value="">Выберите тип заявки</option>@for (type of ticketTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
             @if (canSelectRequester) {
-              <label>Заявитель
-                <input type="search" name="requesterSearch" aria-label="Поиск заявителя по имени"
-                  [(ngModel)]="requesterQuery" (ngModelChange)="onRequesterQueryChange($event)"
-                  placeholder="Начните вводить имя" />
-                <select name="newTicketRequester" [(ngModel)]="newTicketRequesterId">
-                  <option value="">Я — автор заявки</option>
-                  @for (requester of filteredRequesters; track requester.id) {
-                    <option [value]="requester.id">{{ requester.fullName }}@if (requester.department) { · {{ requester.department }} }</option>
+              <fieldset class="requester-field">
+                <legend>Заявитель</legend>
+                <div class="requester-modes">
+                  <label><input type="radio" name="requesterMode" value="self" [ngModel]="requesterMode" (ngModelChange)="setRequesterMode($event)" /> От своего имени</label>
+                  <label><input type="radio" name="requesterMode" value="other" [ngModel]="requesterMode" (ngModelChange)="setRequesterMode($event)" /> От имени сотрудника</label>
+                </div>
+                @if (requesterMode === 'other') {
+                  <label class="requester-search">Поиск сотрудника
+                    <input type="search" name="requesterSearch" aria-label="Поиск заявителя по имени"
+                      [(ngModel)]="requesterQuery" (ngModelChange)="onRequesterQueryChange($event)"
+                      placeholder="Имя или подразделение" autocomplete="off" />
+                  </label>
+                  @if (loadingRequesters) { <small role="status">Загружаем сотрудников…</small> }
+                  @else if (!filteredRequesters.length) { <small role="status">Сотрудники не найдены.</small> }
+                  @else {
+                    <div class="requester-results" aria-label="Сотрудники">
+                      @for (requester of filteredRequesters; track requester.id) {
+                        <button type="button" class="requester-option" [class.selected]="newTicketRequesterId === '' + requester.id"
+                          [attr.aria-pressed]="newTicketRequesterId === '' + requester.id" (click)="selectRequester(requester.id)">
+                          <strong>{{ requester.fullName }}</strong>
+                          @if (requester.department) { <small>{{ requester.department }}</small> }
+                        </button>
+                      }
+                    </div>
                   }
-                </select>
-                @if (loadingRequesters) { <small>Загружаем список пользователей...</small> }
-                @if (!loadingRequesters && requesterQuery.trim() && !filteredRequesters.length) {
-                  <small>Пользователи не найдены.</small>
+                  @if (!newTicketRequesterId) { <small>Выберите сотрудника из списка.</small> }
                 }
-              </label>
+              </fieldset>
             }
             @if (loadingCreateForm) { <p class="empty wide">Загружаем схему формы...</p> }
             @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" [repairAssetSelection]="selectedTicketTypeIsRepair" (validityChange)="createFormValid = $event" /> }
-            <footer class="create-actions"><button class="primary" type="submit" [disabled]="isSubmitting || loadingCreateForm || !selectedCreateForm || !createFormValid">Создать заявку</button><button class="secondary" type="button" (click)="showCreateForm = false">Отмена</button></footer>
+            <footer class="create-actions"><button class="primary" type="submit" [disabled]="isSubmitting || loadingCreateForm || !selectedCreateForm || !createFormValid || (canSelectRequester && requesterMode === 'other' && !newTicketRequesterId)">Создать заявку</button><button class="secondary" type="button" (click)="showCreateForm = false">Отмена</button></footer>
           }
           @if (!loadingTypes && !ticketTypes.length) { <p class="notice error">Нет доступных типов заявок.</p> }
         </form>
@@ -194,6 +207,19 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .create-form label { display:grid; align-content:start; gap:5px; color:#697586; font-size:10px; }
       .create-form input,.create-form select,.create-form textarea { min-width:0; box-sizing:border-box; width:100%; height:36px; min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; background:#fff; font-size:10px; }
       .create-form textarea { min-height:72px; resize:vertical; }
+      .requester-field { min-width:0; margin:0; padding:10px 12px; border:1px solid var(--app-border); border-radius:6px; display:grid; gap:9px; }
+      .requester-field legend { padding:0 4px; color:var(--app-muted-strong); font-size:11px; font-weight:600; }
+      .requester-modes { display:flex; flex-wrap:wrap; gap:8px 16px; }
+      .requester-modes label { display:flex; align-items:center; gap:6px; color:var(--app-text); font-size:12px; cursor:pointer; }
+      .requester-modes input { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--app-primary); }
+      .requester-search { color:var(--app-muted-strong); }
+      .requester-results { max-height:180px; overflow:auto; border:1px solid var(--app-border); border-radius:5px; }
+      .requester-option { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:8px 10px; border:0; border-bottom:1px solid var(--app-divider); background:var(--app-surface); color:var(--app-text); text-align:left; cursor:pointer; }
+      .requester-option:last-child { border-bottom:0; }
+      .requester-option:hover { background:var(--app-hover); }
+      .requester-option.selected { background:var(--app-selected); box-shadow:inset 3px 0 var(--app-primary); }
+      .requester-option strong { font-size:12px; }
+      .requester-field small { color:var(--app-muted-strong); font-size:10px; }
       .create-actions { display:flex; gap:8px; padding-top:10px; border-top:1px solid #edf0f4; }
       .eyebrow { margin:0 0 5px; color:#8a94a2; font-size:10px; } .panel { min-width:0; border:1px solid #e1e6ec; border-radius:8px; background:#fff; }
       .queue-layout { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:14px; align-items:start; }
@@ -201,10 +227,14 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .filters { display:grid; grid-template-columns:minmax(160px,1.5fr) repeat(2,minmax(120px,1fr)) minmax(170px,1fr) minmax(120px,1fr); gap:8px; padding:12px; border-bottom:1px solid #edf0f4; }
       input,select,textarea,button { font:inherit; } .filters select,.search { min-width:0; height:34px; padding:0 8px; border:1px solid #e0e5eb; border-radius:5px; background:#fff; color:#596474; font-size:10px; }
       .search { display:flex; align-items:center; gap:6px; background:#f8f9fb; color:#8792a0; font-size:18px; } .search input { width:100%; min-width:0; border:0; outline:0; background:transparent; font-size:10px; }
-      .table-scroll { overflow:auto; } table { width:100%; min-width:900px; border-collapse:collapse; text-align:left; }
-      th { padding:9px 8px; border-bottom:1px solid #edf0f4; color:#9099a6; font-size:9px; text-transform:uppercase; }
-      td { padding:10px 8px; border-bottom:1px solid #f0f2f5; color:#606b79; font-size:9px; white-space:nowrap; }
-      tbody tr { cursor:pointer; } tbody tr:hover,tbody tr.active { background:#f3f7fd; } td:first-child { min-width:205px; white-space:normal; }
+      .table-scroll { overflow:auto; } table { width:100%; table-layout:fixed; border-collapse:collapse; text-align:left; }
+      th { padding:9px 5px; border-bottom:1px solid #edf0f4; color:#9099a6; font-size:9px; text-transform:uppercase; }
+      th:nth-child(1) { width:24%; } th:nth-child(2) { width:10%; } th:nth-child(3) { width:11%; }
+      th:nth-child(4) { width:17%; } th:nth-child(5) { width:12%; } th:nth-child(6),th:nth-child(7) { width:13%; }
+      td { padding:10px 5px; border-bottom:1px solid #f0f2f5; color:#606b79; font-size:9px; white-space:normal; overflow-wrap:anywhere; }
+      td small { display:block; margin-top:3px; }
+      tbody tr { cursor:pointer; } tbody tr:hover,tbody tr.active { background:#f3f7fd; }
+      .table-scroll .sla-deadline { white-space:normal; }
       td:first-child strong { margin-right:6px; color:#3475d1; } td:first-child span { color:#394352; font-weight:600; } td:first-child small { display:block; margin-top:4px; color:#9aa3b1; }
       .tag { padding:3px 6px; border-radius:4px; background:#eff2f5; font-size:9px; } .tag.high { background:#fff2e8; color:#c66c30; }
       footer { padding:10px 13px; color:#8e98a5; font-size:9px; }
@@ -262,10 +292,14 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .jump-latest { position:absolute; right:22px; bottom:132px; z-index:2; padding:6px 10px; border:1px solid #8bb2ef; border-radius:16px; background:#eaf2ff; color:#245db0; box-shadow:0 2px 8px rgba(15,23,42,.16); font-size:10px; font-weight:650; cursor:pointer; }
       @keyframes timeline-entry-in { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
       @media (prefers-reduced-motion: reduce) { .history article,.comments article { animation:none; } }
+      @media(min-width:1151px) and (max-width:1500px) { .queue-layout { grid-template-columns:minmax(0,1fr) 300px; } }
       @media(max-width:1150px) { .queue-layout { grid-template-columns:1fr; } .ticket-detail { position:static; height:auto; max-height:calc(100vh - 120px); } }
       @container (max-width:760px) {
         .filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
         .search { grid-column:1 / -1; }
+      }
+      @container (max-width:560px) {
+        .table-scroll table { min-width:760px; }
       }
       @container (max-width:380px) {
         .filters { grid-template-columns:minmax(0,1fr); }
@@ -341,6 +375,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     ticketTypes: PortalTicketType[] = [];
     requesters: RequesterOption[] = [];
     requesterQuery = '';
+    requesterMode: 'self' | 'other' = 'self';
     newTicketRequesterId = '';
     loadingRequesters = false;
     criticalities = ['Низкий', 'Средний', 'Высокий'];
@@ -364,7 +399,9 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     get filteredRequesters(): RequesterOption[] {
         const query = this.requesterQuery.trim().toLocaleLowerCase();
-        return this.requesters.filter(requester => requester.fullName.toLocaleLowerCase().includes(query));
+        return this.requesters.filter(requester =>
+            [requester.fullName, requester.department, requester.username]
+                .some(value => value?.toLocaleLowerCase().includes(query)));
     }
     get canEditPriority(): boolean {
         return this.isEngineer && !this.settings?.disabledDeskPermissions?.includes('priority.' + this.auth.getRole());
@@ -547,11 +584,12 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     openCreate(): void {
         this.showCreateForm = true;
         this.requesterQuery = '';
+        this.requesterMode = 'self';
         this.newTicketRequesterId = '';
         this.selectedCreateForm = null;
         this.createFormValid = false;
         this.error = '';
-        if (this.isEngineer && !this.requesters.length && !this.loadingRequesters) this.loadRequesters();
+        if (this.canSelectRequester && !this.requesters.length && !this.loadingRequesters) this.loadRequesters();
         if (this.ticketTypes.length) {
             this.loadCreateForm(this.newTicketTypeId);
             return;
@@ -577,6 +615,18 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.changeDetector.markForCheck();
             },
         });
+    }
+
+    setRequesterMode(mode: 'self' | 'other'): void {
+        this.requesterMode = mode;
+        this.requesterQuery = '';
+        this.newTicketRequesterId = '';
+        this.changeDetector.markForCheck();
+    }
+
+    selectRequester(id: number): void {
+        this.newTicketRequesterId = String(id);
+        this.changeDetector.markForCheck();
     }
 
     onRequesterQueryChange(query: string): void {
@@ -628,6 +678,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
 
     createTicket(): void {
+        if (this.canSelectRequester && this.requesterMode === 'other' && !this.newTicketRequesterId) {
+            this.error = 'Выберите сотрудника из списка.';
+            return;
+        }
         const typeId = Number(this.newTicketTypeId);
         const selectedType = this.ticketTypes.find(type => type.id === typeId);
         const formData = this.createTicketForm?.getSubmission();
@@ -646,7 +700,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
             priority: formData.priority,
             fields: formData.fields,
             ...(formData.assetId ? { assetId: formData.assetId } : {}),
-            ...(this.isEngineer && this.newTicketRequesterId ? { requesterId: Number(this.newTicketRequesterId) } : {}),
+            ...(this.canSelectRequester && this.requesterMode === 'other' && this.newTicketRequesterId ? { requesterId: Number(this.newTicketRequesterId) } : {}),
         };
         this.isSubmitting = true;
         this.error = '';

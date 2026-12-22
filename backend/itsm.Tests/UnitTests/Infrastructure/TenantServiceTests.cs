@@ -168,7 +168,7 @@ public class TenantServiceTests
         db.SetTenantId(tenant.Id);
         var types = await db.TicketTypes
             .OrderBy(type => type.Code)
-            .Select(type => new { type.Code, type.Name, type.IsPortalAvailable })
+            .Select(type => new { type.Code, type.Name, type.IsPortalAvailable, type.IsBuiltIn })
             .ToListAsync();
         var criticalities = await db.CriticalityLevels
             .OrderBy(level => level.Code)
@@ -183,15 +183,16 @@ public class TenantServiceTests
 
         types.Should().BeEquivalentTo(new[]
         {
-            new { Code = "access", Name = "Запрос на доступ", IsPortalAvailable = true },
-            new { Code = "change", Name = "Изменение", IsPortalAvailable = true },
-            new { Code = "incident", Name = "Инцидент", IsPortalAvailable = true },
-            new { Code = "service_request", Name = "Запрос на обслуживание", IsPortalAvailable = true }
+            new { Code = "access", Name = "Запрос на доступ", IsPortalAvailable = true, IsBuiltIn = false },
+            new { Code = "change", Name = "Изменение", IsPortalAvailable = true, IsBuiltIn = false },
+            new { Code = "incident", Name = "Инцидент", IsPortalAvailable = true, IsBuiltIn = false },
+            new { Code = "repair", Name = "Тикет на ремонт", IsPortalAvailable = false, IsBuiltIn = true },
+            new { Code = "service_request", Name = "Запрос на обслуживание", IsPortalAvailable = true, IsBuiltIn = false }
         });
         criticalities.Should().BeEquivalentTo("high", "low", "medium");
-        slaValues.Should().HaveCount(12);
+        slaValues.Should().HaveCount(15);
         slaValues.Select(value => value.TicketType.Code).Distinct()
-            .Should().BeEquivalentTo("incident", "service_request", "change", "access");
+            .Should().BeEquivalentTo("incident", "service_request", "change", "access", "repair");
         slaValues.Select(value => value.CriticalityLevel.Code).Distinct()
             .Should().BeEquivalentTo("low", "medium", "high");
         slaValues.Should().OnlyContain(value =>
