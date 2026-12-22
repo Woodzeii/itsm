@@ -2344,3 +2344,30 @@ app-admin-workspace .audit-item {
 }
 app-admin-workspace .audit-item summary { cursor: pointer; font-weight: 600; }
 app-admin-workspace .audit-item strong { display: inline-block; min-width: 165px; }
+
+/* База знаний: содержимое Markdown и текущий выбор в тёмной теме. */
+html[data-theme='dark'] app-knowledge-base .article-content,
+html[data-theme='dark'] app-knowledge-base .article-content :is(li, th, td, blockquote, code) {
+    color: var(--app-text) !important;
+    border-color: var(--app-border) !important;
+}
+
+html[data-theme='dark'] app-knowledge-base .article-content :is(th, blockquote, code, pre) {
+    background: var(--app-surface-2) !important;
+}
+
+html[data-theme='dark'] app-knowledge-base .article-row {
+    background: var(--app-surface) !important;
+    border-color: var(--app-border) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='dark'] app-knowledge-base :is(.category-label, .categories button.active, .article-row:hover, .article-row.selected) {
+    background: color-mix(in srgb, var(--category-color, #64748b) 24%, var(--app-surface)) !important;
+    color: var(--app-text) !important;
+    border-color: var(--category-color, #64748b) !important;
+}
+
+html[data-theme='dark'] app-knowledge-base .article-row.selected {
+    box-shadow: inset 3px 0 var(--category-color, #64748b) !important;
+}
