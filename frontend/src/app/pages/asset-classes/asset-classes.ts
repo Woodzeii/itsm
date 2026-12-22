@@ -215,6 +215,7 @@ import {
       .subtitle { margin: 4px 0 0; color: #6b7280; font-size: 13px; }
       .header-actions, .edit-class-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
       .edit-class-form { margin-bottom: 16px; }
+      .header-actions > button:not(.basic-classes-button) { min-height:42px; padding:0 16px; border:0; border-radius:5px; background:#2563eb; color:#fff; font-size:12px; font-weight:650; }
       input, select { min-width: 0; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 7px; color: #202734; font: inherit; font-size: 13px; }
       input:focus, select:focus { border-color: #6b91d6; outline: 2px solid #e9f0ff; }
       button { padding: 8px 13px; border: 1px solid #315fac; border-radius: 7px; background: #3f6fbd; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
