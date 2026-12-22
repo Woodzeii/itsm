@@ -95,11 +95,11 @@ const ESCALATION_REFRESH_INTERVAL_MS = 10_000;
       .escalation-copy { min-width:0; flex:1 1 240px; overflow-wrap:anywhere; } .escalation-copy strong { color:#3270cb; font-size:10px; }
       .escalation-copy strong span { margin-left:7px; color:#394252; font-weight:600; }
       .escalation-copy small { display:block; margin-top:5px; color:#939dab; font-size:10px; }
-      .accept-button { padding:6px 9px; border:1px solid #cfe5dc; border-radius:4px; background:#f3fbf7; color:#247755; font-size:10px; cursor:pointer; white-space:nowrap; }
+      .accept-button { padding:6px 9px; border:1px solid var(--app-success-border); border-radius:4px; background:var(--app-success-bg); color:var(--app-success-text); font-size:10px; cursor:pointer; white-space:nowrap; }
       .rejection { padding:14px 0; font-size:12px; }
       .rejection textarea { display:block; box-sizing:border-box; width:100%; margin:8px 0; padding:8px; border:1px solid #c8d3e2; border-radius:5px; font:inherit; }
-      .rejection button,.reject-button { padding:6px 9px; border:1px solid #dfe4eb; background:white; border-radius:4px; cursor:pointer; font-size:11px; }
-      .reject-button,.rejection .reject-button { margin-right:6px; color:#ae3434; border-color:#efcccc; }
+      .rejection button,.reject-button { padding:6px 9px; border:1px solid var(--app-border); background:var(--app-surface-2); color:var(--app-text); border-radius:4px; cursor:pointer; font-size:11px; }
+      .reject-button,.rejection .reject-button { margin-right:6px; color:var(--app-error-text); border-color:var(--app-error-border); background:var(--app-error-bg); }
       .reject-button:disabled,.accept-button:disabled { opacity:.6; cursor:wait; }
       @media(max-width:560px) { .page-heading { align-items:flex-start; flex-direction:column; } .tools { flex-direction:column; } .tools select { width:100%; } .escalation { align-items:flex-start; flex-wrap:wrap; padding:12px 0; } .escalation-copy { flex-basis:calc(100% - 50px); } .escalation > a { margin-left:auto; } }
     `],

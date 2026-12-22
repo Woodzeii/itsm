@@ -755,6 +755,19 @@ html[data-theme='dark'] .notice:not(.error):not(.success) {
     color: var(--app-muted) !important;
 }
 
+html[data-theme='dark'] app-workspace-section .accept-button {
+    background: var(--app-success-bg) !important;
+    border-color: var(--app-success-border) !important;
+    color: var(--app-success-text) !important;
+}
+
+html[data-theme='dark'] app-workspace-section .reject-button,
+html[data-theme='dark'] app-workspace-section .rejection .reject-button {
+    background: var(--app-error-bg) !important;
+    border-color: var(--app-error-border) !important;
+    color: var(--app-error-text) !important;
+}
+
 html[data-theme='dark'] .avatar,
 html[data-theme='dark'] .option-icon,
 html[data-theme='dark'] .sidebar-profile {
