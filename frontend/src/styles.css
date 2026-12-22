@@ -2009,9 +2009,9 @@ app-admin-workspace .policy-toggle {
     align-items: flex-start;
     gap: 12px;
     padding: 15px;
-    border: 1px solid #e2e7ed;
+    border: 1px solid var(--app-border);
     border-radius: 10px;
-    background: #f7f9fb;
+    background: var(--app-surface-2);
 }
 
 app-admin-workspace .policy-toggle input {
@@ -2024,12 +2024,12 @@ app-admin-workspace .policy-toggle span {
 }
 
 app-admin-workspace .policy-toggle strong {
-    color: #3e4a5a;
+    color: var(--app-text);
     font-size: 11px;
 }
 
 app-admin-workspace .policy-toggle small {
-    color: #778393;
+    color: var(--app-muted);
     font-size: 10px;
     line-height: 1.5;
 }
