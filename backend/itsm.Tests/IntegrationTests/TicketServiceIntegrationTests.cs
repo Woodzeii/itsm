@@ -2071,6 +2071,66 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
             log.TicketId == ticket.Id && log.FieldName == "autoAssigned"));
     }
 
+    [Theory]
+    [InlineData("manager")]
+    [InlineData("admin")]
+    public async Task AutoAssignmentAppliesConfiguredRolesAndExclusions(string role)
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var service = CreateService(scope);
+        var settings = new ServiceDeskSettingsService(scope.Db);
+        var requester = await CreateUserAsync(scope.Db);
+        var actor = await CreateUserAsync(scope.Db, role == "manager" ? "admin" : "manager");
+        var engineer = await CreateUserAsync(scope.Db, "agent");
+        var excluded = await CreateUserAsync(scope.Db, role);
+        var candidate = await CreateUserAsync(scope.Db, role);
+
+        await settings.UpdateAsync(new UpdateServiceDeskSettingsRequest
+        {
+            AutoAssignmentRoles = [role],
+            AutoAssignmentExcludedUserIds = [excluded.Id],
+        }, canManageAdminCreation: true);
+        scope.Db.ChangeTracker.Clear();
+
+        var saved = await settings.GetAsync(canManageAdminCreation: true);
+        Assert.Equal(new[] { role }, saved.AutoAssignmentRoles);
+        Assert.Equal(new[] { excluded.Id }, saved.AutoAssignmentExcludedUserIds);
+
+        var created = await service.CreateAsync(NewTicketRequest(), requester.Id, isStaff: false, isEngineer: false);
+        Assert.Equal(candidate.Id, created.AssigneeId);
+        var manual = await service.AssignAsync(created.Id, new AssignTicketRequest { AssigneeId = engineer.Id }, actor.Id);
+        Assert.Equal(engineer.Id, manual!.AssigneeId);
+        var redistributed = await service.AutoAssignAsync(created.Id, actor.Id);
+        Assert.Equal(candidate.Id, redistributed!.AssigneeId);
+
+        await settings.UpdateAsync(new UpdateServiceDeskSettingsRequest
+        {
+            AutoAssignmentExcludedUserIds = [excluded.Id, candidate.Id],
+        }, canManageAdminCreation: true);
+
+        var unassigned = await service.CreateAsync(NewTicketRequest(), requester.Id, isStaff: false, isEngineer: false);
+        Assert.Null(unassigned.AssigneeId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.AutoAssignAsync(unassigned.Id, actor.Id));
+
+        await service.ReassignTicketsFromUserAsync(candidate.Id, actor.Id);
+        Assert.Null(await scope.Db.Tickets.Where(ticket => ticket.Id == created.Id)
+            .Select(ticket => ticket.AssigneeId).SingleAsync());
+    }
+
+    [Fact]
+    public async Task AutoAssignmentRejectsUnsupportedRolesAndUnknownExclusions()
+    {
+        await using var scope = await fixture.CreateScopeAsync();
+        var settings = new ServiceDeskSettingsService(scope.Db);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => settings.UpdateAsync(
+            new UpdateServiceDeskSettingsRequest { AutoAssignmentRoles = [] }, canManageAdminCreation: true));
+        await Assert.ThrowsAsync<ArgumentException>(() => settings.UpdateAsync(
+            new UpdateServiceDeskSettingsRequest { AutoAssignmentRoles = ["portal_user"] }, canManageAdminCreation: true));
+        await Assert.ThrowsAsync<ArgumentException>(() => settings.UpdateAsync(
+            new UpdateServiceDeskSettingsRequest { AutoAssignmentExcludedUserIds = [int.MaxValue] }, canManageAdminCreation: true));
+    }
+
     [Fact]
     public async Task ManualAutoAssignEndpointReassignsToLeastLoadedAgent()
     {

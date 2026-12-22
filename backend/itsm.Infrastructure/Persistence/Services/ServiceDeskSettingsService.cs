@@ -98,6 +98,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             Holidays = holidays.Where(item => !item.IsWorkDay).Select(item => item.ExceptionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(),
             AssignmentMode = assignment?.Mode ?? "auto",
             ManualAssignerUserId = assignment?.ManualAssignerUserId,
+            AutoAssignmentRoles = assignment?.AutoAssignmentRoles ?? ["agent"],
+            AutoAssignmentExcludedUserIds = assignment?.AutoAssignmentExcludedUserIds ?? [],
             ManualAssignerName = manualAssignerName,
             PortalSlaFields = new PortalSlaVisibilityDto
             {
@@ -172,37 +174,9 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
                 request.Calendar,
                 ct);
 
-        if (request.AssignmentMode is string assignmentMode)
-        {
-            var mode = assignmentMode.Trim().ToLowerInvariant();
-            if (mode is not ("auto" or "manual"))
-                throw new ArgumentException("Режим назначения должен быть auto или manual.");
-
-            var assignerId = mode == "manual" ? request.ManualAssignerUserId : null;
-            if (assignerId is int requestedAssignerId)
-            {
-                var validAssigner = await db.Users.AnyAsync(user =>
-                    user.Id == requestedAssignerId
-                    && user.IsActive
-                    && user.RoleMappings.Any(mapping =>
-                        mapping.Role.Code == "admin"
-                        || mapping.Role.Code == "tenant_owner"
-                        || mapping.Role.Code == "manager"), ct);
-                if (!validAssigner)
-                    throw new ArgumentException("Ответственным за ручное назначение может быть только активный администратор или менеджер.");
-            }
-
-            var setting = await db.AssignmentSettings.FirstOrDefaultAsync(item => item.Id == 1, ct);
-            if (setting is null)
-            {
-                setting = new AssignmentSetting { Id = 1, TenantId = db.CurrentTenantId };
-                db.AssignmentSettings.Add(setting);
-            }
-
-            setting.Mode = mode;
-            setting.ManualAssignerUserId = assignerId;
-            setting.UpdatedAt = DateTimeOffset.UtcNow;
-        }
+        if (request.AssignmentMode is not null || request.AutoAssignmentRoles is not null
+            || request.AutoAssignmentExcludedUserIds is not null)
+            await ApplyAssignmentSettingsAsync(request, ct);
 
         if (request.PortalSlaFields is { } portal)
         {
@@ -545,6 +519,53 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
     private static bool IsSystemStatus(TicketStatus status) =>
         status.Code is "new" or "pending" or "in_progress" or "review" or "closed";
+
+    private async Task ApplyAssignmentSettingsAsync(UpdateServiceDeskSettingsRequest request, CancellationToken ct)
+    {
+        var setting = await db.AssignmentSettings.FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var mode = request.AssignmentMode?.Trim().ToLowerInvariant();
+        if (mode is not null and not ("auto" or "manual"))
+            throw new ArgumentException("Режим назначения должен быть auto или manual.");
+
+        var assignerId = mode == "manual" ? request.ManualAssignerUserId : null;
+        if (assignerId is int requestedAssignerId && !await db.Users.AnyAsync(user =>
+            user.Id == requestedAssignerId
+            && user.IsActive
+            && user.RoleMappings.Any(mapping =>
+                mapping.Role.Code == "admin"
+                || mapping.Role.Code == "tenant_owner"
+                || mapping.Role.Code == "manager"), ct))
+            throw new ArgumentException("Ответственным за ручное назначение может быть только активный администратор или менеджер.");
+
+        var roles = request.AutoAssignmentRoles;
+        if (roles is not null && (roles.Length == 0 || roles.Any(role => role is not ("agent" or "manager" or "admin"))))
+            throw new ArgumentException("Выберите хотя бы одну роль для автораспределения: инженер, руководитель или администратор.");
+
+        var excludedUserIds = request.AutoAssignmentExcludedUserIds;
+        if (excludedUserIds is not null)
+        {
+            var newIds = excludedUserIds.Except(setting?.AutoAssignmentExcludedUserIds ?? []).ToArray();
+            if (newIds.Length > 0 && await db.Users.CountAsync(user => newIds.Contains(user.Id), ct) != newIds.Length)
+                throw new ArgumentException("Из автораспределения можно исключать только пользователей текущего тенанта.");
+        }
+
+        if (setting is null)
+        {
+            setting = new AssignmentSetting { Id = 1, TenantId = db.CurrentTenantId };
+            db.AssignmentSettings.Add(setting);
+        }
+
+        if (mode is not null)
+        {
+            setting.Mode = mode;
+            setting.ManualAssignerUserId = assignerId;
+        }
+        if (roles is not null)
+            setting.AutoAssignmentRoles = roles.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (excludedUserIds is not null)
+            setting.AutoAssignmentExcludedUserIds = excludedUserIds.Distinct().Order().ToArray();
+        setting.UpdatedAt = DateTimeOffset.UtcNow;
+    }
 
     private async Task SaveWorkflowAsync(WorkflowStatus[]? items, Dictionary<string, string[]>? transitions, CancellationToken ct)
     {

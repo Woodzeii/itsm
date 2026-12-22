@@ -284,6 +284,8 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.ToTable("assignment_settings");
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Mode).HasDefaultValue("auto");
+            entity.Property(x => x.AutoAssignmentRoles).HasDefaultValueSql("ARRAY['agent']::text[]");
+            entity.Property(x => x.AutoAssignmentExcludedUserIds).HasDefaultValueSql("ARRAY[]::integer[]");
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
 
             entity.HasOne(x => x.ManualAssigner).WithMany().HasForeignKey(x => x.ManualAssignerUserId).OnDelete(DeleteBehavior.Restrict);

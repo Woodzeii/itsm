@@ -221,6 +221,8 @@ public sealed class ServiceDeskSettingsDto
     public IReadOnlyList<string> Holidays { get; set; } = [];
     public string AssignmentMode { get; set; } = "auto";
     public int? ManualAssignerUserId { get; set; }
+    public string[] AutoAssignmentRoles { get; set; } = ["agent"];
+    public int[] AutoAssignmentExcludedUserIds { get; set; } = [];
     public string? ManualAssignerName { get; set; }
     public PortalSlaVisibilityDto PortalSlaFields { get; set; } = new();
     public PasswordPolicyDto PasswordPolicy { get; set; } = new();
@@ -247,6 +249,8 @@ public sealed class UpdateServiceDeskSettingsRequest
     public IReadOnlyList<string>? Holidays { get; set; }
     public string? AssignmentMode { get; set; }
     public int? ManualAssignerUserId { get; set; }
+    public string[]? AutoAssignmentRoles { get; set; }
+    public int[]? AutoAssignmentExcludedUserIds { get; set; }
     public PortalSlaVisibilityDto? PortalSlaFields { get; set; }
     public UpdatePasswordPolicyRequest? PasswordPolicy { get; set; }
     public IReadOnlyList<CriticalitySettingsItem>? Criticalities { get; set; }

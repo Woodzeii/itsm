@@ -777,6 +777,20 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(users).toEqual([{ id: 1, username: 'admin' }]);
     });
 
+    it('loads all user pages when choosing auto-assignment exclusions', () => {
+        let users: unknown;
+        service.getUsers(true).subscribe(result => users = result);
+
+        const first = { id: 7, username: 'engineer' };
+        const second = { id: 9, username: 'manager' };
+        http.expectOne(`${environment.apiBaseUrl}/users?page=1&pageSize=200`)
+            .flush({ items: [first], total: 201, page: 1, pageSize: 200 });
+        http.expectOne(`${environment.apiBaseUrl}/users?page=2&pageSize=200`)
+            .flush({ items: [second], total: 201, page: 2, pageSize: 200 });
+
+        expect(users).toEqual([first, second]);
+    });
+
     it('uses the user roles endpoint implemented by the backend', () => {
         service.getSystemRoles().subscribe();
 

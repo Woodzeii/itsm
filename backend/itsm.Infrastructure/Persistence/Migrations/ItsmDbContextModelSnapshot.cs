@@ -463,6 +463,20 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
+                    b.PrimitiveCollection<int[]>("AutoAssignmentExcludedUserIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer[]")
+                        .HasColumnName("auto_assignment_excluded_user_ids")
+                        .HasDefaultValueSql("ARRAY[]::integer[]");
+
+                    b.PrimitiveCollection<string[]>("AutoAssignmentRoles")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("auto_assignment_roles")
+                        .HasDefaultValueSql("ARRAY['agent']::text[]");
+
                     b.Property<int?>("ManualAssignerUserId")
                         .HasColumnType("integer")
                         .HasColumnName("manual_assigner_user_id");
@@ -493,6 +507,8 @@ namespace itsm.Infrastructure.Persistence.Migrations
                         {
                             TenantId = 1,
                             Id = 1,
+                            AutoAssignmentExcludedUserIds = new int[0],
+                            AutoAssignmentRoles = new[] { "agent" },
                             Mode = "auto",
                             UpdatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))
                         });
