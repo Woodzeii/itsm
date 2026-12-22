@@ -35,7 +35,6 @@ interface SettingsSnapshot {
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Администрирование</p><h1>{{ pageTitle }}</h1></div></header>
-      @if (showAdminNavigation) { <nav class="admin-nav"><a routerLink="/admin/settings" routerLinkActive="active">Настройки</a><a routerLink="/admin/forms" routerLinkActive="active">Конструктор форм</a><a routerLink="/admin/escalation-policies" routerLinkActive="active">Эскалация</a>@if (canViewReports) { <a routerLink="/admin/reports" routerLinkActive="active">Отчёты</a> }<a routerLink="/admin/users" routerLinkActive="active">Пользователи</a><a routerLink="/dictionaries">Справочники</a><a routerLink="/asset-classes">Классы активов</a></nav> }
       @if (error) { <p class="feedback error">{{ error }}</p> }
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
@@ -47,7 +46,7 @@ interface SettingsSnapshot {
               <h3>{{ group.name }}</h3>
               @for (key of group.pages; track key) {
                 <a [routerLink]="key === 'general' ? '/admin/settings' : '/admin/settings/' + key"
-                   [attr.aria-current]="page === key ? 'page' : null">{{ pages[key][0] }}</a>
+                   [attr.aria-current]="page === key ? 'page' : null"><span class="settings-icon" aria-hidden="true">{{ pages[key][2] }}</span><span>{{ pages[key][0] }}</span></a>
               }
             } @empty { <p>Разделы не найдены</p> }
           </nav>

@@ -1932,17 +1932,52 @@ app-admin-workspace .settings-sidebar {
 }
 
 app-admin-workspace .settings-sidebar h3 {
-    margin: 16px 9px 5px;
-    font-size: 12px;
+    margin: 14px 7px 5px;
+    padding-top: 12px;
+    border-top: 1px solid var(--app-divider);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
     color: var(--app-muted-strong);
 }
 
+app-admin-workspace .settings-sidebar h3:first-of-type {
+    margin-top: 7px;
+    padding-top: 0;
+    border-top: 0;
+}
+
 app-admin-workspace .settings-sidebar a {
-    padding: 10px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 38px;
+    padding: 8px 9px;
     border-radius: 6px;
     color: var(--app-text);
     font-size: 14px;
     text-decoration: none;
+}
+
+app-admin-workspace .settings-sidebar .settings-icon {
+    width: 22px;
+    height: 22px;
+    display: grid;
+    flex: 0 0 22px;
+    place-items: center;
+    border: 1px solid var(--app-border);
+    border-radius: 5px;
+    background: var(--app-surface-2);
+    color: var(--app-muted-strong);
+    font-size: 12px;
+    line-height: 1;
+}
+
+app-admin-workspace .settings-sidebar a[aria-current] .settings-icon {
+    border-color: var(--app-control-active);
+    background: var(--app-selected);
+    color: var(--app-primary);
 }
 
 app-admin-workspace .settings-sidebar a:hover { background: var(--app-hover); }
