@@ -268,6 +268,7 @@ export interface AgentGroupOption {
 }
 
 export type AssignmentSettingMode = 'auto' | 'manual';
+export type AutoAssignmentRole = 'agent' | 'manager' | 'admin';
 
 export interface AssignmentSetting {
     mode: AssignmentSettingMode;
@@ -398,6 +399,8 @@ export interface AdminSettings {
     archivedTicketTypes?: TicketType[];
     assignmentMode: 'automatic' | 'manual';
     manualAssignerUserId?: number | null;
+    autoAssignmentRoles?: AutoAssignmentRole[];
+    autoAssignmentExcludedUserIds?: number[];
     manager: string;
     slaEnabled: boolean;
     slaMode: '24/7' | 'working-hours';

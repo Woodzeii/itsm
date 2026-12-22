@@ -117,7 +117,7 @@ export abstract class WorkspaceApi {
     abstract blockTenant(tenantId: number, request: BlockTenantRequest): Observable<TenantRecord>;
     abstract unblockTenant(tenantId: number): Observable<TenantRecord>;
     abstract deleteTenant(tenantId: number): Observable<void>;
-    abstract getUsers(): Observable<UserRecord[]>;
+    abstract getUsers(allPages?: boolean): Observable<UserRecord[]>;
     abstract getSystemRoles(): Observable<SystemRoleOption[]>;
     abstract createUser(request: CreateUserRequest): Observable<UserRecord>;
     abstract setUserActive(userId: number, isActive: boolean): Observable<UserRecord>;

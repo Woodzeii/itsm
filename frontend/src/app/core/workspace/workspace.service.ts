@@ -106,7 +106,7 @@ export class WorkspaceService {
     blockTenant(tenantId: number, request: BlockTenantRequest) { return this.api.blockTenant(tenantId, request); }
     unblockTenant(tenantId: number) { return this.api.unblockTenant(tenantId); }
     deleteTenant(tenantId: number) { return this.api.deleteTenant(tenantId); }
-    getUsers() { return this.api.getUsers(); }
+    getUsers(allPages?: boolean) { return this.api.getUsers(allPages); }
     getSystemRoles() { return this.api.getSystemRoles(); }
     createUser(request: CreateUserRequest) { return this.api.createUser(request); }
     setUserActive(userId: number, isActive: boolean) { return this.api.setUserActive(userId, isActive); }

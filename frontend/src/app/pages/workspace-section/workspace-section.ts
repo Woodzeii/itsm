@@ -169,7 +169,7 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
         });
         this.workspace.getEscalationAssignees().subscribe({
           next: agents => { this.agents = agents; this.changeDetector.markForCheck(); },
-          error: () => this.showFeedback('error', 'Не удалось загрузить список инженеров.'),
+          error: () => this.showFeedback('error', 'Не удалось загрузить список исполнителей.'),
         });
       }
       this.loadEscalations();
