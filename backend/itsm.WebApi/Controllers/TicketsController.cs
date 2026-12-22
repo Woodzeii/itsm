@@ -44,6 +44,7 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         => Ok(await service.GetPortalTicketTypesAsync(ct));
 
     [HttpGet("repair-assets")]
+    [Authorize(Roles = "admin,tenant_owner,manager,agent")]
     [EndpointSummary("Получить активы пользователя, доступные для заявки на ремонт")]
     [ProducesResponseType(typeof(IReadOnlyList<RepairAssetOptionResponse>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<RepairAssetOptionResponse>>> GetRepairAssets(CancellationToken ct)
@@ -180,6 +181,43 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         catch (InvalidOperationException ex)
         {
             return Conflict(new ProblemDetails { Title = "Переход статуса невозможен", Detail = ex.Message, Status = 409 });
+        }
+    }
+
+    [HttpPost("{ticketRef}/review")]
+    [Authorize(Roles = "portal_user")]
+    [EndpointSummary("Принять или вернуть заявку на доработку")]
+    [ProducesResponseType(typeof(TicketResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TicketResponse>> ReviewPortalTicket(
+        string ticketRef,
+        [FromBody] ReviewPortalTicketRequest request,
+        CancellationToken ct)
+    {
+        var resolvedId = await service.ResolveTicketIdAsync(ticketRef, ct);
+        if (resolvedId is not int id)
+            return NotFound();
+        if (!TryGetUserId(out var userId))
+            return Unauthorized();
+
+        try
+        {
+            var updated = await service.ReviewPortalTicketAsync(id, request, userId, ct);
+            return updated is null ? NotFound() : Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ForbidWithProblem(ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new ProblemDetails { Title = "Некорректная проверка заявки", Detail = ex.Message, Status = 400 });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new ProblemDetails { Title = "Проверка заявки невозможна", Detail = ex.Message, Status = 409 });
         }
     }
 
@@ -320,9 +358,33 @@ public sealed class TicketsController(ITicketService service) : ControllerBase
         return escalations is null ? NotFound() : Ok(escalations);
     }
 
+    [HttpPost("{ticketRef}/escalation/reject")]
+    [Authorize(Roles = "admin,tenant_owner,manager")]
+    public async Task<IActionResult> RejectEscalation(string ticketRef, RejectEscalationRequest request, CancellationToken ct)
+    {
+        if (!TryGetUserId(out var actorId))
+            return Unauthorized();
+        if (await service.ResolveTicketIdAsync(ticketRef, ct) is not int id)
+            return NotFound();
+
+        try
+        {
+            var isAdmin = User.IsInRole("admin") || User.IsInRole("tenant_owner");
+            return await service.RejectEscalationAsync(id, request, actorId, ct, isAdmin) ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ForbidWithProblem(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new ProblemDetails { Title = "Эскалацию нельзя отклонить", Detail = ex.Message, Status = 409 });
+        }
+    }
+
     [HttpPost("{ticketRef}/escalation/accept")]
-    [Authorize(Roles = "admin,tenant_owner,manager,agent")]
-    [EndpointSummary("Принять эскалацию заявки")]
+    [Authorize(Roles = "admin,tenant_owner,manager")]
+    [EndpointSummary("Принять эскалацию под контроль")]
     [ProducesResponseType(typeof(TicketEscalationResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

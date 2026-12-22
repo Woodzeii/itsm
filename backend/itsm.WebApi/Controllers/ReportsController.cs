@@ -1,5 +1,8 @@
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
+using itsm.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,9 +10,21 @@ namespace itsm.WebApi.Controllers;
 
 [ApiController]
 [Route("api/reports")]
-[Authorize]
-public sealed class ReportsController(IReportService reportService) : ControllerBase
+[Authorize(Roles = "tenant_owner,admin,manager,agent")]
+public sealed class ReportsController(IReportService reportService, ItsmDbContext db) : ControllerBase, IAsyncActionFilter
 {
+    async Task IAsyncActionFilter.OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        var roles = await db.Tenants.Where(tenant => tenant.Id == db.CurrentTenantId)
+            .Select(tenant => tenant.ReportAccessRoles).SingleOrDefaultAsync(HttpContext.RequestAborted);
+        if (!User.IsInRole("tenant_owner") && (roles is null || !roles.Any(User.IsInRole)))
+        {
+            context.Result = Forbid();
+            return;
+        }
+        await next();
+    }
+
     [HttpGet]
     [EndpointSummary("Получить сводку отчетов")]
     [ProducesResponseType(typeof(IReadOnlyList<ReportSummaryResponse>), StatusCodes.Status200OK)]

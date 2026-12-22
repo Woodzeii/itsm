@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '../../../environments/environment';
-import { AdminSettings, AssetDetails, Escalation } from './workspace.models';
+import { AdminSettings, AssetDetails, Escalation, Ticket } from './workspace.models';
 import { HttpWorkspaceApiService } from './http-workspace-api.service';
 
 describe('HttpWorkspaceApiService backend contract', () => {
@@ -26,6 +26,29 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(request.request.method).toBe('PUT');
         expect(request.request.body).toEqual({ statusId: 3 });
         request.flush({});
+    });
+
+    it('posts portal ticket review with an optional comment', () => {
+        let reviewed: Ticket | undefined;
+        service.reviewPortalTicket('INC-042', false, 'Please correct the issue.').subscribe(ticket => reviewed = ticket);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/tickets/INC-042/review`);
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toEqual({ accepted: false, comment: 'Please correct the issue.' });
+        request.flush({ id: 42, statusName: 'Ожидает выполнения' });
+
+        expect(reviewed?.status).toBe('Ожидает выполнения');
+    });
+
+    it('loads portal SLA visibility from the portal-accessible endpoint', () => {
+        let visibility: { showReactionTime: boolean; showResolutionTime: boolean } | undefined;
+        service.getPortalSlaVisibility().subscribe(value => visibility = value);
+
+        const request = http.expectOne(`${environment.apiBaseUrl}/sla-settings/portal-visibility`);
+        expect(request.request.method).toBe('GET');
+        request.flush({ showReactionTime: true, showResolutionTime: false });
+
+        expect(visibility).toEqual({ showReactionTime: true, showResolutionTime: false });
     });
 
     it('assigns a ticket with POST and assigneeId', () => {
@@ -53,7 +76,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
         };
         let saved: AdminSettings | undefined;
 
-        service.saveAdminSettings(settings, []).subscribe(result => saved = result);
+        service.saveAdminSettings(settings, [], 'schedule').subscribe(result => saved = result);
 
         const request = http.expectOne(`${environment.apiBaseUrl}/service-desk-settings`);
         expect(request.request.method).toBe('PUT');
@@ -63,6 +86,7 @@ describe('HttpWorkspaceApiService backend contract', () => {
             workingDays: ['Пн', 'Вт'],
             holidays: ['2026-01-01'],
         }));
+        expect(Object.keys(request.request.body).sort()).toEqual(['holidays', 'slaEnabled', 'slaMode', 'workingDays', 'workingHours']);
         request.flush({
             slaEnabled: true,
             slaMode: 'working-hours',

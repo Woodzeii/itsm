@@ -1,6 +1,9 @@
 namespace itsm.Domain.Entities;
+public enum EscalationState { Pending, Controlled, Rejected, Completed }
+
 public class TicketEscalation
 {
+    public EscalationState State { get; set; } = EscalationState.Pending;
     public int Id { get; set; }
     public int TicketId { get; set; }
     public int? InitiatorUserId { get; set; }

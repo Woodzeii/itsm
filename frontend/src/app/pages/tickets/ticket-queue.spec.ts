@@ -289,11 +289,11 @@ describe('TicketQueueComponent real queue', () => {
         const component = createComponent();
         component.select(openTicket);
 
-        expect(component.nextStatus).toEqual({ name: 'Ожидает выполнения', statusId: 2 });
+        expect(component.availableStatuses[0]).toEqual({ name: 'Ожидает выполнения', statusId: 2 });
 
         component.changeStatus(2);
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 2);
-        expect(component.nextStatus).toEqual({ name: 'В работе', statusId: 3 });
+        expect(component.availableStatuses[0]).toEqual({ name: 'В работе', statusId: 3 });
 
         component.changeStatus(3);
         expect(api.changeTicketStatus).toHaveBeenCalledWith('42', 3);
@@ -305,8 +305,7 @@ describe('TicketQueueComponent real queue', () => {
         const escalatedTicket: Ticket = {
             ...openTicket,
             priority: 'Критический',
-            status: 'Эскалирована',
-            statusId: 6,
+            escalationState: 'Pending',
         };
         const escalationHistory = [{
             id: 'h7',
@@ -322,7 +321,8 @@ describe('TicketQueueComponent real queue', () => {
         component.escalate();
 
         expect(api.escalateTicket).toHaveBeenCalledWith('42', 'Инженер ТП');
-        expect(component.selected?.status).toBe('Эскалирована');
+        expect(component.selected?.status).toBe(openTicket.status);
+        expect(component.selected?.escalationState).toBe('Pending');
         expect(component.selected?.priority).toBe('Критический');
         expect(component.selected?.history).toEqual(escalationHistory);
         expect(component.notice).toBe('Заявка успешно эскалирована.');
@@ -469,6 +469,7 @@ describe('TicketQueueComponent real queue', () => {
             { id: 8, username: 'ivan.petrov', fullName: 'Иван Петров', department: 'ИТ', email: 'ivan@itsm.local' },
         ]));
         component.openCreate();
+        component.setRequesterMode('other');
         fixture.detectChanges();
 
         const search = fixture.nativeElement.querySelector('[aria-label="Поиск заявителя по имени"]') as HTMLInputElement;
@@ -478,18 +479,23 @@ describe('TicketQueueComponent real queue', () => {
         expect(component.filteredRequesters.map(requester => requester.fullName)).toEqual(['Иван Петров']);
         fixture.detectChanges();
 
-        let requesterSelect = fixture.nativeElement.querySelector('[name="newTicketRequester"]') as HTMLSelectElement;
-        expect(requesterSelect.options.length).toBe(2);
-        expect(requesterSelect.options[1].textContent).toContain('Иван Петров');
+        let options = fixture.nativeElement.querySelectorAll('.requester-option') as NodeListOf<HTMLButtonElement>;
+        expect(options.length).toBe(1);
+        expect(options[0].textContent).toContain('Иван Петров');
+        options[0].click();
+        expect(component.newTicketRequesterId).toBe('8');
 
-        component.newTicketRequesterId = '8';
         component.onRequesterQueryChange('не найден');
         fixture.detectChanges();
 
         expect(component.newTicketRequesterId).toBe('');
         expect(component.filteredRequesters).toEqual([]);
-        requesterSelect = fixture.nativeElement.querySelector('[name="newTicketRequester"]') as HTMLSelectElement;
-        expect(requesterSelect.options.length).toBe(1);
+        options = fixture.nativeElement.querySelectorAll('.requester-option');
+        expect(options.length).toBe(0);
+        expect(fixture.nativeElement.textContent).toContain('Сотрудники не найдены.');
+        component.setRequesterMode('self');
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('[name="requesterSearch"]')).toBeNull();
     });
 
     it('passes the selected requester when a staff member creates a ticket on behalf of a user', () => {
@@ -500,7 +506,8 @@ describe('TicketQueueComponent real queue', () => {
         component.createTicketForm!.controlFor(component.createTicketForm!.displayedFields[0]!).setValue('Не работает 1С');
         component.createTicketForm!.controlFor(component.createTicketForm!.displayedFields[1]!).setValue('Бухгалтер не может открыть базу');
         component.createTicketForm!.controlFor(component.createTicketForm!.displayedFields[2]!).setValue('Средний');
-        component.newTicketRequesterId = '7';
+        component.setRequesterMode('other');
+        component.selectRequester(7);
 
         component.createTicket();
 

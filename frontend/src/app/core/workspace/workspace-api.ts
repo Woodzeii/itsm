@@ -12,6 +12,7 @@ import {
     BlockTenantRequest,
     UnblockTenantRequest,
     AdminSettings,
+    SettingsSection,
     ServiceDeskHeadSetting,
     EscalationHistoryEntry,
     EscalationHistoryRecord,
@@ -52,7 +53,9 @@ export abstract class WorkspaceApi {
     abstract getAssets(includeWrittenOff?: boolean, stages?: string[], search?: string): Observable<AssetRecord[]>;
     abstract getAssetClasses(): Observable<AssetClassOption[]>;
     abstract getEscalations(): Observable<Escalation[]>;
-    abstract acceptEscalation(ticketRef: string): Observable<void>;
+    abstract rejectEscalation(ticketRef: string, escalationId: number, reason: string): Observable<void>;
+    abstract getEscalationAssignees(): Observable<{ id: number; name: string }[]>;
+    abstract acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number): Observable<void>;
     abstract createTicket(request: CreateTicketRequest): Observable<Ticket>;
     abstract getTicketTypes(): Observable<TicketType[]>;
     abstract saveTicketTypes(ticketTypes: TicketType[]): Observable<TicketType[]>;
@@ -90,7 +93,7 @@ export abstract class WorkspaceApi {
     abstract getEscalationManagerOptions(): Observable<EscalationManagerOption[]>;
     abstract getEscalationHistory(): Observable<EscalationHistoryRecord[]>;
     abstract getAdminSettings(): Observable<AdminSettings>;
-    abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]): Observable<AdminSettings>;
+    abstract saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection): Observable<AdminSettings>;
     abstract getServiceDeskHead(): Observable<ServiceDeskHeadSetting>;
     abstract saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting>;
     abstract getReports(from?: string, to?: string): Observable<ReportSummary[]>;
@@ -102,7 +105,7 @@ export abstract class WorkspaceApi {
     abstract getRequesters(): Observable<RequesterOption[]>;
     abstract createPortalTicket(request: PortalTicketRequest): Observable<Ticket>;
     abstract addPortalComment(ticketId: string, message: string, attachments: File[]): Observable<TicketComment>;
-    abstract reviewPortalTicket(ticketId: string, accepted: boolean): Observable<Ticket>;
+    abstract reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string): Observable<Ticket>;
     abstract createPortalAccount(request: CreatePortalAccountRequest): Observable<string>;
     abstract getTenants(): Observable<TenantRecord[]>;
     abstract getTenant(tenantId: number): Observable<TenantRecord>;

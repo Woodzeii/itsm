@@ -50,7 +50,7 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
 
       <div class="asset-layout">
         <section class="panel register">
-          <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Поиск активов" [(ngModel)]="query" (ngModelChange)="onAssetFiltersChange()" placeholder="Название или ID" /></label></header>
+          <header class="panel-head"><div><h2>Реестр</h2><small>{{ filteredAssets.length }} активов</small></div><label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input aria-label="Поиск активов" [(ngModel)]="query" (ngModelChange)="onAssetFiltersChange()" placeholder="Название или ID" /></label></header>
           <div class="registry-filters">
             <app-multi-select-dropdown
               [options]="lifecycleStageOptionsForDropdown"
@@ -187,8 +187,12 @@ type AssetTab = 'card' | 'history' | 'tickets' | 'movements';
     .registry-filters app-multi-select-dropdown { width:100%; }
     .registry-filters select { min-width:170px; min-height:34px; }
     .panel-head small { color:#929baa; font-size:10px; }
-    .search { display:flex; align-items:center; gap:5px; color:#8792a0; font-size:18px; }
-    .search input { width:130px; height:31px; padding:0 8px; border:1px solid #e0e5eb; border-radius:5px; font-size:10px; }
+    .panel-head { gap:8px; }
+    .panel-head > div { flex:none; }
+    .search { display:flex; align-items:center; gap:6px; min-width:0; width:150px; height:34px; padding:0 8px; box-sizing:border-box; border:1px solid var(--app-border); border-radius:5px; background:var(--app-input-bg); color:var(--app-muted-strong); }
+    .search svg { width:15px; height:15px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+    .search input { flex:1; width:0; min-width:0; padding:0; border:0; outline:0; background:transparent; color:var(--app-text); font-size:10px; }
+    .search:focus-within { outline:2px solid var(--app-primary); outline-offset:2px; }
     .asset-list { max-height:72vh; overflow:auto; }
     .asset-row { width:100%; display:flex; align-items:center; gap:9px; padding:12px; border:0; border-bottom:1px solid #f0f2f5; background:#fff; text-align:left; cursor:pointer; }
     .asset-row:hover,.asset-row.selected { background:#f4f7fc; }

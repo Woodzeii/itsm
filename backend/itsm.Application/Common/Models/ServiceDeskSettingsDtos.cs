@@ -2,6 +2,9 @@ using System.ComponentModel.DataAnnotations;
 
 namespace itsm.Application.Common.Models;
 
+public sealed record PasswordRequirementsResponse(
+    int MinLength, bool RequireDigit, bool RequireUppercase, bool RequireLowercase, bool RequireSpecial);
+
 public sealed class PasswordPolicyDto
 {
     public int MinLength { get; set; } = 8;
@@ -28,7 +31,7 @@ public sealed class UpdatePasswordPolicyRequest
     [Range(1, 3650, ErrorMessage = "Срок действия пароля должен быть положительным.")]
     public int? ExpirationDays { get; set; }
 
-    [Range(1, 100, ErrorMessage = "Число неудачных попыток должно быть положительным.")]
+    [Range(0, 100, ErrorMessage = "Лимит неудачных попыток должен быть от 0 до 100.")]
     public int MaxFailedAttempts { get; set; } = 5;
 
     [Range(1, 1440, ErrorMessage = "Время блокировки должно быть положительным.")]
@@ -200,12 +203,19 @@ public sealed class TicketTypeSettingsItem
     public IReadOnlyList<TicketTypeSlaValueItem>? SlaValues { get; set; }
 }
 
+public sealed record WorkflowStatus(int? Id, string Name, bool PausesSla, bool Immutable = false, int TicketCount = 0);
+
 public sealed class ServiceDeskSettingsDto
 {
+    public WorkflowStatus[]? Statuses { get; set; }
+    public Dictionary<string, string[]>? StatusTransitions { get; set; }
+    public string[]? DisabledDeskPermissions { get; set; }
+    public string[]? ReportAccessRoles { get; set; }
     public bool AllowAdminsCreateAdmins { get; set; }
     public bool CanManageAdminCreation { get; set; }
     public bool SlaEnabled { get; set; }
     public string SlaMode { get; set; } = "24/7";
+    public WorkCalendarDto? Calendar { get; set; }
     public string WorkingHours { get; set; } = "09:00-18:00";
     public IReadOnlyList<string> WorkingDays { get; set; } = [];
     public IReadOnlyList<string> Holidays { get; set; } = [];
@@ -217,15 +227,21 @@ public sealed class ServiceDeskSettingsDto
     public int MaxCriticalityLevels { get; set; } = 5;
     public int MinCriticalityLevels { get; set; } = 3;
     public IReadOnlyList<CriticalityLevelDto> Criticalities { get; set; } = [];
+    public IReadOnlyList<TicketTypeDto> ArchivedTicketTypes { get; set; } = [];
     public IReadOnlyList<TicketTypeDto> TicketTypes { get; set; } = [];
     public IReadOnlyList<string> PortalAccounts { get; set; } = [];
 }
 
 public sealed class UpdateServiceDeskSettingsRequest
 {
+    public WorkflowStatus[]? Statuses { get; set; }
+    public Dictionary<string, string[]>? StatusTransitions { get; set; }
+    public string[]? DisabledDeskPermissions { get; set; }
+    public string[]? ReportAccessRoles { get; set; }
     public bool? AllowAdminsCreateAdmins { get; set; }
     public bool? SlaEnabled { get; set; }
     public string? SlaMode { get; set; }
+    public WorkCalendarDto? Calendar { get; set; }
     public string? WorkingHours { get; set; }
     public IReadOnlyList<string>? WorkingDays { get; set; }
     public IReadOnlyList<string>? Holidays { get; set; }
@@ -236,3 +252,6 @@ public sealed class UpdateServiceDeskSettingsRequest
     public IReadOnlyList<CriticalitySettingsItem>? Criticalities { get; set; }
     public IReadOnlyList<TicketTypeSettingsItem>? TicketTypes { get; set; }
 }
+public sealed record WorkPeriodDto(string Start, string End);
+public sealed record WorkDateDto(DateOnly Date, WorkPeriodDto[] Periods);
+public sealed record WorkCalendarDto(string TimeZone, Dictionary<string, WorkPeriodDto[]> Week, WorkDateDto[] Exceptions);

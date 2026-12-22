@@ -10,7 +10,7 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { downloadTicketAttachment as saveTicketAttachment } from '../../core/workspace/download-ticket-attachment';
-import { AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption, UserRecord } from '../../core/workspace/workspace.models';
+import { escalationLabels, AdminSettings, PortalTicketRequest, PortalTicketType, RequesterOption, TicketAttachment, Ticket, TicketFormDefinition, TicketStatusTransitionOption, UserRecord } from '../../core/workspace/workspace.models';
 import { DynamicTicketFormComponent } from '../../shared/dynamic-ticket-form/dynamic-ticket-form';
 import { MultiSelectDropdownComponent, MultiSelectOption } from '../../shared/multi-select-dropdown/multi-select-dropdown';
 
@@ -34,25 +34,38 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
           @else {
             <label>Тип заявки<select name="newTicketType" required [(ngModel)]="newTicketTypeId" (ngModelChange)="loadCreateForm($event)"><option value="">Выберите тип заявки</option>@for (type of ticketTypes; track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
             @if (canSelectRequester) {
-              <label>Заявитель
-                <input type="search" name="requesterSearch" aria-label="Поиск заявителя по имени"
-                  [(ngModel)]="requesterQuery" (ngModelChange)="onRequesterQueryChange($event)"
-                  placeholder="Начните вводить имя" />
-                <select name="newTicketRequester" [(ngModel)]="newTicketRequesterId">
-                  <option value="">Я — автор заявки</option>
-                  @for (requester of filteredRequesters; track requester.id) {
-                    <option [value]="requester.id">{{ requester.fullName }}@if (requester.department) { · {{ requester.department }} }</option>
+              <fieldset class="requester-field">
+                <legend>Заявитель</legend>
+                <div class="requester-modes">
+                  <label><input type="radio" name="requesterMode" value="self" [ngModel]="requesterMode" (ngModelChange)="setRequesterMode($event)" /> От своего имени</label>
+                  <label><input type="radio" name="requesterMode" value="other" [ngModel]="requesterMode" (ngModelChange)="setRequesterMode($event)" /> От имени сотрудника</label>
+                </div>
+                @if (requesterMode === 'other') {
+                  <label class="requester-search">Поиск сотрудника
+                    <input type="search" name="requesterSearch" aria-label="Поиск заявителя по имени"
+                      [(ngModel)]="requesterQuery" (ngModelChange)="onRequesterQueryChange($event)"
+                      placeholder="Имя или подразделение" autocomplete="off" />
+                  </label>
+                  @if (loadingRequesters) { <small role="status">Загружаем сотрудников…</small> }
+                  @else if (!filteredRequesters.length) { <small role="status">Сотрудники не найдены.</small> }
+                  @else {
+                    <div class="requester-results" aria-label="Сотрудники">
+                      @for (requester of filteredRequesters; track requester.id) {
+                        <button type="button" class="requester-option" [class.selected]="newTicketRequesterId === '' + requester.id"
+                          [attr.aria-pressed]="newTicketRequesterId === '' + requester.id" (click)="selectRequester(requester.id)">
+                          <strong>{{ requester.fullName }}</strong>
+                          @if (requester.department) { <small>{{ requester.department }}</small> }
+                        </button>
+                      }
+                    </div>
                   }
-                </select>
-                @if (loadingRequesters) { <small>Загружаем список пользователей...</small> }
-                @if (!loadingRequesters && requesterQuery.trim() && !filteredRequesters.length) {
-                  <small>Пользователи не найдены.</small>
+                  @if (!newTicketRequesterId) { <small>Выберите сотрудника из списка.</small> }
                 }
-              </label>
+              </fieldset>
             }
             @if (loadingCreateForm) { <p class="empty wide">Загружаем схему формы...</p> }
             @else if (selectedCreateForm) { <app-dynamic-ticket-form class="wide" [definition]="selectedCreateForm" [criticalities]="settings?.criticalities ?? criticalities" [defaultPriority]="settings?.criticalities?.[1] ?? 'Средний'" [includeEngineerFields]="true" [repairAssetSelection]="selectedTicketTypeIsRepair" (validityChange)="createFormValid = $event" /> }
-            <footer class="create-actions"><button class="primary" type="submit" [disabled]="isSubmitting || loadingCreateForm || !selectedCreateForm || !createFormValid">Создать заявку</button><button class="secondary" type="button" (click)="showCreateForm = false">Отмена</button></footer>
+            <footer class="create-actions"><button class="primary" type="submit" [disabled]="isSubmitting || loadingCreateForm || !selectedCreateForm || !createFormValid || (canSelectRequester && requesterMode === 'other' && !newTicketRequesterId)">Создать заявку</button><button class="secondary" type="button" (click)="showCreateForm = false">Отмена</button></footer>
           }
           @if (!loadingTypes && !ticketTypes.length) { <p class="notice error">Нет доступных типов заявок.</p> }
         </form>
@@ -74,7 +87,7 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
           </div>
           <div class="table-scroll"><table><thead><tr><th>Заявка</th><th>Тип</th><th>Критичность</th><th>Статус</th><th>Исполнитель</th><th>SLA реакции</th><th>SLA решения</th></tr></thead><tbody>
             @for (ticket of filteredTickets; track ticket.id) {
-              <tr [class.active]="selected?.id === ticket.id" (click)="select(ticket)"><td><strong>{{ ticket.ticketNumber || ticket.id }}</strong><span>{{ ticket.title }}</span><small>{{ ticket.requester }} · {{ ticket.createdOn || ticket.createdAt }}</small></td><td>{{ ticket.type }}</td><td><span class="tag" [class.high]="ticket.priority === 'Высокий'">{{ ticket.priority }}</span></td><td>{{ ticket.status }}</td><td>{{ ticket.assignee || 'Не назначен' }}</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaDisplayValue(ticket, 'reaction') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaStateLabel(ticket, 'reaction') }}</small>@if (ticket.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.reactionSlaDeadline">{{ ticket.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualReactionTime">{{ ticket.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaDisplayValue(ticket, 'resolution') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaStateLabel(ticket, 'resolution') }}</small>@if (ticket.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.resolutionSlaDeadline">{{ ticket.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualResolutionTime">{{ ticket.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td></tr>
+              <tr [class.active]="selected?.id === ticket.id" (click)="select(ticket)"><td><strong>{{ ticket.ticketNumber || ticket.id }}</strong><span>{{ ticket.title }}</span><small>{{ ticket.requester }} · {{ ticket.createdOn || ticket.createdAt }}</small></td><td>{{ ticket.type }}</td><td><span class="tag" [class.high]="ticket.priority === 'Высокий'">{{ ticket.priority }}</span></td><td>{{ ticket.status }}@if (ticket.escalationState) { <small>Эскалация · {{ escalationLabels[ticket.escalationState] }}</small> }</td><td>{{ ticket.assignee || 'Не назначен' }}</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaDisplayValue(ticket, 'reaction') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'reaction')">{{ slaStateLabel(ticket, 'reaction') }}</small>@if (ticket.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.reactionSlaDeadline">{{ ticket.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualReactionTime">{{ ticket.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td><td><span class="sla-value" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaDisplayValue(ticket, 'resolution') }}</span><small class="sla-state" [ngClass]="'sla-' + slaState(ticket, 'resolution')">{{ slaStateLabel(ticket, 'resolution') }}</small>@if (ticket.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="ticket.resolutionSlaDeadline">{{ ticket.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (ticket.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="ticket.actualResolutionTime">{{ ticket.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</td></tr>
             }
             @if (!filteredTickets.length) { <tr><td colspan="7" class="empty">Заявок по заданным фильтрам нет</td></tr> }
           </tbody></table></div>
@@ -84,12 +97,12 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
         <aside class="panel ticket-detail">
           @if (selected) {
             <header class="detail-heading"><div><p class="eyebrow">{{ selected.ticketNumber || selected.id }} · {{ selected.type }}</p><h2>{{ selected.title }}</h2></div><button class="icon-button" type="button" aria-label="Закрыть карточку" (click)="selected = null">×</button></header>
-            <div class="ticket-facts"><div><small>Автор</small><strong>{{ selected.creatorName || selected.requester }}</strong></div>@if (selected.creatorName) { <div><small>Заявитель</small><strong>{{ selected.requester }}</strong></div> }<div><small>Исполнитель</small><strong>{{ selected.assignee || 'Не назначен' }}</strong></div><div><small>Критичность</small><strong>{{ selected.priority }}</strong></div><div><small>Статус</small><strong>{{ selected.status }}</strong></div><div><small>Реакция</small><strong class="sla-value" [ngClass]="'sla-' + slaState(selected, 'reaction')">{{ slaDisplayValue(selected, 'reaction') }}</strong><small class="sla-state" [ngClass]="'sla-' + slaState(selected, 'reaction')">{{ slaStateLabel(selected, 'reaction') }}</small>@if (selected.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.reactionSlaDeadline">{{ selected.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (selected.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="selected.actualReactionTime">{{ selected.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div><div><small>Решение</small><strong class="sla-value" [ngClass]="'sla-' + slaState(selected, 'resolution')">{{ slaDisplayValue(selected, 'resolution') }}</strong><small class="sla-state" [ngClass]="'sla-' + slaState(selected, 'resolution')">{{ slaStateLabel(selected, 'resolution') }}</small>@if (selected.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.resolutionSlaDeadline">{{ selected.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (selected.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="selected.actualResolutionTime">{{ selected.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div></div>
+            <div class="ticket-facts"><div><small>Автор</small><strong>{{ selected.creatorName || selected.requester }}</strong></div>@if (selected.creatorName) { <div><small>Заявитель</small><strong>{{ selected.requester }}</strong></div> }<div><small>Исполнитель</small><strong>{{ selected.assignee || 'Не назначен' }}</strong></div><div><small>Критичность</small><strong>{{ selected.priority }}</strong></div><div><small>Статус</small><strong>{{ selected.status }}</strong></div>@if (selected.escalationState) { <div><small>Эскалация</small><strong>{{ escalationLabels[selected.escalationState] }}</strong></div> }<div><small>Реакция</small><strong class="sla-value" [ngClass]="'sla-' + slaState(selected, 'reaction')">{{ slaDisplayValue(selected, 'reaction') }}</strong><small class="sla-state" [ngClass]="'sla-' + slaState(selected, 'reaction')">{{ slaStateLabel(selected, 'reaction') }}</small>@if (selected.reactionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.reactionSlaDeadline">{{ selected.reactionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (selected.actualReactionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="selected.actualReactionTime">{{ selected.actualReactionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div><div><small>Решение</small><strong class="sla-value" [ngClass]="'sla-' + slaState(selected, 'resolution')">{{ slaDisplayValue(selected, 'resolution') }}</strong><small class="sla-state" [ngClass]="'sla-' + slaState(selected, 'resolution')">{{ slaStateLabel(selected, 'resolution') }}</small>@if (selected.resolutionSlaDeadline) { <small class="sla-deadline">Срок: <time [attr.datetime]="selected.resolutionSlaDeadline">{{ selected.resolutionSlaDeadline | date:'dd.MM.yyyy HH:mm' }}</time></small> }@if (selected.actualResolutionTime) { <small class="sla-deadline">Остановлен: <time [attr.datetime]="selected.actualResolutionTime">{{ selected.actualResolutionTime | date:'dd.MM.yyyy HH:mm' }}</time></small> }</div></div>
             @if (selectedFormDefinition && fieldsForTicket(selected).length) { <section class="ticket-form-values"><h3>Поля формы</h3>@for (field of fieldsForTicket(selected); track field.id) { <div><small>{{ field.name }}</small><strong>{{ field.value }}</strong></div> }</section> }
             @if (canManageAssignment && selected.status !== 'Закрыта') { <div class="assignment"><label>Исполнитель<select name="assignee" [(ngModel)]="assigneeDraft"><option value="">Выбрать инженера</option>@for (engineer of engineerOptions; track engineer.id) { <option [value]="engineer.id">{{ engineer.name }}</option> }</select></label><button class="secondary" type="button" [disabled]="!assigneeDraft || isAssigning" (click)="assign()">Назначить</button><button class="secondary" type="button" [disabled]="isAssigning" (click)="autoAssign()">Распределить автоматически</button></div> }
-            @if (assignmentSettingLoaded && isEngineer && selected.status !== 'Закрыта' && !canManageAssignment) { <p class="field-note">Исполнителя может менять только ответственный администратор или руководитель.</p> }
-            @if (isEngineer && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
-            @if (nextStatus; as next) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
+            @if (assignmentSettingLoaded && isEngineer && selected.status !== 'Закрыта' && selected.escalationState !== 'Pending' && !canManageAssignment) { <p class="field-note">Исполнителя может менять только ответственный администратор или руководитель.</p> }
+            @if (canEditPriority && selected.status !== 'Закрыта') { <div class="priority-edit"><label>Критичность<select name="priority" [(ngModel)]="priorityDraft">@for (priority of settings?.criticalities ?? []; track priority) { <option [value]="priority">{{ priority }}</option> }</select></label><button class="secondary" type="button" [disabled]="priorityDraft === selected.priority" (click)="changePriority()">Изменить</button></div> }
+            @for (next of availableStatuses; track next.statusId) { <button class="primary transition" type="button" (click)="changeStatus(next.statusId)">Перевести в «{{ next.name }}»</button> }
 
             @if (isEngineer && selected.status !== 'Закрыта') { <button class="outline escalation-action" type="button" [disabled]="isEscalating" (click)="escalate()">{{ isEscalating ? 'Эскалация...' : 'Повысить критичность и эскалировать' }}</button> }
             @if (selected.type === 'Тикет на ремонт' && selected.status !== 'Закрыта') {
@@ -194,16 +207,34 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .create-form label { display:grid; align-content:start; gap:5px; color:#697586; font-size:10px; }
       .create-form input,.create-form select,.create-form textarea { min-width:0; box-sizing:border-box; width:100%; height:36px; min-height:36px; padding:7px 9px; border:1px solid #dfe4ea; border-radius:5px; background:#fff; font-size:10px; }
       .create-form textarea { min-height:72px; resize:vertical; }
+      .requester-field { min-width:0; margin:0; padding:10px 12px; border:1px solid var(--app-border); border-radius:6px; display:grid; gap:9px; }
+      .requester-field legend { padding:0 4px; color:var(--app-muted-strong); font-size:11px; font-weight:600; }
+      .requester-modes { display:flex; flex-wrap:wrap; gap:8px 16px; }
+      .requester-modes label { display:flex; align-items:center; gap:6px; color:var(--app-text); font-size:12px; cursor:pointer; }
+      .requester-modes input { width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--app-primary); }
+      .requester-search { color:var(--app-muted-strong); }
+      .requester-results { max-height:180px; overflow:auto; border:1px solid var(--app-border); border-radius:5px; }
+      .requester-option { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:8px 10px; border:0; border-bottom:1px solid var(--app-divider); background:var(--app-surface); color:var(--app-text); text-align:left; cursor:pointer; }
+      .requester-option:last-child { border-bottom:0; }
+      .requester-option:hover { background:var(--app-hover); }
+      .requester-option.selected { background:var(--app-selected); box-shadow:inset 3px 0 var(--app-primary); }
+      .requester-option strong { font-size:12px; }
+      .requester-field small { color:var(--app-muted-strong); font-size:10px; }
       .create-actions { display:flex; gap:8px; padding-top:10px; border-top:1px solid #edf0f4; }
       .eyebrow { margin:0 0 5px; color:#8a94a2; font-size:10px; } .panel { min-width:0; border:1px solid #e1e6ec; border-radius:8px; background:#fff; }
       .queue-layout { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:14px; align-items:start; }
-      .queue { overflow:hidden; } .filters { display:grid; grid-template-columns:minmax(160px,1.5fr) repeat(4,minmax(120px,1fr)); gap:8px; padding:12px; border-bottom:1px solid #edf0f4; }
+      .queue { overflow:hidden; container-type:inline-size; }
+      .filters { display:grid; grid-template-columns:minmax(160px,1.5fr) repeat(2,minmax(120px,1fr)) minmax(170px,1fr) minmax(120px,1fr); gap:8px; padding:12px; border-bottom:1px solid #edf0f4; }
       input,select,textarea,button { font:inherit; } .filters select,.search { min-width:0; height:34px; padding:0 8px; border:1px solid #e0e5eb; border-radius:5px; background:#fff; color:#596474; font-size:10px; }
       .search { display:flex; align-items:center; gap:6px; background:#f8f9fb; color:#8792a0; font-size:18px; } .search input { width:100%; min-width:0; border:0; outline:0; background:transparent; font-size:10px; }
-      .table-scroll { overflow:auto; } table { width:100%; min-width:900px; border-collapse:collapse; text-align:left; }
-      th { padding:9px 8px; border-bottom:1px solid #edf0f4; color:#9099a6; font-size:9px; text-transform:uppercase; }
-      td { padding:10px 8px; border-bottom:1px solid #f0f2f5; color:#606b79; font-size:9px; white-space:nowrap; }
-      tbody tr { cursor:pointer; } tbody tr:hover,tbody tr.active { background:#f3f7fd; } td:first-child { min-width:205px; white-space:normal; }
+      .table-scroll { overflow:auto; } table { width:100%; table-layout:fixed; border-collapse:collapse; text-align:left; }
+      th { padding:9px 5px; border-bottom:1px solid #edf0f4; color:#9099a6; font-size:9px; text-transform:uppercase; }
+      th:nth-child(1) { width:24%; } th:nth-child(2) { width:10%; } th:nth-child(3) { width:11%; }
+      th:nth-child(4) { width:17%; } th:nth-child(5) { width:12%; } th:nth-child(6),th:nth-child(7) { width:13%; }
+      td { padding:10px 5px; border-bottom:1px solid #f0f2f5; color:#606b79; font-size:9px; white-space:normal; overflow-wrap:anywhere; }
+      td small { display:block; margin-top:3px; }
+      tbody tr { cursor:pointer; } tbody tr:hover,tbody tr.active { background:#f3f7fd; }
+      .table-scroll .sla-deadline { white-space:normal; }
       td:first-child strong { margin-right:6px; color:#3475d1; } td:first-child span { color:#394352; font-weight:600; } td:first-child small { display:block; margin-top:4px; color:#9aa3b1; }
       .tag { padding:3px 6px; border-radius:4px; background:#eff2f5; font-size:9px; } .tag.high { background:#fff2e8; color:#c66c30; }
       footer { padding:10px 13px; color:#8e98a5; font-size:9px; }
@@ -211,8 +242,10 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .detail-heading { align-items:flex-start; } .detail-heading h2 { line-height:1.4; }
       .icon-button { width:27px; height:27px; border:0; border-radius:5px; background:#f2f4f7; color:#637080; cursor:pointer; }
       .ticket-facts { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:15px 0; padding:11px; border-radius:6px; background:#f8f9fb; }
-      .assignment,.priority-edit { display:flex; align-items:end; gap:8px; margin:8px 0; }
-      .assignment label,.priority-edit label { min-width:0; flex:1; display:grid; gap:5px; color:#697586; font-size:9px; }
+      .assignment,.priority-edit { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; margin:8px 0; }
+      .assignment button:last-child { grid-column:1 / -1; justify-content:center; }
+      .assignment select,.priority-edit select { width:100%; min-width:0; }
+      .assignment label,.priority-edit label { min-width:0; grid-template-columns:minmax(0,1fr); display:grid; gap:5px; color:#697586; font-size:9px; }
       .ticket-facts small,.ticket-facts strong { display:block; } .ticket-facts small { margin-bottom:4px; color:#9099a6; font-size:9px; } .ticket-facts strong { color:#45505e; font-size:10px; }
       .sla-deadline { display:block; margin-top:3px; color:#8e98a5; font-size:8px; white-space:nowrap; } .ticket-facts .sla-deadline { margin:3px 0 0; } .sla-value { display:block; font-size:11px; font-weight:700; } .sla-state { display:block; margin-top:2px; font-size:9px; } .sla-running { color:#526179; } .sla-paused { color:#a66a1f; } .sla-completed { color:#198754; } .sla-breached { color:#c0392b; } .sla-pending { color:#7c8797; }
       .primary,.outline,.secondary { min-height:34px; padding:0 10px; border:0; border-radius:5px; cursor:pointer; font-size:10px; font-weight:650; }
@@ -259,11 +292,24 @@ type SlaTimerState = 'pending' | 'running' | 'paused' | 'completed' | 'breached'
       .jump-latest { position:absolute; right:22px; bottom:132px; z-index:2; padding:6px 10px; border:1px solid #8bb2ef; border-radius:16px; background:#eaf2ff; color:#245db0; box-shadow:0 2px 8px rgba(15,23,42,.16); font-size:10px; font-weight:650; cursor:pointer; }
       @keyframes timeline-entry-in { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
       @media (prefers-reduced-motion: reduce) { .history article,.comments article { animation:none; } }
-      @media(max-width:1150px) { .queue-layout { grid-template-columns:1fr; } .ticket-detail { position:static; height:auto; max-height:calc(100vh - 120px); } .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-      @media(max-width:600px) { .page { padding:20px 12px 28px; } .heading { align-items:flex-start; flex-direction:column; } .heading-actions { flex-wrap:wrap; } .create-form { grid-template-columns:1fr; } .create-heading,.wide,.create-actions { grid-column:auto; } .filters { grid-template-columns:1fr; } .ticket-detail { max-height:calc(100vh - 100px); padding:11px; } .comments { max-height:52vh; min-height:260px; } .history-scroll { max-height:22vh; } .composer-options { align-items:flex-start; } .jump-latest { bottom:140px; } }
+      @media(min-width:1151px) and (max-width:1500px) { .queue-layout { grid-template-columns:minmax(0,1fr) 300px; } }
+      @media(max-width:1150px) { .queue-layout { grid-template-columns:1fr; } .ticket-detail { position:static; height:auto; max-height:calc(100vh - 120px); } }
+      @container (max-width:760px) {
+        .filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .search { grid-column:1 / -1; }
+      }
+      @container (max-width:560px) {
+        .table-scroll table { min-width:760px; }
+      }
+      @container (max-width:380px) {
+        .filters { grid-template-columns:minmax(0,1fr); }
+        .filters app-multi-select-dropdown { min-width:0; }
+      }
+      @media(max-width:600px) { .page { padding:20px 12px 28px; } .heading { align-items:flex-start; flex-direction:column; } .heading-actions { flex-wrap:wrap; } .create-form { grid-template-columns:1fr; } .create-heading,.wide,.create-actions { grid-column:auto; } .ticket-detail { max-height:calc(100vh - 100px); padding:11px; } .comments { max-height:52vh; min-height:260px; } .history-scroll { max-height:22vh; } .composer-options { align-items:flex-start; } .jump-latest { bottom:140px; } }
     `],
 })
 export class TicketQueueComponent implements OnInit, OnDestroy {
+    readonly escalationLabels = escalationLabels;
     @ViewChild(DynamicTicketFormComponent) createTicketForm?: DynamicTicketFormComponent;
     @ViewChild('commentsScroll') private commentsScroller?: ElementRef<HTMLDivElement>;
     @ViewChild('historyScroll') private historyScroller?: ElementRef<HTMLDivElement>;
@@ -329,6 +375,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     ticketTypes: PortalTicketType[] = [];
     requesters: RequesterOption[] = [];
     requesterQuery = '';
+    requesterMode: 'self' | 'other' = 'self';
     newTicketRequesterId = '';
     loadingRequesters = false;
     criticalities = ['Низкий', 'Средний', 'Высокий'];
@@ -352,10 +399,16 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
     get filteredRequesters(): RequesterOption[] {
         const query = this.requesterQuery.trim().toLocaleLowerCase();
-        return this.requesters.filter(requester => requester.fullName.toLocaleLowerCase().includes(query));
+        return this.requesters.filter(requester =>
+            [requester.fullName, requester.department, requester.username]
+                .some(value => value?.toLocaleLowerCase().includes(query)));
+    }
+    get canEditPriority(): boolean {
+        return this.isEngineer && !this.settings?.disabledDeskPermissions?.includes('priority.' + this.auth.getRole());
     }
     get canManageAssignment(): boolean {
         const role = this.auth.getActiveRole() ?? this.auth.getRole();
+        if (this.settings?.disabledDeskPermissions?.includes('assign.' + role)) return false;
         if (role !== 'admin' && role !== 'tenant_owner' && role !== 'manager') return false;
         if (!this.assignmentSettingLoaded && this.settings?.manualAssignerUserId == null) return false;
         const requiredAssignerId = this.manualAssignerUserId ?? this.settings?.manualAssignerUserId;
@@ -373,12 +426,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         const selectedId = Number(this.newTicketTypeId);
         return this.ticketTypes.some(type => type.id === selectedId && !!type.repair);
     }
-    get nextStatus(): { name: string; statusId: number } | null {
-        if (!this.selected?.statusId) return null;
-        const transition = this.statusTransitions.find(item => item.fromStatusId === this.selected?.statusId);
-        return transition
-            ? { name: transition.toStatusName, statusId: transition.toStatusId }
-            : null;
+    get availableStatuses(): { name: string; statusId: number }[] {
+        return this.statusTransitions
+            .filter(edge => edge.fromStatusId === this.selected?.statusId)
+            .map(edge => ({ name: edge.toStatusName, statusId: edge.toStatusId }));
     }
     get visibleComments() { return (this.selected?.comments ?? []).filter(comment => !comment.internal || this.canUseInternalComments); }
     historyEventKind(event: string): 'manual' | 'automatic' | 'accepted' | 'ordinary' {
@@ -533,11 +584,12 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     openCreate(): void {
         this.showCreateForm = true;
         this.requesterQuery = '';
+        this.requesterMode = 'self';
         this.newTicketRequesterId = '';
         this.selectedCreateForm = null;
         this.createFormValid = false;
         this.error = '';
-        if (this.isEngineer && !this.requesters.length && !this.loadingRequesters) this.loadRequesters();
+        if (this.canSelectRequester && !this.requesters.length && !this.loadingRequesters) this.loadRequesters();
         if (this.ticketTypes.length) {
             this.loadCreateForm(this.newTicketTypeId);
             return;
@@ -563,6 +615,18 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
                 this.changeDetector.markForCheck();
             },
         });
+    }
+
+    setRequesterMode(mode: 'self' | 'other'): void {
+        this.requesterMode = mode;
+        this.requesterQuery = '';
+        this.newTicketRequesterId = '';
+        this.changeDetector.markForCheck();
+    }
+
+    selectRequester(id: number): void {
+        this.newTicketRequesterId = String(id);
+        this.changeDetector.markForCheck();
     }
 
     onRequesterQueryChange(query: string): void {
@@ -614,6 +678,10 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
     }
 
     createTicket(): void {
+        if (this.canSelectRequester && this.requesterMode === 'other' && !this.newTicketRequesterId) {
+            this.error = 'Выберите сотрудника из списка.';
+            return;
+        }
         const typeId = Number(this.newTicketTypeId);
         const selectedType = this.ticketTypes.find(type => type.id === typeId);
         const formData = this.createTicketForm?.getSubmission();
@@ -632,7 +700,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
             priority: formData.priority,
             fields: formData.fields,
             ...(formData.assetId ? { assetId: formData.assetId } : {}),
-            ...(this.isEngineer && this.newTicketRequesterId ? { requesterId: Number(this.newTicketRequesterId) } : {}),
+            ...(this.canSelectRequester && this.requesterMode === 'other' && this.newTicketRequesterId ? { requesterId: Number(this.newTicketRequesterId) } : {}),
         };
         this.isSubmitting = true;
         this.error = '';
@@ -875,7 +943,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
       this.ticketsApi.changeTicketPriority(this.selected.id, this.priorityDraft).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Критичность изменена на «${ticket.priority}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     changeStatus(statusId: number): void {
-      if (!this.selected || this.nextStatus?.statusId !== statusId) return;
+      if (!this.selected || !this.availableStatuses.some(status => status.statusId === statusId)) return;
       this.ticketsApi.changeTicketStatus(this.selected.id, statusId).subscribe({ next: ticket => { this.updateTicket(ticket); this.notice = `Статус изменен на «${ticket.status}».`; this.changeDetector.markForCheck(); }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } });
     }
     addComment(): void {
@@ -916,7 +984,7 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         });
     }
     escalate(): void {
-        if (!this.selected || this.isEscalating) return;
+        if (!this.selected || this.isEscalating || this.selected.escalationState === 'Pending') return;
 
         const ticketRef = this.selected.ticketNumber || this.selected.id;
         this.isEscalating = true;
@@ -1034,7 +1102,14 @@ export class TicketQueueComponent implements OnInit, OnDestroy {
         }
 
         this.changeDetector.markForCheck();
-    }, error: err => { this.error = err.message; this.changeDetector.markForCheck(); } }); }
+    }, error: err => {
+        if (err.status === 403) {
+            this.tickets = [];
+            this.selected = null;
+        }
+        this.error = err.error?.detail ?? err.message;
+        this.changeDetector.markForCheck();
+    } }); }
     private loadHistory(ticketId: string): void {
         this.loadingHistory = true;
         this.loadingOlderHistory = false;

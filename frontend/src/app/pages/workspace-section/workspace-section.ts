@@ -24,7 +24,42 @@ const ESCALATION_REFRESH_INTERVAL_MS = 10_000;
       <section class="panel"><header class="panel-header"><div><h2>Активные эскалации</h2><p>Заявки, требующие внимания руководителя</p></div><span class="count">{{ escalations.length }}</span></header>
           <div class="tools"><label class="search">⌕<input type="search" [(ngModel)]="query" placeholder="Номер, тема или тип заявки" /></label><select aria-label="Фильтр по критичности" [(ngModel)]="selectedPriority"><option value="">Все уровни критичности</option>@for (priority of escalationPriorities; track priority) { <option [value]="priority">{{ priority }}</option> }</select></div>
           <div class="escalation-list">@for (item of filteredEscalations; track item.escalationId) {
-            <article class="escalation"><span class="alert-icon" aria-hidden="true">!</span><div class="escalation-copy"><strong>{{ item.ticketNumber }} <span>{{ item.title }}</span></strong><small>{{ item.ticketTypeName }} · {{ item.initiatorName || 'Инициатор не указан' }} · {{ item.escalatedAt | date:'short' }}</small></div><span class="tag" [class.critical]="item.criticalityName === 'Критический'" [class.high]="item.criticalityName === 'Высокий'">{{ item.criticalityName || 'Не указана' }}</span>@if (canAcceptEscalations) { <button class="accept-button" type="button" [disabled]="acceptingEscalationId === item.escalationId" (click)="acceptEscalation(item,$event)">{{ acceptingEscalationId === item.escalationId ? 'Принятие...' : 'Принять в работу' }}</button> }<a routerLink="/tickets" [queryParams]="{ q: item.ticketNumber }">Заявка <span aria-hidden="true">→</span></a></article>
+            <article class="escalation">
+              <span class="alert-icon" aria-hidden="true">!</span>
+              <div class="escalation-copy">
+                <strong>{{ item.ticketNumber }} <span>{{ item.title }}</span></strong>
+                <small>{{ item.ticketTypeName }} · {{ item.statusName }} · {{ item.assigneeName || 'Исполнитель не назначен' }}</small>
+                <small>{{ item.reason === 'OnManual' ? item.initiatorName : 'Нарушение SLA' }} · {{ item.escalatedAt | date:'dd.MM.yyyy, HH:mm' }}</small>
+              </div>
+              <span class="tag" [class.critical]="item.isMaximumCriticality">{{ item.criticalityName || 'Не указана' }}</span>
+              @if (canDecide(item)) {
+                @if (canReassign) {
+                <select aria-label="Исполнитель при принятии под контроль" [(ngModel)]="assignments[item.escalationId]" [disabled]="acceptingEscalationId !== null">
+                  <option [ngValue]="undefined">Сохранить исполнителя</option>
+                  <option [ngValue]="userId">Взять на себя</option>
+                  @for (agent of agents; track agent.id) {
+                    @if (agent.id !== userId) { <option [ngValue]="agent.id">{{ agent.name }}</option> }
+                  }
+                </select>
+                }
+                <button class="accept-button" type="button" [disabled]="acceptingEscalationId !== null" (click)="acceptEscalation(item,$event)">
+                  {{ acceptingEscalationId === item.escalationId ? 'Обработка...' : 'Принять под контроль' }}
+                </button>
+              }
+            @if (canReject(item)) {
+              <button type="button" class="reject-button" [disabled]="acceptingEscalationId !== null"
+                (click)="rejectingId = item.escalationId; rejectionReason = ''">Отклонить</button>
+            }
+            <a routerLink="/tickets" [queryParams]="{ q: item.ticketNumber }">Заявка <span aria-hidden="true">→</span></a></article>
+            @if (rejectingId === item.escalationId && canReject(item)) {
+              <form class="rejection" (ngSubmit)="rejectEscalation(item)">
+                <label>Причина отклонения эскалации по заявке {{ item.ticketNumber }}
+                  <textarea name="reason" [(ngModel)]="rejectionReason" [ngModelOptions]="{ standalone: true }" required maxlength="1000" rows="3"></textarea>
+                </label>
+                <button type="submit" class="reject-button" [disabled]="!rejectionReason.trim() || acceptingEscalationId !== null">Подтвердить отклонение</button>
+                <button type="button" (click)="rejectingId = null" [disabled]="acceptingEscalationId !== null">Отмена</button>
+              </form>
+            }
           } @if (!filteredEscalations.length) { <p class="empty">Эскалации не найдены</p> }</div>
         </section>
 
@@ -53,14 +88,19 @@ const ESCALATION_REFRESH_INTERVAL_MS = 10_000;
       .escalation > a { color:#3475d1; font-size:10px; font-weight:600; text-decoration:none; white-space:nowrap; }
       .count { display:grid; min-width:27px; height:27px; place-items:center; border-radius:5px; background:#fff0f0; color:#be4545; font-size:11px; font-weight:700; }
       .escalation-list { padding:4px 16px; }
-      .escalation { display:flex; align-items:center; gap:13px; min-height:70px; border-bottom:1px solid #f0f2f5; }
+      .escalation select { max-width:180px; padding:6px; border:1px solid #dfe4eb; border-radius:4px; font-size:11px; }
+      .escalation { display:flex; flex-wrap:wrap; padding:10px 0; align-items:center; gap:13px; min-height:70px; border-bottom:1px solid #f0f2f5; }
       .escalation:last-child { border-bottom:0; }
       .alert-icon { width:30px; height:30px; flex:0 0 30px; display:grid; place-items:center; border-radius:6px; background:#fff0f0; color:#c84c4c; font-weight:700; }
-      .escalation-copy { min-width:0; flex:1; } .escalation-copy strong { color:#3270cb; font-size:10px; }
+      .escalation-copy { min-width:0; flex:1 1 240px; overflow-wrap:anywhere; } .escalation-copy strong { color:#3270cb; font-size:10px; }
       .escalation-copy strong span { margin-left:7px; color:#394252; font-weight:600; }
       .escalation-copy small { display:block; margin-top:5px; color:#939dab; font-size:10px; }
       .accept-button { padding:6px 9px; border:1px solid #cfe5dc; border-radius:4px; background:#f3fbf7; color:#247755; font-size:10px; cursor:pointer; white-space:nowrap; }
-      .accept-button:disabled { opacity:.6; cursor:wait; }
+      .rejection { padding:14px 0; font-size:12px; }
+      .rejection textarea { display:block; box-sizing:border-box; width:100%; margin:8px 0; padding:8px; border:1px solid #c8d3e2; border-radius:5px; font:inherit; }
+      .rejection button,.reject-button { padding:6px 9px; border:1px solid #dfe4eb; background:white; border-radius:4px; cursor:pointer; font-size:11px; }
+      .reject-button,.rejection .reject-button { margin-right:6px; color:#ae3434; border-color:#efcccc; }
+      .reject-button:disabled,.accept-button:disabled { opacity:.6; cursor:wait; }
       @media(max-width:560px) { .page-heading { align-items:flex-start; flex-direction:column; } .tools { flex-direction:column; } .tools select { width:100%; } .escalation { align-items:flex-start; flex-wrap:wrap; padding:12px 0; } .escalation-copy { flex-basis:calc(100% - 50px); } .escalation > a { margin-left:auto; } }
     `],
 })
@@ -79,7 +119,28 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     loading = true;
     error = '';
     success = '';
-    canAcceptEscalations = false;
+    userId: number | null = null;
+    agents: { id: number; name: string }[] = [];
+    assignments: Record<number, number | undefined> = {};
+
+    private restrictions: string[] = [];
+
+    get canReassign(): boolean {
+      return !this.restrictions.includes('assign.' + this.auth.getRole());
+    }
+
+    canDecide(item: Escalation, action = 'accept'): boolean {
+      if (this.restrictions.includes(action + '.' + this.auth.getRole())) return false;
+      if (!this.userId) return false;
+      if (this.auth.isAdmin()) return item.isMaximumCriticality === true;
+      return this.auth.getRole() === 'manager' && item.managerUserId === this.userId;
+    }
+
+    canReject(item: Escalation): boolean {
+      return this.canDecide(item, 'reject') && item.reason === 'OnManual';
+    }
+    rejectingId: number | null = null;
+    rejectionReason = '';
     acceptingEscalationId: number | null = null;
 
     get escalationPriorities(): string[] {
@@ -97,7 +158,20 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
     }
 
     ngOnInit(): void {
-      this.canAcceptEscalations = this.auth.isAdmin() || this.auth.getRole() === 'agent';
+      this.userId = this.auth.getUserId();
+      if (this.auth.isAdmin() || this.auth.getRole() === 'manager') {
+        this.workspace.getAdminSettings().subscribe({
+          next: settings => {
+            this.restrictions = settings.disabledDeskPermissions ?? [];
+            this.changeDetector.markForCheck();
+          },
+          error: () => this.showFeedback('error', 'Не удалось получить права на эскалации.'),
+        });
+        this.workspace.getEscalationAssignees().subscribe({
+          next: agents => { this.agents = agents; this.changeDetector.markForCheck(); },
+          error: () => this.showFeedback('error', 'Не удалось загрузить список инженеров.'),
+        });
+      }
       this.loadEscalations();
       this.refreshTimer = setInterval(
         () => this.loadEscalations(false),
@@ -112,15 +186,30 @@ export class WorkspaceSectionComponent implements OnInit, OnDestroy {
 
     acceptEscalation(item: Escalation, event: Event): void {
       event.stopPropagation();
+      if (this.canDecide(item)) this.decide(item);
+    }
+
+    rejectEscalation(item: Escalation): void {
+      const reason = this.rejectionReason.trim();
+      if (this.canReject(item) && reason && this.rejectingId === item.escalationId) this.decide(item, reason);
+    }
+
+    private decide(item: Escalation, reason?: string): void {
       if (this.acceptingEscalationId !== null) return;
 
       this.clearFeedback();
       this.acceptingEscalationId = item.escalationId;
-      this.workspace.acceptEscalation(item.ticketNumber).subscribe({
+      const decision = reason
+        ? this.workspace.rejectEscalation(item.ticketNumber, item.escalationId, reason)
+        : this.workspace.acceptEscalation(item.ticketNumber, item.escalationId, this.canReassign ? this.assignments[item.escalationId] : undefined);
+      decision.subscribe({
         next: () => {
           this.acceptedEscalationIds.add(item.escalationId);
           this.escalations = this.escalations.filter(escalation => escalation.escalationId !== item.escalationId);
-          this.showFeedback('success', `Заявка ${item.ticketNumber} принята в работу.`);
+          this.rejectingId = null;
+          this.showFeedback('success', reason
+            ? `Эскалация по заявке ${item.ticketNumber} отклонена.`
+            : `Заявка ${item.ticketNumber} принята под контроль.`);
           this.acceptingEscalationId = null;
           this.changeDetector.markForCheck();
           this.loadEscalations(false);

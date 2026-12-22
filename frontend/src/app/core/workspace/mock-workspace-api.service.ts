@@ -81,9 +81,9 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     ];
 
     private readonly escalations: Escalation[] = [
-        { escalationId: 1, ticketId: 1044, ticketNumber: 'INC-1044', title: 'Медленная работа CRM', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T09:00:00Z', acceptedByUserId: null, acceptedAt: null },
-        { escalationId: 2, ticketId: 1039, ticketNumber: 'INC-1039', title: 'Недоступен файловый сервер', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:30:00Z', acceptedByUserId: null, acceptedAt: null },
-        { escalationId: 3, ticketId: 1031, ticketNumber: 'SR-1031', title: 'Подключение нового офиса', ticketTypeId: 2, ticketTypeName: 'Запрос на обслуживание', statusId: 6, statusName: 'Эскалирована', criticalityLevelId: 2, criticalityName: 'Средний', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:00:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 1, ticketId: 1044, ticketNumber: 'INC-1044', title: 'Медленная работа CRM', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 3, statusName: 'В работе', reason: 'OnSlaBreach:resolution', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T09:00:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 2, ticketId: 1039, ticketNumber: 'INC-1039', title: 'Недоступен файловый сервер', ticketTypeId: 1, ticketTypeName: 'Инцидент', statusId: 3, statusName: 'В работе', reason: 'OnSlaBreach:resolution', criticalityLevelId: 3, criticalityName: 'Высокий', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:30:00Z', acceptedByUserId: null, acceptedAt: null },
+        { escalationId: 3, ticketId: 1031, ticketNumber: 'SR-1031', title: 'Подключение нового офиса', ticketTypeId: 2, ticketTypeName: 'Запрос на обслуживание', statusId: 3, statusName: 'В работе', reason: 'OnSlaBreach:resolution', criticalityLevelId: 2, criticalityName: 'Средний', escalationLevel: 1, assigneeId: null, assigneeName: null, initiatorUserId: null, initiatorName: 'Автоматически (SLA)', escalatedAt: '2026-10-10T08:00:00Z', acceptedByUserId: null, acceptedAt: null },
     ];
 
     private readonly ticketTypes: TicketType[] = [
@@ -282,11 +282,40 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     }
     getAssetClasses(): Observable<AssetClassOption[]> { return of(this.assetClasses.filter(assetClass => assetClass.active).map(assetClass => ({ ...assetClass, attributes: assetClass.attributes.map(attribute => ({ ...attribute, options: [...attribute.options] })) }))); }
     getEscalations(): Observable<Escalation[]> { return of([...this.escalations]); }
-    acceptEscalation(ticketRef: string): Observable<void> {
+    rejectEscalation(ticketRef: string, escalationId: number, reason: string): Observable<void> {
+        const index = this.escalations.findIndex(item => item.ticketNumber === ticketRef && item.escalationId === escalationId);
+        if (index < 0 || !reason.trim()) return this.fail('Проверьте эскалацию и причину отклонения.');
+        if (this.escalations[index].reason !== 'OnManual') return this.fail('Автоматическую эскалацию нельзя отклонить.');
+        const ticket = this.findTicket(ticketRef);
+        const entry = this.escalationHistory.find(item => item.ticketId === ticketRef);
+        if (entry && ticket.priority === entry.newPriority) ticket.priority = entry.previousPriority;
+        ticket.escalationState = 'Rejected';
+        this.escalations.splice(index, 1);
+        this.recordTicketHistory(ticket, 'Эскалация отклонена. Причина: ' + reason, 'Руководитель');
+        return of(undefined);
+    }
+
+    getEscalationAssignees() {
+        const role = this.systemRoles.find(item => item.code === 'agent');
+        return of(this.users.filter(user => user.isActive && role && user.roleIds.includes(role.id))
+            .map(user => ({ id: user.id, name: user.fullName })));
+    }
+    acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number): Observable<void> {
         const index = this.escalations.findIndex(item =>
             item.ticketNumber === ticketRef || String(item.ticketId) === ticketRef,
         );
         if (index < 0) return this.fail(`Эскалация по заявке «${ticketRef}» не найдена.`);
+        const item = this.escalations[index];
+        if (escalationId != null && item.escalationId !== escalationId) return this.fail('Эскалация изменилась.');
+        const ticket = this.tickets.find(value => value.id === item.ticketNumber);
+        if (ticket) {
+            ticket.escalationState = 'Controlled';
+            const user = this.users.find(value => value.id === assigneeId);
+            if (user) {
+                ticket.assigneeId = user.id;
+                ticket.assignee = user.fullName;
+            }
+        }
         this.escalations.splice(index, 1);
         return of(undefined);
     }
@@ -480,8 +509,7 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         if (current < 0) return this.fail(`Критичность «${previousPriority}» отсутствует в настроенной шкале.`);
         const nextPriority = this.settings.criticalities[Math.min(current + 1, this.settings.criticalities.length - 1)] ?? previousPriority;
         ticket.priority = nextPriority;
-        ticket.status = 'Эскалирована';
-        ticket.statusId = 6;
+        ticket.escalationState = 'Pending';
         const head = this.settings.manager || 'Руководитель службы поддержки';
         const recipients = current >= this.settings.criticalities.length - 1 ? [head, 'Администратор'] : [head];
         const entry: EscalationHistoryEntry = { ticketId, initiator, createdAt: this.now(), previousPriority, newPriority: nextPriority, recipients };
@@ -495,7 +523,10 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             title: ticket.title,
             ticketTypeId: Number(ticket.typeId) || 1,
             ticketTypeName: ticket.type ?? '',
-            statusId: ticket.statusId ?? 6,
+            statusId: ticket.statusId ?? 1,
+            reason: 'OnManual',
+            managerUserId: policy?.managerUserId ?? this.serviceDeskHead.userId,
+            isMaximumCriticality: nextPriority === this.settings.criticalities.at(-1),
             statusName: ticket.status,
             criticalityLevelId: null,
             criticalityName: ticket.priority,
@@ -692,15 +723,14 @@ export class MockWorkspaceApiService extends WorkspaceApi {
     getEscalationPolicies(): Observable<EscalationPolicy[]> { return of(this.policies.map(policy => ({ ...policy }))); }
     saveEscalationPolicies(policies: EscalationPolicy[]): Observable<EscalationPolicy[]> { this.policies = policies.map(policy => ({ ...policy })); return of(this.policies); }
     getEscalationManagerOptions(): Observable<EscalationManagerOption[]> {
-        const roleIds = new Set(this.systemRoles.filter(role => role.code === 'agent' || role.code === 'manager').map(role => role.id));
+        const roleIds = new Set(this.systemRoles.filter(role => role.code === 'manager').map(role => role.id));
         return of(this.users
             .filter(user => user.isActive && user.roleIds.some(roleId => roleIds.has(roleId)))
             .map(user => {
-                const managerRole = this.systemRoles.find(role => role.code === 'manager' && user.roleIds.includes(role.id));
                 return {
                     id: user.id,
                     fullName: user.fullName,
-                    roleName: managerRole ? 'Менеджер' : 'Инженер ТП',
+                    roleName: 'Руководитель',
                 };
             }));
     }
@@ -719,11 +749,11 @@ export class MockWorkspaceApiService extends WorkspaceApi {
             acceptedAt: null,
         })));
     }
-    getAdminSettings(): Observable<AdminSettings> { return of({ ...this.settings, criticalities: [...this.settings.criticalities], statuses: this.settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(this.settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...this.settings.workingDays], holidays: [...this.settings.holidays],     portalSlaFields: [...this.settings.portalSlaFields], portalAccounts: [...(this.settings.portalAccounts ?? [])], engineers: [...(this.settings.engineers ?? [])], passwordPolicy: this.settings.passwordPolicy ? { ...this.settings.passwordPolicy } : undefined, reportAccessRoles: [...(this.settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: this.settings.allowAdminsCreateAdmins ?? true }); }
+    getAdminSettings(): Observable<AdminSettings> { return of({ ...this.settings, ticketTypes: structuredClone(this.ticketTypes), criticalities: [...this.settings.criticalities], statuses: this.settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(this.settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...this.settings.workingDays], holidays: [...this.settings.holidays],     portalSlaFields: [...this.settings.portalSlaFields], portalAccounts: [...(this.settings.portalAccounts ?? [])], engineers: [...(this.settings.engineers ?? [])], passwordPolicy: this.settings.passwordPolicy ? { ...this.settings.passwordPolicy } : undefined, reportAccessRoles: [...(this.settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: this.settings.allowAdminsCreateAdmins ?? true }); }
     getServiceDeskHead(): Observable<ServiceDeskHeadSetting> { return of({ ...this.serviceDeskHead }); }
     saveServiceDeskHead(userId: number): Observable<ServiceDeskHeadSetting> {
-        const user = this.users.find(candidate => candidate.id === userId && candidate.isActive && candidate.roleIds.includes(3));
-        if (!user) return this.fail('Руководителем службы поддержки может быть только активный инженер.');
+        const user = this.users.find(candidate => candidate.id === userId && candidate.isActive && candidate.roleIds.includes(4));
+        if (!user) return this.fail('Выберите активного руководителя.');
         this.serviceDeskHead = { userId: user.id, login: user.username, fullName: user.fullName };
         return this.getServiceDeskHead();
     }
@@ -737,6 +767,10 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         const statusNames = new Set(settings.statuses.map(status => status.name));
         if (Object.entries(settings.statusTransitions).some(([source, targets]) => !statusNames.has(source) || targets.some(target => !statusNames.has(target) || target === 'Открыта' || target === source))) return this.fail('Переходы должны ссылаться на существующие статусы и не открывать закрытые заявки заново.');
         this.settings = { ...settings, criticalities: [...settings.criticalities], statuses: settings.statuses.map(status => ({ ...status })), statusTransitions: Object.fromEntries(Object.entries(settings.statusTransitions).map(([status, targets]) => [status, [...targets]])), workingDays: [...settings.workingDays], holidays: [...settings.holidays], portalSlaFields: [...settings.portalSlaFields], portalAccounts: [...(settings.portalAccounts ?? [])], engineers: [...(settings.engineers ?? [])], passwordPolicy: settings.passwordPolicy ? { ...settings.passwordPolicy } : undefined, reportAccessRoles: [...(settings.reportAccessRoles ?? [])], allowAdminsCreateAdmins: settings.allowAdminsCreateAdmins ?? true };
+        if (ticketTypes) {
+            this.settings.archivedTicketTypes = [...(settings.archivedTicketTypes ?? []), ...this.ticketTypes]
+                .filter(type => !ticketTypes.some(active => active.id === type.id));
+        }
         if (ticketTypes) this.ticketTypes.splice(0, this.ticketTypes.length, ...ticketTypes.map(type => ({ ...type, slaByCriticality: type.slaByCriticality ? { ...type.slaByCriticality } : undefined })));
         return this.getAdminSettings();
     }
@@ -809,12 +843,22 @@ export class MockWorkspaceApiService extends WorkspaceApi {
         return this.addTicketComment(ticketId, { author: ticket.requester, message, internal: false }, attachments);
     }
 
-    reviewPortalTicket(ticketId: string, accepted: boolean): Observable<Ticket> {
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string): Observable<Ticket> {
         const ticket = this.findTicket(ticketId);
         if (ticket.requesterLogin !== this.auth.getLogin()) return this.fail('Доступны только собственные заявки.');
         if (ticket.status !== 'Проверка') return this.fail('Заявку можно проверить только в статусе «Проверка».');
         const statusName = accepted ? 'Закрыта' : 'Ожидает выполнения';
         const statusId = this.settings.statuses.findIndex(status => status.name === statusName) + 1;
+        if (!accepted && comment?.trim()) {
+            ticket.comments = [...(ticket.comments ?? []), {
+                id: this.id('comment'),
+                author: ticket.requester,
+                message: comment.trim(),
+                createdAt: this.now(),
+                internal: false,
+                attachments: [],
+            }];
+        }
         return this.changeTicketStatus(ticketId, statusId);
     }
 

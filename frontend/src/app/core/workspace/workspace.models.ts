@@ -4,7 +4,15 @@ export interface WorkspaceMetric {
     change: string;
 }
 
+export const escalationLabels = {
+    Pending: 'Ожидает рассмотрения',
+    Controlled: 'Под контролем',
+    Rejected: 'Отклонена',
+    Completed: 'Завершена',
+} as const;
+
 export interface Ticket {
+    escalationState?: keyof typeof escalationLabels | null;
     id: string;
     title: string;
     requester: string;
@@ -50,6 +58,11 @@ export interface TicketStatusTransitionOption {
     toStatusName: string;
 }
 
+export interface PortalSlaVisibility {
+    showReactionTime: boolean;
+    showResolutionTime: boolean;
+}
+
 export interface TicketComment {
     id: string;
     author: string;
@@ -81,7 +94,7 @@ export interface TicketType {
     slaEnabled: boolean;
     reactionSla: string;
     resolutionSla: string;
-    slaByCriticality?: Record<string, { reaction: string; resolution: string }>;
+    slaByCriticality?: Record<string, { reaction: string; resolution: string; disabled?: boolean }>;
     slaValues?: { criticalityLevelId: number | null; criticalityName: string; reactionTimeMinutes: number | null; resolutionTimeMinutes: number | null; isDisabled: boolean }[];
     activeTicketCount?: number;
 }
@@ -210,6 +223,9 @@ export interface AssetMovementRequest {
 }
 
 export interface Escalation {
+    reason?: string;
+    isMaximumCriticality?: boolean;
+    managerUserId?: number | null;
     escalationId: number;
     ticketId: number;
     ticketNumber: string;
@@ -345,6 +361,7 @@ export interface EscalationManagerOption {
 }
 
 export interface EscalationHistoryRecord {
+    state?: keyof typeof escalationLabels;
     id: number;
     ticketNumber: string;
     ticketTitle: string;
@@ -367,7 +384,18 @@ export interface EscalationHistoryEntry {
     recipients: string[];
 }
 
+export type SettingsSection = 'general' | 'schedule' | 'reports' | 'criticality' | 'statuses'
+    | 'ticket-types' | 'passwords' | 'portal-sla';
+
+export interface WorkPeriod { start: string; end: string }
 export interface AdminSettings {
+    calendar?: {
+        timeZone: string;
+        week: Record<string, WorkPeriod[]>;
+        exceptions: { date: string; periods: WorkPeriod[] }[];
+    };
+    ticketTypes?: TicketType[];
+    archivedTicketTypes?: TicketType[];
     assignmentMode: 'automatic' | 'manual';
     manualAssignerUserId?: number | null;
     manager: string;
@@ -381,13 +409,14 @@ export interface AdminSettings {
     maxCriticalityLevels?: number;
     minCriticalityLevels?: number;
     canManageAdminCreation?: boolean;
-    statuses: { name: string; pausesSla: boolean; immutable: boolean }[];
+    statuses: { id?: number | null; name: string; pausesSla: boolean; immutable: boolean; ticketCount?: number }[];
     statusTransitions: Record<string, string[]>;
     portalSlaFields: string[];
     portalAccounts?: string[];
     engineers?: string[];
     tenantMode?: 'on-premise' | 'saas';
     passwordPolicy?: { minLength: number; requireDigit?: boolean; requireUppercase: boolean; requireLowercase?: boolean; requireSpecial: boolean; expiryDays: number; maxFailedAttempts: number; lockoutMinutes: number };
+    disabledDeskPermissions?: string[];
     reportAccessRoles?: string[];
     allowAdminsCreateAdmins?: boolean;
     twoFactorMode?: 'all' | 'admins' | 'optional';

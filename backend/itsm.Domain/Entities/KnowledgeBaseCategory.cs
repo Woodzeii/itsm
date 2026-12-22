@@ -9,5 +9,7 @@ public class KnowledgeBaseCategory : IMultiTenant
 
     [MaxLength(100)]
     public string Name { get; set; } = string.Empty;
+    [MaxLength(7)]
+    public string Color { get; set; } = "#64748b";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

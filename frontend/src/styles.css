@@ -1009,18 +1009,6 @@ html[data-theme='dark'] app-root :is(button.secondary, button.quiet, button.outl
     color: var(--app-text) !important;
 }
 
-html[data-theme='dark'] app-root :is(button, [role='button']):not(.primary):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button) {
-    background-color: var(--app-surface-2) !important;
-    border-color: var(--app-border) !important;
-    color: var(--app-muted-strong) !important;
-}
-
-html[data-theme='dark'] app-root :is(button, [role='button']):not(.primary):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button):is(:hover, :focus-visible) {
-    background-color: var(--app-hover) !important;
-    border-color: var(--app-primary) !important;
-    color: var(--app-text) !important;
-}
-
 html[data-theme='dark'] app-root :is(.tag, .badge, .priority, .status:not(.blocked), .stage, .owner-badge) {
     background-color: var(--app-surface-2) !important;
     border-color: var(--app-border) !important;
@@ -1117,11 +1105,6 @@ html[data-theme='dark'] .mat-mdc-form-field {
     color: var(--app-text) !important;
 }
 
-html[data-theme='dark'] app-root *,
-html[data-theme='dark'] .cdk-overlay-container * {
-    border-color: var(--app-divider) !important;
-}
-
 html[data-theme='dark'] app-root .admin-nav a.active,
 html[data-theme='dark'] app-root .tabs button.active,
 html[data-theme='dark'] app-root .option.selected,
@@ -1139,28 +1122,6 @@ html[data-theme='dark'] app-root :is(.success, .notice.success, .feedback.succes
 
 html[data-theme='dark'] app-root :is(.quota-warning, .tag.attention) {
     border-color: var(--app-warning-border) !important;
-}
-
-html[data-theme='dark'] app-root button:not(:disabled):not([aria-disabled='true']):not(.primary):not(.primary-button):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button):not(.tabs button),
-html[data-theme='dark'] app-root [role='button']:not([aria-disabled='true']):not(.primary):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button) {
-    box-shadow: inset 0 0 0 1px var(--app-control-border);
-    cursor: pointer;
-    font-weight: 600;
-    transition: background-color .16s ease, box-shadow .16s ease, color .16s ease, transform .16s ease;
-}
-
-html[data-theme='dark'] app-root button:not(:disabled):not([aria-disabled='true']):not(.primary):not(.primary-button):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button):not(.tabs button):hover,
-html[data-theme='dark'] app-root [role='button']:not([aria-disabled='true']):not(.primary):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button):hover {
-    background-color: var(--app-control-hover) !important;
-    box-shadow: inset 0 0 0 1px var(--app-primary), 0 2px 8px rgb(0 0 0 / 22%);
-    color: var(--app-text) !important;
-    transform: translateY(-1px);
-}
-
-html[data-theme='dark'] app-root button:not(:disabled):not([aria-disabled='true']):not(.primary):not(.primary-button):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button):not(.tabs button):active,
-html[data-theme='dark'] app-root [role='button']:not([aria-disabled='true']):not(.primary):not(.danger):not(.icon-action):not(.remove):not(.delete):not(.escalate-button):active {
-    background-color: var(--app-control-active) !important;
-    transform: translateY(0);
 }
 
 html[data-theme='dark'] app-root button.primary,
@@ -1943,175 +1904,104 @@ app-admin-workspace .archived-types > div span {
     flex: 1;
 }
 
-app-admin-workspace .settings-cards {
+app-admin-workspace .settings-layout {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    gap: 14px;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
 }
 
-app-admin-workspace .settings-card {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 0;
-    padding: 18px 16px;
-    border: 1px solid #e2e7ed;
-    border-radius: 12px;
-    background: linear-gradient(145deg, #fff, #f8faff);
-    cursor: pointer;
-    transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
-}
-
-app-admin-workspace .settings-card:hover,
-app-admin-workspace .settings-card:focus-visible {
-    transform: translateY(-2px);
-    border-color: #a9c5ed;
-    box-shadow: 0 8px 20px rgba(32, 66, 112, .1);
-    outline: none;
-}
-
-app-admin-workspace .card-icon {
-    width: 44px;
-    height: 44px;
-    flex: 0 0 44px;
+app-admin-workspace .settings-sidebar {
     display: grid;
-    place-items: center;
-    border-radius: 12px;
-    background: linear-gradient(145deg, #edf4ff, #e2edff);
-    font-size: 20px;
-}
-
-app-admin-workspace .card-body {
-    flex: 1;
+    padding: 14px;
+    gap: 3px;
     min-width: 0;
 }
 
-app-admin-workspace .card-body h3 {
-    margin: 0 0 5px;
-    color: #344052;
-    font-size: 13px;
+app-admin-workspace .settings-sidebar h3 {
+    margin: 16px 9px 5px;
+    font-size: 12px;
+    color: var(--app-muted-strong);
 }
 
-app-admin-workspace .card-body p {
-    margin: 0;
-    color: #7b8796;
-    font-size: 10px;
-    line-height: 1.45;
+app-admin-workspace .settings-sidebar a {
+    padding: 10px;
+    border-radius: 6px;
+    color: var(--app-text);
+    font-size: 14px;
+    text-decoration: none;
 }
 
-app-admin-workspace .card-arrow {
-    color: #8d9aad;
-    font-size: 24px;
-    line-height: 1;
-    transition: transform 160ms ease;
-}
-
-app-admin-workspace .settings-card:hover .card-arrow {
-    transform: translateX(3px);
-}
-
-app-admin-workspace .modal-backdrop {
-    position: fixed;
-    z-index: 100;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-    background: rgba(20, 28, 40, .45);
-    backdrop-filter: blur(4px);
-    animation: modalFadeIn 160ms ease both;
-}
-
-app-admin-workspace .modal {
-    display: flex;
-    flex-direction: column;
-    width: min(560px, 100%);
-    max-height: calc(100vh - 40px);
-    overflow: hidden;
-    border: 1px solid #e0e5ec;
-    border-radius: 14px;
-    background: #fff;
-    box-shadow: 0 20px 60px rgba(20, 28, 40, .22);
-    animation: modalSlideUp 180ms ease both;
-}
-
-app-admin-workspace .modal.modal-wide {
-    width: min(820px, 100%);
-}
-
-app-admin-workspace .modal > header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 20px 22px 14px;
-    border-bottom: 1px solid #edf0f4;
-}
-
-app-admin-workspace .modal > header h2 {
-    font-size: 16px;
-}
-
-app-admin-workspace .modal-subtitle {
-    margin: 5px 0 0;
-    color: #8993a1;
-    font-size: 10px;
-}
-
-app-admin-workspace .modal-content {
-    flex: 1;
-    overflow-y: auto;
-    padding: 20px 22px;
-}
-
-app-admin-workspace .modal-content .field-grid,
-app-admin-workspace .modal-content .list-editor,
-app-admin-workspace .modal-content .status-list,
-app-admin-workspace .modal-content .transition-matrix,
-app-admin-workspace .modal-content .type-list {
-    padding-right: 0;
-    padding-left: 0;
-}
-
-app-admin-workspace .modal-content .add-row {
-    margin-right: 0;
-    margin-left: 0;
-}
-
-app-admin-workspace .modal > footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    padding: 14px 22px;
-    border-top: 1px solid #e3e7ed;
-    background: #fafbfc;
-}
-
-app-admin-workspace .modal .primary,
-app-admin-workspace .modal .quiet {
-    min-height: 36px;
-    padding: 0 14px;
-    border-radius: 8px;
-    font-size: 10px;
+app-admin-workspace .settings-sidebar a:hover { background: var(--app-hover); }
+app-admin-workspace .settings-sidebar a[aria-current] {
+    background: var(--app-selected);
+    color: var(--app-primary);
     font-weight: 600;
+}
+
+app-admin-workspace .settings-fields {
+    margin: 0;
+    border: 0;
+    min-width: 0;
+    padding: 6px;
+    overflow-x: auto;
+}
+
+app-admin-workspace .settings-fields .field-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    align-items: end;
+}
+
+app-admin-workspace .settings-fields :is(input, select, label),
+app-admin-workspace .settings-sidebar input {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+app-admin-workspace .settings-panel > footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 14px 20px;
+    background: var(--app-surface);
+    border-top: 1px solid var(--app-border);
+    border-radius: 0 0 7px 7px;
+}
+
+app-admin-workspace .settings-panel > footer span {
+    margin-right: auto;
+    font-size: 13px;
+    color: var(--app-muted-strong);
+}
+
+app-admin-workspace .settings-panel > footer button {
+    border: 1px solid var(--app-border);
+    border-radius: 6px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    padding: 10px 16px;
     cursor: pointer;
 }
 
-app-admin-workspace .modal .primary {
-    border: 0;
-    background: linear-gradient(135deg, #3478dc, #2563eb);
-    color: #fff;
+app-admin-workspace .settings-panel > footer button.primary {
+    background: var(--app-action-bg);
+    color: white;
 }
 
-app-admin-workspace .modal .primary:disabled {
+app-admin-workspace .settings-panel > footer button:disabled {
     opacity: .55;
     cursor: not-allowed;
 }
 
-app-admin-workspace .modal .quiet {
-    border: 1px solid #dfe4ea;
-    background: #fff;
-    color: #536173;
+@media (max-width: 1000px) {
+    app-admin-workspace .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    app-admin-workspace .settings-sidebar { max-height: 32vh; overflow-y: auto; }
+    app-admin-workspace .settings-panel > footer span:not(:empty) { width: 100%; }
 }
 
 app-admin-workspace .policy-toggle {
@@ -2367,42 +2257,161 @@ html[data-theme='dark'] app-admin-workspace .archived-types {
     color: var(--app-text);
 }
 
-html[data-theme='dark'] app-admin-workspace .settings-card {
-    border-color: var(--app-border);
-    background: linear-gradient(145deg, var(--app-surface), var(--app-surface-alt));
+app-admin-workspace .matrix-scroll { overflow: auto; max-height: 65vh; }
+app-admin-workspace .settings-matrix { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+app-admin-workspace .settings-matrix :is(th,td) {
+    padding: 12px; min-width: 135px; text-align: left; vertical-align: top;
+    border: 1px solid var(--app-border); background: var(--app-surface);
+}
+app-admin-workspace .settings-matrix th:first-child { position: sticky; left: 0; z-index: 1; min-width: 175px; }
+app-admin-workspace .settings-matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--app-surface-2); }
+app-admin-workspace .settings-matrix thead th:first-child { z-index: 3; }
+app-admin-workspace .settings-matrix .type-top { display: grid; gap: 8px; margin-bottom: 10px; }
+app-admin-workspace .settings-matrix td.invalid { background: var(--app-error-bg); color: var(--app-error-text); }
+app-admin-workspace .settings-matrix label { margin-bottom: 8px; }
+@media (max-width: 650px) {
+    app-admin-workspace .settings-matrix tbody th:first-child { position: static; }
 }
 
-html[data-theme='dark'] app-admin-workspace .card-body h3 {
+app-admin-workspace .schedule-line {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 10px; border-bottom: 1px solid var(--app-divider);
+}
+app-admin-workspace .schedule-line strong { min-width: 40px; }
+app-admin-workspace .schedule-line input { width: auto; }
+
+app-admin-workspace .calendar-month {
+    display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; text-align: center; margin: 12px 0;
+}
+app-admin-workspace .calendar-month button { min-width: 0; padding: 6px 0; }
+app-admin-workspace .calendar-month .exception { background: var(--app-selected); color: var(--app-primary); }
+app-admin-workspace .calendar-month small { display: block; overflow-wrap: anywhere; }
+
+app-admin-workspace .workflow-map {
+    display: grid; grid-template-columns: 1fr minmax(80px, 22%) 1fr;
+    align-items: center; gap: 12px; text-align: center; overflow-wrap: anywhere;
+}
+app-admin-workspace .workflow-map button {
+    display: block; width: 100%; padding: 10px; margin: 6px 0; border-radius: 8px;
+    background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border);
+}
+app-admin-workspace .workflow-map button[aria-pressed=true] {
+    background: var(--app-selected); border-color: var(--app-primary); font-weight: bold;
+}
+app-admin-workspace .workflow-map small { display: block; color: var(--app-muted-strong); }
+
+app-admin-workspace .audit-item {
+    padding: 14px; border-bottom: 1px solid var(--app-divider); overflow-wrap: anywhere;
+}
+app-admin-workspace .audit-item summary { cursor: pointer; font-weight: 600; }
+app-admin-workspace .audit-item strong { display: inline-block; min-width: 165px; }
+
+/* База знаний: содержимое Markdown и текущий выбор в тёмной теме. */
+html[data-theme='dark'] app-knowledge-base .article-content,
+html[data-theme='dark'] app-knowledge-base .article-content :is(li, th, td, blockquote, code) {
+    color: var(--app-text) !important;
+    border-color: var(--app-border) !important;
+}
+
+html[data-theme='dark'] app-knowledge-base .article-content :is(th, blockquote, code) {
+    background: var(--app-surface-2) !important;
+}
+
+html[data-theme='dark'] app-knowledge-base .article-content pre {
+    background: var(--app-input-bg) !important;
+    color: var(--app-text) !important;
+}
+html[data-theme='dark'] app-knowledge-base .article-content pre code {
+    background: transparent !important;
+}
+html[data-theme='dark'] app-knowledge-base :is(.article-head, .attachments, .categories, .search) {
+    border-color: var(--app-divider) !important;
+}
+
+
+/* Preserve transparent controls and style floating menus. */
+html[data-theme='dark'] app-root .search input {
+    background: transparent !important;
+    border: 0 !important;
+    outline: none !important;
+}
+html[data-theme='dark'] app-root .search:focus-within {
+    outline: 2px solid var(--app-primary);
+    outline-offset: 2px;
+}
+html[data-theme='dark'] app-layout :is(.profile-menu, .notification-dropdown) {
+    background: var(--app-surface) !important;
+    border-color: var(--app-border) !important;
     color: var(--app-text);
 }
-
-@media (max-width: 640px) {
-    app-admin-workspace .settings-cards {
-        grid-template-columns: 1fr;
-    }
-
-    app-admin-workspace .modal-backdrop {
-        align-items: end;
-        padding: 0;
-    }
-
-    app-admin-workspace .modal,
-    app-admin-workspace .modal.modal-wide {
-        width: 100%;
-        max-height: 90vh;
-        max-height: 90dvh;
-        border-radius: 14px 14px 0 0;
-    }
-
-    app-admin-workspace .modal > header {
-        padding: 18px 18px 13px;
-    }
-
-    app-admin-workspace .modal-content {
-        padding: 16px 18px;
-    }
-
-    app-admin-workspace .modal > footer {
-        padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
-    }
+html[data-theme='dark'] app-layout :is(.profile-menu a, .profile-menu button, .notification-item, .profile-trigger) {
+    background: transparent !important;
+    color: var(--app-text) !important;
+    box-shadow: none !important;
+}
+html[data-theme='dark'] app-layout button.notification-button,
+html[data-theme='dark'] app-layout button.notification-button:is(:hover, :focus-visible, :active, [aria-expanded='true']) {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    color: var(--app-muted-strong) !important;
+}
+html[data-theme='dark'] app-layout button.notification-button:is(:hover, [aria-expanded='true']) {
+    color: var(--app-primary) !important;
+}
+html[data-theme='dark'] app-layout :is(.profile-menu a, .profile-menu button, .notification-item):hover {
+    background: var(--app-hover) !important;
+}
+html[data-theme='dark'] app-layout .notification-item.unread {
+    background: var(--app-selected) !important;
+}
+html[data-theme='dark'] app-admin-workspace .report-open {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+html[data-theme='dark'] app-admin-workspace .report-icon {
+    background: var(--app-selected) !important;
+    color: var(--app-primary) !important;
+}
+html[data-theme='dark'] app-workspace-section .alert-icon {
+    background: var(--app-error-bg) !important;
+    color: var(--app-error-text) !important;
+}
+html[data-theme='dark'] app-ticket-queue :is(.history-event, .timeline-message, .timeline-author, .ticket-facts strong, .comments article strong, td:first-child span) {
+    color: var(--app-text) !important;
+}
+html[data-theme='dark'] app-ticket-queue :is(.comments article, .comment-composer) {
+    background: var(--app-surface-2) !important;
+}
+html[data-theme='dark'] app-ticket-queue .comments article.internal {
+    background: var(--app-warning-bg) !important;
+}
+html[data-theme='dark'] app-overview .period-switch {
+    background: var(--app-input-bg);
+}
+html[data-theme='dark'] app-overview .period-switch button {
+    background: transparent;
+    color: var(--app-muted-strong);
+}
+html[data-theme='dark'] app-overview .period-switch button.selected {
+    background: var(--app-selected);
+    color: var(--app-primary);
+    box-shadow: none;
+}
+html[data-theme='dark'] app-overview .quick-panel > a {
+    color: var(--app-muted-strong);
+    border-color: var(--app-divider);
+}
+html[data-theme='dark'] app-overview .grid-line,
+html[data-theme='dark'] app-overview .chart-plot::after {
+    border-color: var(--app-divider);
+}
+html[data-theme='dark'] :is(app-self-service-portal .request-form, app-self-service-portal .detail-main,
+    app-self-service-portal .actions-panel, app-assignment-history .panel, app-change-password .card,
+    app-tenant-management .create-modal, app-tenant-management .password-modal,
+    app-dictionaries .create-dialog, app-knowledge-base .kb-modal) {
+    background: var(--app-surface) !important;
+    color: var(--app-text) !important;
+    border-color: var(--app-border) !important;
 }

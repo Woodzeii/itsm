@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { marked } from 'marked';
-import { Subject, catchError, debounceTime, distinctUntilChanged, forkJoin, map, merge, of, switchMap, takeUntil, tap, timeout } from 'rxjs';
+import { Subject, catchError, debounceTime, distinctUntilChanged, forkJoin, map, of, switchMap, takeUntil, tap, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 
@@ -21,6 +21,22 @@ interface KnowledgeArticle {
     updatedAt: string;
 }
 
+type SearchableArticle = Pick<KnowledgeArticle, 'title' | 'category' | 'content'>;
+
+export function searchArticles<T extends SearchableArticle>(articles: T[], query: string): T[] {
+    const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е').trim();
+    const phrase = normalize(query);
+    if (!phrase) return articles;
+    const words = phrase.split(/\s+/);
+    return articles.flatMap(article => {
+        const title = normalize(article.title);
+        const text = normalize(article.category + ' ' + article.content);
+        if (!words.every(word => title.includes(word) || text.includes(word))) return [];
+        const score = title.includes(phrase) ? words.length + 1 : words.filter(word => title.includes(word)).length;
+        return [{ article, score }];
+    }).sort((a, b) => b.score - a.score).map(hit => hit.article);
+}
+
 interface KnowledgeImportDraft {
     title: string;
     content: string;
@@ -31,6 +47,7 @@ interface KnowledgeImportDraft {
 interface KnowledgeCategory {
     id: number;
     name: string;
+    color: string;
 }
 
 interface KnowledgeAttachment {
@@ -114,12 +131,13 @@ interface KnowledgeAttachment {
         <aside class="panel navigation">
           <label class="search">
             <span aria-hidden="true">⌕</span>
-            <input [(ngModel)]="query" (ngModelChange)="onSearchChange()" placeholder="Поиск по названию или содержимому" aria-label="Поиск статей" />
+            <input [(ngModel)]="query" (ngModelChange)="onSearchChange()" type="search" placeholder="Поиск по статьям и разделам" aria-label="Поиск статей" />
           </label>
 
           <nav class="categories" aria-label="Категории статей">
             @for (category of categories; track category) {
-              <button type="button" [class.active]="selectedCategory === category" (click)="selectCategory(category)">
+              <button type="button" [class.active]="selectedCategory === category" [style.--category-color]="categoryColor(category)" (click)="selectCategory(category)">
+                @if (category !== 'Все') { <span class="category-dot" aria-hidden="true"></span> }
                 {{ category }}
                 <span>
                   @if (listLoading) { ... } @else { {{ countByCategory(category) }} }
@@ -133,12 +151,10 @@ interface KnowledgeAttachment {
               <p class="loading-list">Загрузка списка...</p>
             } @else {
             @for (article of filteredArticles; track article.id) {
-              <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" (click)="selectArticle(article)">
+              <button type="button" class="article-row" [class.selected]="selectedArticleId === article.id" [style.--category-color]="categoryColor(article.category || 'Без категории')" (click)="selectArticle(article)">
                 <span class="article-name">
                   <strong>{{ article.title }}</strong>
-                  @if (selectedCategory === 'Все') {
-                    <small>{{ article.category || 'Без категории' }}</small>
-                  }
+                  <small><span class="category-dot" aria-hidden="true"></span>{{ article.category || 'Без категории' }}</small>
                 </span>
               </button>
             }
@@ -193,7 +209,7 @@ interface KnowledgeAttachment {
               </header>
 
               <p class="metadata">
-                Категория: {{ selected.category || 'Без категории' }}
+                Категория: <span class="category-label" [style.--category-color]="categoryColor(selected.category || 'Без категории')">{{ selected.category || 'Без категории' }}</span>
                 <span aria-hidden="true">•</span>
                 Обновлено: {{ formatDate(selected.updatedAt) }}
                 <span aria-hidden="true">•</span>
@@ -251,14 +267,17 @@ interface KnowledgeAttachment {
       .search { height: 58px; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #edf0f4; color: #8792a0; }
       .search input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #dde4ec; border-radius: 5px; font-size: 11px; }
       .categories { display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 12px; border-bottom: 1px solid #edf0f4; }
-      .categories button { min-height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; background: #f6f7f9; color: #5d6877; cursor: pointer; font-size: 10px; }
-      .categories button.active { border-bottom: 2px solid #3478d4; border-radius: 999px 999px 4px 4px; background: #f8fafc; color: #255eb3; font-weight: 700; } .categories button span { color: #98a2af; }
+      .categories button { min-height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--category-color, #64748b) 26%, var(--app-surface)); border-radius: 999px; background: color-mix(in srgb, var(--category-color, #64748b) 9%, var(--app-surface)); color: color-mix(in srgb, var(--category-color, #64748b) 65%, var(--app-text)); cursor: pointer; font-size: 10px; }
+      .categories button:hover,.categories button.active { border-color: var(--category-color, #3478d4); background: color-mix(in srgb, var(--category-color, #3478d4) 20%, var(--app-surface)); color: var(--app-text); }
+      .categories button.active { font-weight: 700; } .categories button > span:not(.category-dot) { color: var(--app-muted-strong); }
+      .category-dot { width: 7px; height: 7px; flex: 0 0 7px; display: inline-block; border-radius: 50%; background: color-mix(in srgb, var(--category-color, #64748b) 80%, var(--app-text)); }
       .article-list { max-height: 64vh; overflow: auto; }
-      .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; padding: 10px 12px; border: 0; border-bottom: 1px solid #f0f2f5; background: #fff; text-align: left; cursor: pointer; }
-      .article-row:hover,.article-row.selected { background: #f5f8fc; } .article-row.selected { box-shadow: inset 3px 0 #3478d4; }
+      .article-row { width: 100%; min-height: 64px; display: flex; align-items: center; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--app-divider); background: var(--app-surface); text-align: left; cursor: pointer; }
+      .article-row:hover,.article-row.selected { background: color-mix(in srgb, var(--category-color, #64748b) 14%, var(--app-surface)); } .article-row.selected { box-shadow: inset 3px 0 var(--category-color, #3478d4); }
       .article-name { width: 100%; min-width: 0; } .article-name strong,.article-name small { display: block; }
-      .article-name strong { color: #394352; font-size: 11px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-      .article-name small { margin-top: 4px; color: #929baa; font-size: 9px; }
+      .article-name strong { color: var(--app-text); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+      .article-name small { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: color-mix(in srgb, var(--category-color, #64748b) 55%, var(--app-text)); font-size: 9px; }
+      .category-label { padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--category-color, #64748b) 18%, var(--app-surface)); color: color-mix(in srgb, var(--category-color, #64748b) 55%, var(--app-text)); }
       .reader { min-height: 620px; } .reader article { padding: 20px 24px 28px; }
       .article-head,.editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #edf0f4; }
       .metadata { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 18px; color: #64748b; font-size: 10px; line-height: 1.5; }
@@ -342,19 +361,17 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         this.loadCategories();
-        merge(
-            this.reload$.pipe(map(() => this.query)),
-            this.search$.pipe(debounceTime(250), distinctUntilChanged())
-        ).pipe(
+        this.search$.pipe(debounceTime(150), distinctUntilChanged(), takeUntil(this.destroy$))
+            .subscribe(() => this.updateResults(true));
+        this.reload$.pipe(
             tap(() => {
                 this.listLoading = true;
                 this.cdr.markForCheck();
             }),
-            switchMap(search => {
-                const params = search.trim() ? new HttpParams().set('search', search.trim()) : undefined;
-                return this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`, { params }).pipe(
+            switchMap(() => {
+                return this.http.get<KnowledgeArticle[]>(`${this.baseUrl}/knowledge-base`).pipe(
                     catchError(() => {
-                        this.error = search.trim() ? 'Не удалось выполнить поиск статей' : 'Не удалось загрузить базу знаний';
+                        this.error = 'Не удалось загрузить базу знаний';
                         this.cdr.markForCheck();
                         return of(this.articles);
                     }),
@@ -506,10 +523,20 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
             seen.add(key);
             return true;
         });
-        if (this.editorOpen) return;
+        this.updateResults(false);
+    }
 
-        const visible = this.getFilteredArticles(articles);
-        const selectedId = this.selectedArticleId;
+    private matches: KnowledgeArticle[] = [];
+    filteredArticles: KnowledgeArticle[] = [];
+
+    private updateResults(selectFirst: boolean): void {
+        this.matches = searchArticles(this.articles, this.query);
+        this.filteredArticles = this.matches.filter(a => this.selectedCategory === 'Все' ||
+            (a.category || 'Инструкции по системе') === this.selectedCategory);
+        this.cdr.markForCheck();
+        if (this.editorOpen) return;
+        const visible = this.filteredArticles;
+        const selectedId = selectFirst ? null : this.selectedArticleId;
         const next = selectedId
             ? visible.find(article => article.id === selectedId) ?? visible[0] ?? null
             : visible[0] ?? null;
@@ -527,45 +554,20 @@ export class KnowledgeBaseComponent implements OnInit, OnDestroy {
         this.openArticle(next);
     }
 
-    private getFilteredArticles(articles: KnowledgeArticle[]): KnowledgeArticle[] {
-        const term = this.query.trim().toLocaleLowerCase();
-        return articles.filter(article => {
-            const category = article.category || 'Инструкции по системе';
-            const categoryMatch = this.selectedCategory === 'Все' || category === this.selectedCategory;
-            const textMatch = !term || article.title.toLocaleLowerCase().includes(term) || article.content.toLocaleLowerCase().includes(term);
-            return categoryMatch && textMatch;
-        });
-    }
-
     onSearchChange(): void { this.search$.next(this.query); }
 
     selectCategory(category: string): void {
         this.selectedCategory = category;
-        const visible = this.getFilteredArticles(this.articles);
-
-        if (!visible.length) {
-            this.selected = null;
-            this.selectedArticleId = null;
-            this.attachments = [];
-            this.articleLoading = false;
-            this.cdr.markForCheck();
-            return;
-        }
-
-        if (!visible.some(article => article.id === this.selectedArticleId)) {
-            this.openArticle(visible[0]);
-        } else {
-            this.cdr.markForCheck();
-        }
+        this.updateResults(true);
     }
 
     countByCategory(category: string): number {
-        if (category === 'Все') return this.articles.length;
-        return this.articles.filter(article => (article.category || 'Инструкции по системе') === category).length;
+        if (category === 'Все') return this.matches.length;
+        return this.matches.filter(article => (article.category || 'Инструкции по системе') === category).length;
     }
 
-    get filteredArticles(): KnowledgeArticle[] {
-        return this.getFilteredArticles(this.articles);
+    categoryColor(category: string): string {
+        return this.categoryOptions.find(item => item.name === category)?.color ?? '#64748b';
     }
 
     private openArticle(article: KnowledgeArticle): void {

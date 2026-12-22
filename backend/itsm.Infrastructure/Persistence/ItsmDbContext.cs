@@ -51,8 +51,27 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
     public DbSet<Dictionary> Dictionaries => Set<Dictionary>();
     public DbSet<DictionaryValue> DictionaryValues => Set<DictionaryValue>();
     public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();
+    public async Task<PasswordPolicy> ReadPasswordPolicyAsync(int? tenantId, CancellationToken ct) =>
+        await PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(policy => policy.Id == tenantId, ct)
+            ?? new PasswordPolicy();
+
     public DbSet<PasswordPolicy> PasswordPolicies => Set<PasswordPolicy>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    public async Task<bool> RequiresPasswordChangeAsync(int userId, CancellationToken ct)
+    {
+        var state = await Users.IgnoreQueryFilters().Where(user => user.Id == userId)
+            .Select(user => new
+            {
+                user.MustChangePassword,
+                PasswordChangedAt = user.PasswordChangedAt ?? user.CreatedAt,
+                ExpirationDays = PasswordPolicies.Where(policy => policy.Id == user.TenantId)
+                    .Select(policy => policy.ExpirationDays).FirstOrDefault()
+            }).SingleOrDefaultAsync(ct);
+
+        return state is not null && (state.MustChangePassword
+            || (state.ExpirationDays is int days && state.PasswordChangedAt <= DateTimeOffset.UtcNow.AddDays(-days)));
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -287,13 +306,15 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
         modelBuilder.Entity<TicketEscalation>(entity =>
         {
             entity.ToTable("ticket_escalations");
+            entity.Property(x => x.State).HasConversion<string>().IsConcurrencyToken();
+            entity.HasIndex(x => new { x.TicketId, x.State }).IsUnique().HasFilter("state = 'Pending'");
             entity.HasKey(x => x.Id);
             entity.HasIndex(x => x.TicketId);
             entity.HasIndex(x => x.EscalatedAt);
             entity.HasIndex(x => new { x.TicketId, x.AcceptedAt });
             entity.Property(x => x.EscalatedAt).HasDefaultValueSql("now()");
 
-            entity.HasOne(x => x.Ticket).WithMany().HasForeignKey(x => x.TicketId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Ticket).WithMany(ticket => ticket.Escalations).HasForeignKey(x => x.TicketId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.Initiator).WithMany().HasForeignKey(x => x.InitiatorUserId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.AcceptedByUser).WithMany().HasForeignKey(x => x.AcceptedByUserId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.FromCriticalityLevel).WithMany().HasForeignKey(x => x.FromCriticalityLevelId).OnDelete(DeleteBehavior.Restrict);
@@ -487,6 +508,7 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
             entity.ToTable("knowledge_base_categories");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Color).HasMaxLength(7).IsRequired();
             entity.Property(x => x.TenantId).IsRequired();
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.HasIndex(x => x.TenantId);
@@ -616,12 +638,13 @@ public class ItsmDbContext(DbContextOptions<ItsmDbContext> options, ITenantConte
         {
             entity.ToTable("password_policies");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.MinLength).HasDefaultValue(8);
             entity.Property(x => x.RequireDigit).HasDefaultValue(true);
             entity.Property(x => x.RequireUppercase).HasDefaultValue(false);
             entity.Property(x => x.RequireLowercase).HasDefaultValue(true);
             entity.Property(x => x.RequireSpecial).HasDefaultValue(false);
-            entity.Property(x => x.MaxFailedAttempts).HasDefaultValue(5);
+            entity.Property(x => x.MaxFailedAttempts).HasDefaultValue(5).HasSentinel(-1);
             entity.Property(x => x.LockoutMinutes).HasDefaultValue(15);
             entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
         });

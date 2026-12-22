@@ -6,6 +6,7 @@ import { AssetLifecycle } from './workspace.models';
 import { environment } from '../../../environments/environment';
 import {
     AdminSettings,
+    SettingsSection,
     ServiceDeskHeadSetting,
     AssetDetails,
     AssetClassOption,
@@ -32,6 +33,7 @@ import {
     OverviewData,
     PortalTicketType,
     PortalTicketRequest,
+    PortalSlaVisibility,
     RequesterOption,
     RepairCloseRequest,
     ReportSummary,
@@ -125,9 +127,18 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     getEscalations() {
         return this.http.get<Escalation[]>(`${this.baseUrl}/escalations`);
     }
-    acceptEscalation(ticketRef: string) {
+    rejectEscalation(ticketRef: string, escalationId: number, reason: string) {
+        return this.http.post<void>(
+            `${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/reject`,
+            { escalationId, reason },
+        );
+    }
+    getEscalationAssignees() {
+        return this.getTicketLookups().pipe(map(lookups => lookups.assignees));
+    }
+    acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number) {
         return this.http
-            .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, {})
+            .post<unknown>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketRef)}/escalation/accept`, { escalationId, assigneeId })
             .pipe(map((): void => undefined));
     }
     createTicket(request: CreateTicketRequest) {
@@ -451,15 +462,24 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     getEscalationHistory(): Observable<EscalationHistoryRecord[]> {
         return this.http.get<EscalationHistoryRecord[]>(`${this.baseUrl}/escalations/history`);
     }
+    previewSla(start: string, reaction: number, resolution: number) {
+        return this.http.get<{ respondBy: string; resolveBy: string; timeZoneId: string }>(
+            this.baseUrl + '/service-desk-settings/sla-preview', { params: { start, reaction, resolution } },
+        );
+    }
+
     getAdminSettings() {
         return this.http.get<BackendServiceDeskSettings>(`${this.baseUrl}/service-desk-settings`).pipe(
             map(settings => toAdminSettings(settings)),
         );
     }
-    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) {
+    getPortalSlaVisibility() {
+        return this.http.get<PortalSlaVisibility>(`${this.baseUrl}/sla-settings/portal-visibility`);
+    }
+    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection) {
         return this.http.put<BackendServiceDeskSettings>(
             `${this.baseUrl}/service-desk-settings`,
-            buildServiceDeskSettingsPayload(settings, ticketTypes),
+            buildServiceDeskSettingsPayload(settings, ticketTypes, section),
         ).pipe(map(saved => toAdminSettings(saved)));
     }
     getServiceDeskHead() {
@@ -609,8 +629,13 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
             .post<{ id: string }>(`${this.baseUrl}/tickets/${ticketId}/attachments`, formData)
             .pipe(map(upload => upload.id));
     }
-    reviewPortalTicket(_ticketId: string, _accepted: boolean) {
-        return this.unsupported<Ticket>('portal ticket review');
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string) {
+        const body = comment?.trim()
+            ? { accepted, comment: comment.trim() }
+            : { accepted };
+        return this.http
+            .post<BackendTicket>(`${this.baseUrl}/tickets/${encodeURIComponent(ticketId)}/review`, body)
+            .pipe(map(toTicket));
     }
     createPortalAccount(request: CreatePortalAccountRequest) {
         const username = request.username.trim();
@@ -783,10 +808,17 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
 
     return {
         ...defaults,
+        ticketTypes: settings?.ticketTypes?.map(toTicketType),
+        archivedTicketTypes: settings?.archivedTicketTypes?.map(toTicketType),
         assignmentMode: settings?.assignmentMode === 'manual' ? 'manual' : defaults.assignmentMode,
         manualAssignerUserId: settings?.manualAssignerUserId ?? null,
+        statuses: settings?.statuses ?? defaults.statuses,
+        statusTransitions: settings?.statusTransitions ?? defaults.statusTransitions,
+        disabledDeskPermissions: settings?.disabledDeskPermissions ?? [],
+        reportAccessRoles: settings?.reportAccessRoles ?? defaults.reportAccessRoles,
         slaEnabled: settings?.slaEnabled ?? defaults.slaEnabled,
         slaMode: settings?.slaMode === 'working-hours' ? 'working-hours' : defaults.slaMode,
+        calendar: settings?.calendar,
         workingHours: settings?.workingHours ?? defaults.workingHours,
         workingDays: [...(settings?.workingDays ?? defaults.workingDays)],
         holidays: [...(settings?.holidays ?? defaults.holidays)],
@@ -828,7 +860,7 @@ function toAdminSettings(settings?: Partial<BackendServiceDeskSettings> | null):
     };
 }
 
-function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: TicketType[]) {
+function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection) {
     const levels = settings.criticalityLevels?.length
         ? settings.criticalityLevels.map((level, index) => ({
             id: level.id,
@@ -846,8 +878,11 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
         }));
 
     const policy = settings.passwordPolicy;
-    return {
+    const payload = {
         allowAdminsCreateAdmins: settings.allowAdminsCreateAdmins,
+        statuses: settings.statuses,
+        statusTransitions: settings.statusTransitions,
+        reportAccessRoles: settings.reportAccessRoles,
         slaEnabled: settings.slaEnabled,
         assignmentMode: settings.assignmentMode === 'manual' ? 'manual' : 'auto',
         manualAssignerUserId: settings.assignmentMode === 'manual' ? (settings.manualAssignerUserId ?? null) : null,
@@ -872,7 +907,7 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
             }
             : null,
         criticalities: levels,
-        ticketTypes: (ticketTypes ?? []).map(type => ({
+        ticketTypes: ticketTypes?.map(type => ({
             id: persistedTicketTypeId(type.id) ?? 0,
             code: persistedTicketTypeId(type.id) === null ? ticketTypeCode(type.name) : null,
             name: type.name.trim(),
@@ -883,10 +918,27 @@ function buildServiceDeskSettingsPayload(settings: AdminSettings, ticketTypes?: 
                 criticalityName: name,
                 reactionTimeMinutes: minutesFromText(type.slaByCriticality?.[name]?.reaction ?? type.reactionSla),
                 resolutionTimeMinutes: minutesFromText(type.slaByCriticality?.[name]?.resolution ?? type.resolutionSla),
-                isDisabled: false,
+                isDisabled: type.slaByCriticality?.[name]?.disabled ?? false,
             })),
         })),
     };
+    if (!section) return payload;
+    const sections = {
+        general: { assignmentMode: payload.assignmentMode, manualAssignerUserId: payload.manualAssignerUserId },
+        schedule: {
+            slaEnabled: payload.slaEnabled, slaMode: payload.slaMode,
+            ...(settings.calendar ? { calendar: settings.calendar } : {
+                workingHours: payload.workingHours, workingDays: payload.workingDays, holidays: payload.holidays,
+            }),
+        },
+        reports: { reportAccessRoles: payload.reportAccessRoles, disabledDeskPermissions: settings.disabledDeskPermissions },
+        criticality: { criticalities: payload.criticalities },
+        statuses: { statuses: payload.statuses, statusTransitions: payload.statusTransitions },
+        'ticket-types': { ticketTypes: payload.ticketTypes },
+        passwords: { passwordPolicy: payload.passwordPolicy },
+        'portal-sla': { portalSlaFields: payload.portalSlaFields },
+    } satisfies Record<SettingsSection, object>;
+    return sections[section];
 }
 
 function toTicketType(type: BackendTicketType): TicketType {
@@ -1026,6 +1078,11 @@ interface BackendCriticalityLevel {
 }
 
 interface BackendServiceDeskSettings {
+    disabledDeskPermissions?: string[];
+    calendar?: AdminSettings['calendar'];
+    statuses?: AdminSettings['statuses'];
+    statusTransitions?: AdminSettings['statusTransitions'];
+    reportAccessRoles?: string[];
     allowAdminsCreateAdmins?: boolean;
     canManageAdminCreation?: boolean;
     slaEnabled?: boolean;
@@ -1042,6 +1099,7 @@ interface BackendServiceDeskSettings {
     minCriticalityLevels?: number;
     criticalities?: BackendCriticalityLevel[];
     ticketTypes?: BackendTicketType[];
+    archivedTicketTypes?: BackendTicketType[];
     portalAccounts?: string[];
 }
 
@@ -1197,6 +1255,7 @@ interface BackendTicket {
     typeName?: string;
     statusId?: number;
     statusName?: string;
+    escalationState?: Ticket['escalationState'];
     priority?: string | null;
     creatorId?: number;
     creatorName?: string;
@@ -1417,6 +1476,7 @@ function toTicket(ticket: BackendTicket): Ticket {
         team: '',
         priority: ticket.priority ?? '',
         status: ticket.statusName ?? '',
+        escalationState: ticket.escalationState,
         createdAt: ticket.createdAt ?? '',
         slaRemaining: formatRemaining(ticket.slaResolutionDeadline),
         type: ticket.typeName,

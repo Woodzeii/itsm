@@ -182,7 +182,8 @@ export class AuthService {
         if (!token) return null;
 
         const payload = this.decodeJwt(token);
-        const value = payload?.['sub']
+        const value = payload?.['Id']
+            ?? payload?.['sub']
             ?? payload?.['nameid']
             ?? payload?.['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'];
         const userId = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
@@ -324,6 +325,10 @@ export class AuthService {
 
     mustChangePassword(): boolean {
         return localStorage.getItem(MUST_CHANGE_PASSWORD_KEY) === 'true';
+    }
+
+    requirePasswordChange(): void {
+        localStorage.setItem(MUST_CHANGE_PASSWORD_KEY, 'true');
     }
 
     isOnPremiseDeployment(): boolean {

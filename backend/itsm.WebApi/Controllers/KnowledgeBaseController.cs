@@ -68,7 +68,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         var tenantId = db.GetCurrentTenantId();
         var categories = await db.KnowledgeBaseCategories
             .OrderBy(item => item.Name)
-            .Select(item => new KnowledgeBaseCategoryDto(item.Id, item.Name))
+            .Select(item => new KnowledgeBaseCategoryDto(item.Id, item.Name, item.Color))
             .ToListAsync(ct);
 
         var articleCategories = await db.KnowledgeBaseArticles
@@ -87,7 +87,7 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         var result = categories
             .Concat(names
                 .Where(name => categories.All(item => !string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
-                .Select((name, index) => new KnowledgeBaseCategoryDto(-(index + 1), name)))
+                .Select((name, index) => new KnowledgeBaseCategoryDto(-(index + 1), name, GetFallbackCategoryColor(name))))
             .OrderBy(item => item.Name)
             .ToList();
 
@@ -120,14 +120,40 @@ public sealed class KnowledgeBaseController(ItsmDbContext db, ITicketAttachmentS
         if (exists)
             return Conflict(new { message = "Раздел с таким названием уже существует" });
 
+        var usedColors = await db.KnowledgeBaseCategories
+            .Where(item => item.TenantId == tenantId)
+            .Select(item => item.Color)
+            .ToListAsync(ct);
+        var availableColors = CategoryColors
+            .Where(color => !usedColors.Contains(color, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+        var colorPool = availableColors.Length > 0 ? availableColors : CategoryColors;
+
         var category = new KnowledgeBaseCategory
         {
             TenantId = tenantId,
-            Name = name
+            Name = name,
+            Color = colorPool[Random.Shared.Next(colorPool.Length)]
         };
         db.KnowledgeBaseCategories.Add(category);
         await db.SaveChangesAsync(ct);
-        return Ok(new KnowledgeBaseCategoryDto(category.Id, category.Name));
+        return Ok(new KnowledgeBaseCategoryDto(category.Id, category.Name, category.Color));
+    }
+
+    private static readonly string[] CategoryColors =
+    [
+        "#2563eb", "#7c3aed", "#db2777", "#ea580c",
+        "#16a34a", "#0891b2", "#ca8a04", "#dc2626",
+        "#4f46e5", "#0d9488", "#9333ea", "#c026d3"
+    ];
+
+    private static string GetFallbackCategoryColor(string name)
+    {
+        var hash = 17;
+        foreach (var character in name)
+            hash = unchecked(hash * 31 + char.ToLowerInvariant(character));
+
+        return CategoryColors[(hash & int.MaxValue) % CategoryColors.Length];
     }
 
     [HttpGet("{id:int}")]
@@ -506,7 +532,7 @@ public sealed record KnowledgeBaseArticleRequest(
 
 public sealed record KnowledgeBaseCategoryRequest(string? Name);
 
-public sealed record KnowledgeBaseCategoryDto(int Id, string Name);
+public sealed record KnowledgeBaseCategoryDto(int Id, string Name, string Color);
 
 public sealed record KnowledgeBaseArticleDto(
     int Id,

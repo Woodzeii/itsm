@@ -49,14 +49,14 @@ export interface MultiSelectOption {
     styles: [`
       :host { display:block; min-width:170px; }
       .multi-select { position:relative; }
-      .trigger { width:100%; min-height:34px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 9px; border:1px solid #dce2e9; border-radius:5px; background:#fff; color:#394352; font-size:10px; cursor:pointer; }
+      .trigger { width:100%; min-height:34px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 9px; border:1px solid #dce2e9; border-radius:5px; background:var(--app-input-bg); color:var(--app-text); font-size:10px; cursor:pointer; }
       .chevron { color:#8792a0; font-size:12px; }
-      .popover { min-width:220px; max-width:280px; border:1px solid #dce2e9; border-radius:7px; background:#fff; box-shadow:0 8px 24px rgba(32,39,52,.14); box-sizing:border-box; }
-      .actions { display:flex; justify-content:flex-end; gap:12px; padding:6px 12px; border-bottom:1px solid #edf0f4; }
-      .actions button { border:0; background:none; color:#2563eb; font-size:12px; cursor:pointer; }
+      .popover { min-width:220px; max-width:280px; border:1px solid var(--app-border); border-radius:7px; background:var(--app-surface); color:var(--app-text); box-shadow:0 8px 24px rgba(32,39,52,.14); box-sizing:border-box; }
+      .actions { display:flex; justify-content:flex-end; gap:12px; padding:6px 12px; border-bottom:1px solid var(--app-divider); }
+      .actions button { border:0; background:none; color:var(--app-primary); font-size:12px; cursor:pointer; }
       .options { padding:2px 0; }
-      .options label { display:flex; align-items:center; gap:8px; min-height:32px; padding:6px 12px; box-sizing:border-box; border-radius:0; color:#394352; font-size:11px; cursor:pointer; }
-      .options label:hover { background:#f5f7fa; }
+      .options label { display:flex; align-items:center; gap:8px; min-height:32px; padding:6px 12px; box-sizing:border-box; border-radius:0; color:var(--app-text); font-size:11px; cursor:pointer; }
+      .options label:hover { background:var(--app-hover); }
       .options label.disabled { opacity:.55; cursor:not-allowed; }
       input { width:16px; height:16px; }
     `],

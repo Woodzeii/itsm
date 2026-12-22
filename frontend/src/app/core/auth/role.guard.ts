@@ -85,8 +85,7 @@ export const reportAccessGuard: CanActivateFn = () => {
     if (auth.isTenantAdmin()) return router.parseUrl('/admin/tenants');
     const role = auth.getRole();
     return inject(WorkspaceService).getAdminSettings().pipe(map(settings => (
-        settings.reportAccessRoles?.includes(role)
-        || (role === 'tenant_owner' && settings.reportAccessRoles?.includes('admin'))
+        role === 'tenant_owner' || settings.reportAccessRoles?.includes(role)
     ) ? true : router.parseUrl('/dashboard')));
 };
 

@@ -1,8 +1,9 @@
-import { ChangeDetectorRef, Component, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { TwoFactorService } from '../../core/auth/two-factor.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { PasswordRequirementsService } from '../../core/auth/password-requirements.service';
 
 @Component({
     selector: 'app-change-password',
@@ -13,18 +14,19 @@ import { AuthService } from '../../core/auth/auth.service';
       <form class="card" (ngSubmit)="submit()">
         <p class="eyebrow">Безопасность учётной записи</p>
         <h1>Задайте новый пароль</h1>
-        <p class="description">Для продолжения работы необходимо заменить временный пароль.</p>
+        <p class="description">Для продолжения работы необходимо сменить пароль.</p>
         @if (error) { <p class="message error" role="alert">{{ error }}</p> }
-        <label>Текущий временный пароль
+        <label>Текущий пароль
           <input name="currentPassword" [(ngModel)]="currentPassword" type="password" autocomplete="current-password" required />
         </label>
         <label>Новый пароль
-          <input name="newPassword" [(ngModel)]="newPassword" type="password" autocomplete="new-password" minlength="8" required />
+          <input name="newPassword" [(ngModel)]="newPassword" type="password" autocomplete="new-password" required />
+          @if (passwordRequirements) { <small>{{ passwordRequirements }}</small> }
         </label>
         <label>Повторите новый пароль
-          <input name="confirmPassword" [(ngModel)]="confirmPassword" type="password" autocomplete="new-password" minlength="8" required />
+          <input name="confirmPassword" [(ngModel)]="confirmPassword" type="password" autocomplete="new-password" required />
         </label>
-        <button type="submit" [disabled]="saving || !currentPassword || newPassword.length < 8 || newPassword !== confirmPassword">
+        <button type="submit" [disabled]="saving || !currentPassword || !newPassword || newPassword !== confirmPassword">
           {{ saving ? 'Сохранение…' : 'Сменить пароль' }}
         </button>
       </form>
@@ -45,9 +47,10 @@ import { AuthService } from '../../core/auth/auth.service';
       .error { color:#a93232; background:#fff0ef; }
     `],
 })
-export class ChangePasswordComponent {
+export class ChangePasswordComponent implements OnInit {
     private readonly auth = inject(AuthService);
     private readonly passwordService = inject(TwoFactorService);
+    private readonly requirements = inject(PasswordRequirementsService);
     private readonly router = inject(Router);
     private readonly cdr = inject(ChangeDetectorRef);
 
@@ -56,13 +59,21 @@ export class ChangePasswordComponent {
     confirmPassword = '';
     error = '';
     saving = false;
+    passwordRequirements = '';
+
+    ngOnInit(): void {
+        this.loadPasswordRequirements();
+    }
+
+    private loadPasswordRequirements(): void {
+        this.requirements.describe().subscribe(description => {
+            this.passwordRequirements = description;
+            this.cdr.markForCheck();
+        });
+    }
 
     submit(): void {
-        if (this.saving) return;
-        if (this.newPassword.length < 8) {
-            this.error = 'Новый пароль должен содержать не менее 8 символов.';
-            return;
-        }
+        if (this.saving || !this.currentPassword || !this.newPassword) return;
         if (this.newPassword !== this.confirmPassword) {
             this.error = 'Пароли не совпадают.';
             return;
@@ -77,7 +88,9 @@ export class ChangePasswordComponent {
             next: () => this.auth.loadSession().subscribe({
                 next: session => {
                     this.saving = false;
-                    this.router.navigateByUrl(this.auth.homeUrlForRole(session.activeRole ?? session.roles[0]));
+                    this.router.navigateByUrl(session.requiresRoleSelection
+                        ? '/select-role'
+                        : this.auth.homeUrlForRole(session.activeRole ?? session.roles[0]));
                 },
                 error: error => {
                     this.saving = false;
@@ -88,6 +101,7 @@ export class ChangePasswordComponent {
             error: error => {
                 this.saving = false;
                 this.error = this.getErrorMessage(error);
+                this.loadPasswordRequirements();
                 this.cdr.markForCheck();
             },
         });

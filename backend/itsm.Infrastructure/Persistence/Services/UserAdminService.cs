@@ -105,6 +105,10 @@ public class UserAdminService : IUserAdminService
         await EnsureTenantOwnerRoleChangeAllowedAsync(null, roleIds, isTenantAdmin, ct);
         await EnsureAdminAssignableRolesAsync(null, roleIds, isTenantAdmin, actorId, ct);
 
+        var policy = await _db.ReadPasswordPolicyAsync(tenantId, ct);
+        if (policy.Validate(request.Password) is string error)
+            throw new UserAdminException(UserAdminErrorKind.Validation, error);
+
         var user = new User
         {
             Username = username,
@@ -340,8 +344,8 @@ public class UserAdminService : IUserAdminService
 
     public async Task<UserAdminDto> ResetPasswordAsync(int id, string newPassword, int actorId, string? ip, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 8)
-            throw new UserAdminException(UserAdminErrorKind.Validation, "Новый пароль должен содержать не менее 8 символов");
+        if (string.IsNullOrWhiteSpace(newPassword))
+            throw new UserAdminException(UserAdminErrorKind.Validation, "Новый пароль обязателен");
 
         var user = await LoadAsync(id, ct);
         if (user.Id == actorId)
@@ -360,6 +364,9 @@ public class UserAdminService : IUserAdminService
                 throw new UserAdminException(UserAdminErrorKind.Forbidden, "Сбрасывать пароль администратора может только владелец его тенанта");
         }
 
+        var policy = await _db.ReadPasswordPolicyAsync(user.TenantId, ct);
+        if (policy.Validate(newPassword) is string error)
+            throw new UserAdminException(UserAdminErrorKind.Validation, error);
         var old = new { PasswordChanged = false };
         user.PasswordHash = _hasher.Hash(newPassword);
         user.PasswordChangedAt = DateTimeOffset.UtcNow;

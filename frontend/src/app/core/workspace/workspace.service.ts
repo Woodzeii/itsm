@@ -3,6 +3,7 @@ import { WorkspaceApi } from './workspace-api';
 import { AssignmentSettingMode } from './workspace.models';
 import {
     AdminSettings,
+    SettingsSection,
     ServiceDeskHeadSetting,
     AssetMovementRequest,
     AssetClassOption,
@@ -37,7 +38,11 @@ export class WorkspaceService {
     getAssets(includeWrittenOff = false, stages?: string[], search?: string) { return this.api.getAssets(includeWrittenOff, stages, search); }
     getAssetClasses() { return this.api.getAssetClasses(); }
     getEscalations() { return this.api.getEscalations(); }
-    acceptEscalation(ticketRef: string) { return this.api.acceptEscalation(ticketRef); }
+    rejectEscalation(ticketRef: string, escalationId: number, reason: string) { return this.api.rejectEscalation(ticketRef, escalationId, reason); }
+    getEscalationAssignees() { return this.api.getEscalationAssignees(); }
+    acceptEscalation(ticketRef: string, escalationId?: number, assigneeId?: number) {
+        return this.api.acceptEscalation(ticketRef, escalationId, assigneeId);
+    }
     createTicket(request: CreateTicketRequest) { return this.api.createTicket(request); }
     getTicketTypes() { return this.api.getTicketTypes(); }
     saveTicketTypes(types: TicketType[]) { return this.api.saveTicketTypes(types); }
@@ -73,7 +78,7 @@ export class WorkspaceService {
     getEscalationManagerOptions() { return this.api.getEscalationManagerOptions(); }
     getEscalationHistory() { return this.api.getEscalationHistory(); }
     getAdminSettings() { return this.api.getAdminSettings(); }
-    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[]) { return this.api.saveAdminSettings(settings, ticketTypes); }
+    saveAdminSettings(settings: AdminSettings, ticketTypes?: TicketType[], section?: SettingsSection) { return this.api.saveAdminSettings(settings, ticketTypes, section); }
     getServiceDeskHead() { return this.api.getServiceDeskHead(); }
     saveServiceDeskHead(userId: number) { return this.api.saveServiceDeskHead(userId); }
     getReports(from?: string, to?: string) { return this.api.getReports(from, to); }
@@ -89,7 +94,7 @@ export class WorkspaceService {
     getRequesters() { return this.api.getRequesters(); }
     createPortalTicket(request: PortalTicketRequest) { return this.api.createPortalTicket(request); }
     addPortalComment(ticketId: string, message: string, attachments: File[]) { return this.api.addPortalComment(ticketId, message, attachments); }
-    reviewPortalTicket(ticketId: string, accepted: boolean) { return this.api.reviewPortalTicket(ticketId, accepted); }
+    reviewPortalTicket(ticketId: string, accepted: boolean, comment?: string) { return this.api.reviewPortalTicket(ticketId, accepted, comment); }
     createPortalAccount(request: CreatePortalAccountRequest) { return this.api.createPortalAccount(request); }
     getTenants() { return this.api.getTenants(); }
     getTenant(tenantId: number) { return this.api.getTenant(tenantId); }

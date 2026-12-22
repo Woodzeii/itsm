@@ -1,4 +1,5 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { WorkspaceService } from '../../core/workspace/workspace.service';
+import { Component, signal, OnDestroy, OnInit } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -48,6 +49,7 @@ interface NotificationItem {
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8m-8 4h8"/></svg>
                 <span>База знаний</span>
               </a>
+              @if (!isAdmin && canViewReports()) { <a routerLink="/admin/reports" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Отчёты</span></a> }
             </nav>
           </div>
           <div class="nav-group">
@@ -80,7 +82,7 @@ interface NotificationItem {
                 <a routerLink="/admin/users" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 20v-1.5a5.5 5.5 0 0 1 11 0V20M17 8h4m-2-2v4m-2 5h2a3 3 0 0 1 3 3v2"/></svg><span>Пользователи</span></a>
                 <a routerLink="/admin/forms" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Конструктор форм</span></a>
                 <a routerLink="/admin/escalation-policies" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg><span>Правила эскалации</span></a>
-                <a routerLink="/admin/reports" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Отчёты</span></a>
+                @if (canViewReports()) { <a routerLink="/admin/reports" routerLinkActive="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5"/></svg><span>Отчёты</span></a> }
               </nav>
             </div>
           }
@@ -479,6 +481,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   private notificationTimer: ReturnType<typeof setInterval> | null = null;
   private readonly baseUrl = environment.apiBaseUrl;
 
+  readonly canViewReports = signal(false);
   isAdmin = false;
   isAdminOrAgent = false;
   isTenantAdmin = false;
@@ -495,6 +498,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     private readonly authService: AuthService,
     private readonly router: Router,
     private readonly http: HttpClient,
+    private readonly workspace: WorkspaceService,
   ) { }
 
   ngOnInit(): void {
@@ -512,7 +516,16 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
       tenant_admin: 'Администратор организации',
     };
     const login = this.authService.getLogin();
-    this.userRole = roleLabels[this.authService.getRole()];
+    const role = this.authService.getRole();
+    this.userRole = roleLabels[role];
+    if (role === 'tenant_owner') {
+      this.canViewReports.set(true);
+    } else if (['admin', 'manager', 'agent'].includes(role) && !this.isTenantAdmin) {
+      this.workspace.getAdminSettings().subscribe({
+        next: settings => this.canViewReports.set(settings.reportAccessRoles?.includes(role) ?? false),
+        error: () => this.canViewReports.set(false),
+      });
+    }
     this.userTitle = login || this.userRole;
     this.userInitial = (login || this.userRole).charAt(0).toLocaleUpperCase();
     this.scheduleExpiry();

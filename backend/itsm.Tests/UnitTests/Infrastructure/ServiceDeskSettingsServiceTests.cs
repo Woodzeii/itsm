@@ -1,14 +1,63 @@
 using FluentAssertions;
+using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
 using itsm.Domain.Entities;
 using itsm.Infrastructure.Persistence;
 using itsm.Infrastructure.Persistence.Services;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 
 namespace itsm.Tests.UnitTests.Infrastructure;
 
 public sealed class ServiceDeskSettingsServiceTests
 {
+    [Fact]
+    public async Task PortalCannotSeeOrCreateRepairEvenIfAvailabilityFlagIsSet()
+    {
+        var (db, _) = await CreateAsync();
+        await using var disposable = db;
+        var repair = new TicketType
+        {
+            TenantId = 1, Code = "repair", Name = "Тикет на ремонт",
+            IsBuiltIn = true, IsPortalAvailable = true
+        };
+        db.TicketTypes.Add(repair);
+        await db.SaveChangesAsync();
+        var tickets = new TicketService(db, Mock.Of<ITicketAttachmentStorage>());
+
+        (await tickets.GetPortalTicketTypesAsync()).Should().NotContain(type => type.Id == repair.Id);
+        var create = () => tickets.CreateAsync(new CreateTicketRequest
+        {
+            TypeId = repair.Id, Title = "Ремонт", Description = "Не включается", Priority = "Средний"
+        }, 10, isStaff: false, isEngineer: false);
+        await create.Should().ThrowAsync<UnauthorizedAccessException>();
+    }
+
+    [Fact]
+    public async Task RepairTypeCannotBeArchivedOrEnabledOnPortal()
+    {
+        var (db, service) = await CreateAsync();
+        await using var _ = db;
+        var repair = new TicketType
+        {
+            TenantId = 1, Code = "repair", Name = "Тикет на ремонт",
+            IsBuiltIn = true, IsPortalAvailable = false
+        };
+        db.TicketTypes.Add(repair);
+        await db.SaveChangesAsync();
+
+        var update = await service.UpdateTicketTypeAsync(repair.Id, new UpdateTicketTypeRequest
+        {
+            Name = repair.Name,
+            IsPortalAvailable = true
+        });
+        update.IsBuiltIn.Should().BeTrue();
+        update.IsPortalAvailable.Should().BeFalse();
+
+        var archive = () => service.DeleteTicketTypeAsync(repair.Id);
+        await archive.Should().ThrowAsync<InvalidOperationException>();
+    }
+
     [Fact]
     public async Task UpdateRejectsMoreThanFiveCriticalityLevels()
     {

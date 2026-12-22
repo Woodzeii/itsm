@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using itsm.Application.Common.Interfaces;
 using itsm.Application.Common.Models;
 using itsm.Domain.Entities;
@@ -20,7 +21,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     public async Task<ServiceDeskSettingsDto> GetAsync(bool canManageAdminCreation, CancellationToken ct = default)
     {
         var tenant = await GetTenantAsync(ct);
-        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
         var criticalities = await LoadCriticalitiesAsync(ct);
         var ticketTypes = await GetTicketTypesAsync(ct);
         var assignment = await db.AssignmentSettings.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct);
@@ -37,6 +38,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             .Where(item => item.TenantId == tenant.Id && item.ScheduleType == "work_hours" && item.IsActive)
             .OrderBy(item => item.Id)
             .FirstOrDefaultAsync(ct);
+        var week = new Dictionary<string, WorkPeriodDto[]>();
         var workingHours = DefaultWorkingHours;
         IReadOnlyList<string> workingDays = ["Пн", "Вт", "Ср", "Чт", "Пт"];
         if (workingSchedule is not null)
@@ -53,25 +55,47 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
                 workingHours = $"{start}-{end}";
                 if (hours.Any(hour => hour.DayOfWeek is < 0 or > 6))
                     throw new InvalidOperationException("В сохранённом SLA-расписании указан некорректный день недели.");
-                workingDays = hours.Select(hour => DayNames[hour.DayOfWeek]).ToArray();
+                week = hours.GroupBy(hour => DayNames[hour.DayOfWeek]).ToDictionary(group => group.Key,
+                    group => group.OrderBy(h => h.StartTime).Select(h =>
+                        new WorkPeriodDto(h.StartTime.ToString("HH:mm"), h.EndTime.ToString("HH:mm"))).ToArray());
+                workingDays = week.Keys.ToArray();
             }
         }
         var holidays = await db.CalendarExceptions.AsNoTracking()
             .Where(item => item.TenantId == tenant.Id
-                && item.Description == HolidayDescription
-                && !item.IsWorkDay)
+                && item.Description == HolidayDescription)
             .OrderBy(item => item.ExceptionDate)
             .ToArrayAsync(ct);
 
+        var statuses = await db.TicketStatuses.AsNoTracking().Where(status => status.Code != "escalated")
+            .OrderBy(status => status.SortOrder).ThenBy(status => status.Id).ToArrayAsync(ct);
+        var counts = await db.Tickets.GroupBy(t => t.StatusId)
+            .Select(g => new { Id = g.Key, Count = g.Count() }).ToDictionaryAsync(t => t.Id, t => t.Count, ct);
+        var transitions = await db.TicketStatusTransitions.AsNoTracking()
+            .Where(edge => edge.FromStatus.TenantId == tenant.Id && edge.ToStatus.TenantId == tenant.Id
+                && edge.FromStatus.Code != "escalated" && edge.ToStatus.Code != "escalated")
+            .Select(edge => new { edge.FromStatusId, edge.ToStatus.Name }).ToArrayAsync(ct);
+
         return new ServiceDeskSettingsDto
         {
+            Statuses = statuses.Select(status => new WorkflowStatus(status.Id, status.Name, status.IsSlaPausing, IsSystemStatus(status), counts.GetValueOrDefault(status.Id))).ToArray(),
+            StatusTransitions = statuses.ToDictionary(status => status.Name,
+                status => transitions.Where(edge => edge.FromStatusId == status.Id).Select(edge => edge.Name).ToArray()),
+            DisabledDeskPermissions = tenant.DisabledDeskPermissions,
+            ReportAccessRoles = tenant.ReportAccessRoles,
             AllowAdminsCreateAdmins = tenant.AllowAdminsCreateAdmins,
             CanManageAdminCreation = canManageAdminCreation,
             SlaEnabled = tenant.SlaEnabled,
             SlaMode = tenant.SlaMode,
             WorkingHours = workingHours,
             WorkingDays = workingDays,
-            Holidays = holidays.Select(item => item.ExceptionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(),
+            Calendar = new WorkCalendarDto(workingSchedule?.TimeZoneId ?? "Europe/Moscow",
+                DayNames.ToDictionary(day => day, day => week.GetValueOrDefault(day)
+                    ?? (workingDays.Contains(day) ? [new WorkPeriodDto("09:00", "18:00")] : [])),
+                holidays.Select(item => new WorkDateDto(item.ExceptionDate, !item.IsWorkDay ? [] :
+                    (JsonSerializer.Deserialize<SlaWorkingInterval[]>(item.WorkingHoursJson ?? "[]", JsonSerializerOptions.Web) ?? [])
+                        .Select(period => new WorkPeriodDto(FormatMinute(period.StartMinute), FormatMinute(period.EndMinute))).ToArray())).ToArray()),
+            Holidays = holidays.Where(item => !item.IsWorkDay).Select(item => item.ExceptionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(),
             AssignmentMode = assignment?.Mode ?? "auto",
             ManualAssignerUserId = assignment?.ManualAssignerUserId,
             ManualAssignerName = manualAssignerName,
@@ -85,6 +109,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             MinCriticalityLevels = MinCriticalityLevels,
             Criticalities = criticalities,
             TicketTypes = ticketTypes,
+            ArchivedTicketTypes = await LoadTicketTypesAsync(true, ct),
             PortalAccounts = portalAccounts
         };
     }
@@ -107,6 +132,27 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             tenant.AllowAdminsCreateAdmins = allowAdmins;
         }
 
+        if (request.DisabledDeskPermissions is { } disabled)
+        {
+            if (!canManageAdminCreation)
+                throw new UnauthorizedAccessException("Матрицу прав изменяет только владелец тенанта.");
+            string[] actions = ["queue", "assign", "priority", "accept", "reject", "users", "sla"];
+            string[] rolesAllowed = ["admin", "manager", "agent"];
+            var valid = actions.SelectMany(action => rolesAllowed.Select(role => $"{action}.{role}")).ToHashSet();
+            if (disabled.Any(key => !valid.Contains(key)))
+                throw new ArgumentException("Неизвестное действие или роль в матрице прав.");
+            tenant.DisabledDeskPermissions = disabled.Distinct().Order().ToArray();
+        }
+
+        if (request.ReportAccessRoles is { } roles)
+        {
+            if (roles.Any(role => role is not ("admin" or "manager" or "agent")))
+                throw new ArgumentException("Недопустимая роль для отчётов.");
+            if (!canManageAdminCreation && !roles.Order().SequenceEqual(tenant.ReportAccessRoles.Order()))
+                throw new UnauthorizedAccessException("Доступ к отчётам настраивает владелец тенанта.");
+            tenant.ReportAccessRoles = roles.Distinct().ToArray();
+        }
+
         if (request.SlaEnabled is bool slaEnabled)
             tenant.SlaEnabled = slaEnabled;
 
@@ -118,11 +164,12 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             tenant.SlaMode = mode;
         }
 
-        if (request.WorkingHours is not null || request.WorkingDays is not null || request.Holidays is not null)
+        if (request.Calendar is not null || request.WorkingHours is not null || request.WorkingDays is not null || request.Holidays is not null)
             await ApplyWorkingScheduleAsync(
                 request.WorkingHours ?? DefaultWorkingHours,
                 request.WorkingDays ?? ["Пн", "Вт", "Ср", "Чт", "Пт"],
                 request.Holidays ?? [],
+                request.Calendar,
                 ct);
 
         if (request.AssignmentMode is string assignmentMode)
@@ -166,16 +213,19 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         if (request.PasswordPolicy is { } passwordPolicy)
         {
             ValidatePasswordPolicy(passwordPolicy);
-            var existing = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == 1, ct);
+            var existing = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
             if (existing is null)
             {
-                existing = new PasswordPolicy { Id = 1 };
+                existing = new PasswordPolicy { Id = db.CurrentTenantId };
                 db.PasswordPolicies.Add(existing);
             }
 
             CopyPasswordPolicy(passwordPolicy, existing);
             existing.UpdatedAt = DateTimeOffset.UtcNow;
         }
+
+        if (request.Statuses != null || request.StatusTransitions != null)
+            await SaveWorkflowAsync(request.Statuses, request.StatusTransitions, ct);
 
         if (request.Criticalities is { } criticalities)
         {
@@ -188,8 +238,11 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             await ApplyTicketTypesAsync(ticketTypes, ct);
 
         await db.SaveChangesAsync(ct);
-        await EnsureDefaultSlaValuesAsync(ct);
-        await db.SaveChangesAsync(ct);
+        if (request.Criticalities != null || request.TicketTypes != null)
+        {
+            await EnsureDefaultSlaValuesAsync(ct);
+            await db.SaveChangesAsync(ct);
+        }
         if (transaction is not null)
             await transaction.CommitAsync(ct);
 
@@ -198,7 +251,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
     public async Task<PasswordPolicyDto> GetPasswordPolicyAsync(CancellationToken ct = default)
     {
-        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var policy = await db.PasswordPolicies.AsNoTracking().FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
         return ToPasswordPolicyDto(policy);
     }
 
@@ -206,10 +259,10 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     {
         ValidatePasswordPolicy(request);
 
-        var policy = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == 1, ct);
+        var policy = await db.PasswordPolicies.FirstOrDefaultAsync(item => item.Id == db.CurrentTenantId, ct);
         if (policy is null)
         {
-            policy = new PasswordPolicy { Id = 1 };
+            policy = new PasswordPolicy { Id = db.CurrentTenantId };
             db.PasswordPolicies.Add(policy);
         }
 
@@ -297,10 +350,13 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     }
 
     public async Task<IReadOnlyList<TicketTypeDto>> GetTicketTypesAsync(CancellationToken ct = default)
+        => await LoadTicketTypesAsync(false, ct);
+
+    private async Task<IReadOnlyList<TicketTypeDto>> LoadTicketTypesAsync(bool archived, CancellationToken ct)
     {
         var types = await db.TicketTypes
             .AsNoTracking()
-            .Where(type => !type.IsArchived)
+            .Where(type => type.IsArchived == archived)
             .OrderBy(type => type.Id)
             .ToArrayAsync(ct);
         var typeIds = types.Select(type => type.Id).ToArray();
@@ -370,7 +426,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         var name = request.Name.Trim();
         await EnsureTicketTypeNameUniqueAsync(name, id, ct);
         type.Name = name;
-        type.IsPortalAvailable = request.IsPortalAvailable;
+        type.IsPortalAvailable = type.Code != "repair" && request.IsPortalAvailable;
         if (request.IsSlaEnabled is bool slaEnabled)
             type.IsSlaEnabled = slaEnabled;
         await db.SaveChangesAsync(ct);
@@ -487,6 +543,78 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         return await GetSlaValuesAsync(ticketTypeId, ct);
     }
 
+    private static bool IsSystemStatus(TicketStatus status) =>
+        status.Code is "new" or "pending" or "in_progress" or "review" or "closed";
+
+    private async Task SaveWorkflowAsync(WorkflowStatus[]? items, Dictionary<string, string[]>? transitions, CancellationToken ct)
+    {
+        if (items == null || transitions == null || items.Length == 0)
+            throw new ArgumentException("Сохраните статусы вместе с переходами.");
+        if (items.Any(item => string.IsNullOrWhiteSpace(item.Name) || item.Name != item.Name.Trim()
+            || item.Name.Length > 100 || item.Name == "Эскалирована")
+            || items.DistinctBy(item => item.Name, StringComparer.OrdinalIgnoreCase).Count() != items.Length)
+            throw new ArgumentException("Укажите уникальные названия статусов без пробелов по краям. Эскалация учитывается отдельно.");
+
+        var saved = await db.TicketStatuses.Where(status => status.Code != "escalated").ToDictionaryAsync(status => status.Id, ct);
+        var ids = items.Where(item => item.Id.HasValue).Select(item => item.Id!.Value).ToArray();
+        if (ids.Distinct().Count() != ids.Length || ids.Any(id => !saved.ContainsKey(id)))
+            throw new ArgumentException("Список статусов изменился. Обновите страницу.");
+        var removed = saved.Values.Where(status => !ids.Contains(status.Id)).ToArray();
+        if (removed.Any(IsSystemStatus) || items.Any(item => item.Id is int id && IsSystemStatus(saved[id]) && saved[id].Name != item.Name))
+            throw new ArgumentException("Системные статусы нельзя удалять или переименовывать.");
+        var removedIds = removed.Select(status => status.Id).ToArray();
+        if (await db.Tickets.AnyAsync(ticket => removedIds.Contains(ticket.StatusId), ct))
+            throw new InvalidOperationException("Сначала переведите заявки из удаляемого статуса.");
+
+        var start = saved.Values.Single(status => status.Code == "new").Name;
+        var end = saved.Values.Single(status => status.Code == "closed").Name;
+        var names = items.Select(item => item.Name).ToHashSet();
+        if (!names.SetEquals(transitions.Keys) || transitions.Any(pair => pair.Value == null
+            || pair.Value.Any(target => !names.Contains(target) || target == pair.Key || target == start || pair.Key == end)))
+            throw new ArgumentException("Проверьте матрицу переходов и начальный и конечный статусы.");
+
+        var reachable = new HashSet<string> { start };
+        var closable = new HashSet<string> { end };
+        for (var pass = 0; pass < items.Length; pass++)
+        {
+            foreach (var (source, targets) in transitions)
+            {
+                if (reachable.Contains(source)) reachable.UnionWith(targets);
+                if (targets.Any(closable.Contains)) closable.Add(source);
+            }
+        }
+        foreach (var name in names)
+        {
+            if (!reachable.Contains(name)) throw new ArgumentException($"В статус «{name}» нет пути из начального статуса.");
+            if (!closable.Contains(name)) throw new ArgumentException($"Из статуса «{name}» нет пути к закрытию.");
+        }
+
+        var byName = new Dictionary<string, TicketStatus>();
+        foreach (var item in items)
+        {
+            var status = item.Id is int id ? saved[id] : new TicketStatus
+            {
+                TenantId = db.CurrentTenantId, Code = $"custom_{Guid.NewGuid():N}"
+            };
+            status.Name = item.Name;
+            status.IsSlaPausing = item.PausesSla;
+            status.SortOrder = byName.Count + 1;
+            byName.Add(item.Name, status);
+            if (item.Id == null) db.TicketStatuses.Add(status);
+        }
+
+        var existing = await db.TicketStatusTransitions
+            .Where(edge => edge.FromStatus.TenantId == db.CurrentTenantId && edge.ToStatus.TenantId == db.CurrentTenantId
+                && edge.FromStatus.Code != "escalated" && edge.ToStatus.Code != "escalated").ToArrayAsync(ct);
+        var desired = transitions.SelectMany(pair => pair.Value.Select(target => (From: byName[pair.Key], To: byName[target]))).ToHashSet();
+        foreach (var edge in existing)
+            if (!desired.Remove((saved[edge.FromStatusId], saved[edge.ToStatusId])))
+                db.TicketStatusTransitions.Remove(edge);
+        db.TicketStatuses.RemoveRange(removed);
+        foreach (var (from, to) in desired)
+            db.TicketStatusTransitions.Add(new TicketStatusTransition { FromStatus = from, ToStatus = to });
+    }
+
     private async Task ApplyCriticalitiesAsync(IReadOnlyList<CriticalitySettingsItem> items, CancellationToken ct)
     {
         var levels = await db.CriticalityLevels.ToArrayAsync(ct);
@@ -556,7 +684,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
                 type.IsArchived = false;
                 await EnsureTicketTypeNameUniqueAsync(item.Name, type.Id, ct);
                 type.Name = item.Name.Trim();
-                type.IsPortalAvailable = item.IsPortalAvailable;
+                type.IsPortalAvailable = type.Code != "repair" && item.IsPortalAvailable;
                 type.IsSlaEnabled = item.IsSlaEnabled;
             }
             else
@@ -583,6 +711,9 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             {
                 if (slaItem.ReactionTimeMinutes is < 0 || slaItem.ResolutionTimeMinutes is < 0)
                     throw new ArgumentException("Длительности SLA не могут быть отрицательными.");
+                if (item.IsSlaEnabled && !slaItem.IsDisabled &&
+                    (slaItem.ReactionTimeMinutes is null || slaItem.ResolutionTimeMinutes is null))
+                    throw new ArgumentException($"Заполните оба срока SLA для «{item.Name}».");
                 var criticalityId = await ResolveCriticalityIdAsync(slaItem, ct);
                 await UpsertSlaValueAsync(
                     type.Id,
@@ -601,7 +732,7 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     {
         var type = await db.TicketTypes.FirstOrDefaultAsync(item => item.Id == id && !item.IsArchived, ct)
             ?? throw new KeyNotFoundException("Тип заявки не найден.");
-        if (type.IsBuiltIn)
+        if (type.IsBuiltIn || type.Code == "repair")
             throw new InvalidOperationException("Встроенный тип заявки нельзя удалить.");
 
         var closedStatusId = await db.TicketStatuses
@@ -643,6 +774,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         value.UpdatedAt = DateTimeOffset.UtcNow;
         if (!isDisabled)
         {
+            if (value.ReactionTimeMinutes > value.ResolutionTimeMinutes)
+                throw new ArgumentException("Срок решения не может быть меньше срока реакции.");
             value.ReactionTimeMinutes ??= 60;
             value.ResolutionTimeMinutes ??= 240;
             if (value.ReactionTimeMinutes is <= 0 || value.ResolutionTimeMinutes is <= 0)
@@ -685,10 +818,33 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             });
     }
 
+    private static string FormatMinute(int minute) => $"{minute / 60:00}:{minute % 60:00}";
+
+    private static SlaWorkingInterval[] ParsePeriods(WorkPeriodDto[] periods)
+    {
+        static int Minute(string value)
+        {
+            if (!TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+                throw new ArgumentException("Укажите начало и конец каждого интервала в формате ЧЧ:ММ.");
+            return time.Hour * 60 + time.Minute;
+        }
+        var result = periods.Select(p => new SlaWorkingInterval(Minute(p.Start), Minute(p.End)))
+            .OrderBy(p => p.StartMinute).ToArray();
+        var last = 0;
+        foreach (var period in result)
+        {
+            if (period.StartMinute >= period.EndMinute || period.StartMinute < last)
+                throw new ArgumentException("Интервалы в пределах дня должны иметь положительную длину и не пересекаться.");
+            last = period.EndMinute;
+        }
+        return result;
+    }
+
     private async Task ApplyWorkingScheduleAsync(
         string workingHoursText,
         IReadOnlyList<string> workingDays,
         IReadOnlyList<string> holidays,
+        WorkCalendarDto? calendar,
         CancellationToken ct)
     {
         var pieces = workingHoursText.Split('-', StringSplitOptions.TrimEntries);
@@ -737,18 +893,33 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
         {
             schedule.Version = checked(schedule.Version + 1);
         }
+        if (calendar != null)
+        {
+            if (string.IsNullOrWhiteSpace(calendar.TimeZone) || !TimeZoneInfo.TryFindSystemTimeZoneById(calendar.TimeZone, out _))
+                throw new ArgumentException("Укажите корректный часовой пояс.");
+            if (calendar.Week is null || calendar.Exceptions is null || calendar.Week.Keys.Any(day => !DayNames.Contains(day))
+                || !calendar.Week.Values.Any(intervals => intervals.Length > 0))
+                throw new ArgumentException("Укажите рабочие интервалы хотя бы для одного дня недели.");
+            if (calendar.Exceptions.Select(e => e.Date).Distinct().Count() != calendar.Exceptions.Length)
+                throw new ArgumentException("Дата исключения указана дважды.");
+            schedule.TimeZoneId = calendar.TimeZone;
+            parsedHolidays = calendar.Exceptions.Select(e => e.Date).ToHashSet();
+        }
         schedule.IsActive = true;
         var existingHours = await db.WorkingHours
             .Where(item => item.WorkingScheduleId == schedule.Id)
             .ToArrayAsync(ct);
         db.WorkingHours.RemoveRange(existingHours);
-        db.WorkingHours.AddRange(dayNumbers.Select(day => new WorkingHour
-        {
-            WorkingScheduleId = schedule.Id,
-            DayOfWeek = day,
-            StartTime = start,
-            EndTime = end
-        }));
+        var week = calendar?.Week ?? dayNumbers.ToDictionary(day => DayNames[day],
+            _ => new[] { new WorkPeriodDto(pieces[0], pieces[1]) });
+        foreach (var (day, periods) in week)
+        foreach (var period in ParsePeriods(periods))
+            db.WorkingHours.Add(new WorkingHour
+            {
+                WorkingScheduleId = schedule.Id, DayOfWeek = Array.IndexOf(DayNames, day),
+                StartTime = TimeOnly.MinValue.AddMinutes(period.StartMinute),
+                EndTime = TimeOnly.MinValue.AddMinutes(period.EndMinute)
+            });
 
         var ownedHolidays = await db.CalendarExceptions
             .Where(item => item.TenantId == tenantId && item.Description == HolidayDescription)
@@ -759,25 +930,16 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
             var existing = await db.CalendarExceptions.FirstOrDefaultAsync(
                 item => item.TenantId == tenantId && item.ExceptionDate == date,
                 ct);
+            if (existing is not null && existing.Description != HolidayDescription)
+                throw new ArgumentException($"Дата {date:yyyy-MM-dd} уже используется другим календарём.");
             if (existing is null)
             {
-                db.CalendarExceptions.Add(new CalendarException
-                {
-                    TenantId = tenantId,
-                    ExceptionDate = date,
-                    IsWorkDay = false,
-                    Description = HolidayDescription
-                });
+                existing = new CalendarException { TenantId = tenantId, ExceptionDate = date, Description = HolidayDescription };
+                db.CalendarExceptions.Add(existing);
             }
-            else if (existing.Description == HolidayDescription)
-            {
-                existing.IsWorkDay = false;
-            }
-            else if (existing.IsWorkDay)
-            {
-                throw new InvalidOperationException(
-                    $"Дата {date:yyyy-MM-dd} уже настроена как рабочее исключение и не может быть добавлена как праздник.");
-            }
+            var periods = ParsePeriods(calendar?.Exceptions.Single(e => e.Date == date).Periods ?? []);
+            existing.IsWorkDay = periods.Length > 0;
+            existing.WorkingHoursJson = existing.IsWorkDay ? JsonSerializer.Serialize(periods, JsonSerializerOptions.Web) : null;
         }
     }
 
@@ -843,8 +1005,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
     {
         if (request.MinLength < 8)
             throw new ArgumentException("Минимальная длина пароля не может быть меньше 8.");
-        if (request.MaxFailedAttempts < 1)
-            throw new ArgumentException("Число неудачных попыток должно быть положительным.");
+        if (request.MaxFailedAttempts is < 0 or > 100)
+            throw new ArgumentException("Лимит неудачных попыток должен быть от 0 до 100.");
         if (request.LockoutMinutes < 1)
             throw new ArgumentException("Время блокировки должно быть положительным.");
         if (request.ExpirationDays is <= 0)
@@ -940,6 +1102,8 @@ public sealed class ServiceDeskSettingsService(ItsmDbContext db) : IServiceDeskS
 
     private async Task EnsureTicketTypeCodeUniqueAsync(string code, int? excludedId, CancellationToken ct)
     {
+        if (code == "repair" && excludedId is null)
+            throw new InvalidOperationException("Код типа заявки «repair» зарезервирован.");
         var exists = await db.TicketTypes.AnyAsync(
             type => type.Code == code && (excludedId == null || type.Id != excludedId),
             ct);

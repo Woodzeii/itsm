@@ -3,22 +3,21 @@ import { ChangeDetectorRef, Component, HostListener, OnInit, inject } from '@ang
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
-import { finalize, map, of, switchMap } from 'rxjs';
+import { finalize, map } from 'rxjs';
+import { SettingsPage, settingsGroups, settingsPages } from './settings-sections';
 import { WorkspaceService } from '../../core/workspace/workspace.service';
-import { AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
+import { escalationLabels, AdminSettings, CriticalityLevelOption, EscalationHistoryRecord, EscalationManagerOption, EscalationPolicy, FormFieldDefinition, ReportDetail, ReportSummary, TenantUserQuota, TicketFormDefinition, TicketFormType, TicketType, UserRecord } from '../../core/workspace/workspace.models';
 import { AdminService } from '../../core/admin/admin.service';
-import { RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
+import { AuditLogEntry, RoleSummary, UpdateAdminUserRequest, UserSummary } from '../../core/admin/admin.models';
 import { TenantUserQuotaService } from '../../core/workspace/tenant-user-quota.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { PasswordRequirementsService } from '../../core/auth/password-requirements.service';
 import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api.service';
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
 import { DictionaryDto, DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 
 type AdminSection = 'settings' | 'forms' | 'escalations' | 'reports' | 'users';
-type SettingsModalKey = 'admin-rights' | 'security' | 'general' | 'criticality'
-    | 'statuses' | 'ticket-types' | 'passwords' | 'portal-sla';
-
-interface SettingsModalSnapshot {
+interface SettingsSnapshot {
     settings: AdminSettings;
     ticketTypes: TicketType[];
     archivedTicketTypes: TicketType[];
@@ -36,27 +35,44 @@ interface SettingsModalSnapshot {
     template: `
     <section class="page">
       <header class="heading"><div><p class="eyebrow">Администрирование</p><h1>{{ pageTitle }}</h1></div></header>
-      <nav class="admin-nav"><a routerLink="/admin/settings" routerLinkActive="active">Настройки</a><a routerLink="/admin/forms" routerLinkActive="active">Конструктор форм</a><a routerLink="/admin/escalation-policies" routerLinkActive="active">Эскалация</a><a routerLink="/admin/reports" routerLinkActive="active">Отчёты</a><a routerLink="/admin/users" routerLinkActive="active">Пользователи</a><a routerLink="/dictionaries">Справочники</a><a routerLink="/asset-classes">Классы активов</a></nav>
+      @if (showAdminNavigation) { <nav class="admin-nav"><a routerLink="/admin/settings" routerLinkActive="active">Настройки</a><a routerLink="/admin/forms" routerLinkActive="active">Конструктор форм</a><a routerLink="/admin/escalation-policies" routerLinkActive="active">Эскалация</a>@if (canViewReports) { <a routerLink="/admin/reports" routerLinkActive="active">Отчёты</a> }<a routerLink="/admin/users" routerLinkActive="active">Пользователи</a><a routerLink="/dictionaries">Справочники</a><a routerLink="/asset-classes">Классы активов</a></nav> }
       @if (error) { <p class="feedback error">{{ error }}</p> }
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
       @if (section === 'settings' && settings) {
-        <div class="settings-cards">
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('admin-rights')" (keydown.enter)="openSettingsModal('admin-rights')"><span class="card-icon">🛡️</span><div class="card-body"><h3>Права администраторов</h3><p>{{ adminRightsSummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('security')" (keydown.enter)="openSettingsModal('security')"><span class="card-icon">🔐</span><div class="card-body"><h3>Политики безопасности</h3><p>{{ securitySummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('general')" (keydown.enter)="openSettingsModal('general')"><span class="card-icon">⚙️</span><div class="card-body"><h3>Общие параметры</h3><p>{{ generalSummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('criticality')" (keydown.enter)="openSettingsModal('criticality')"><span class="card-icon">🚦</span><div class="card-body"><h3>Критичность</h3><p>{{ criticalitySummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('statuses')" (keydown.enter)="openSettingsModal('statuses')"><span class="card-icon">🔄</span><div class="card-body"><h3>Статусы и SLA</h3><p>{{ statusesSummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('ticket-types')" (keydown.enter)="openSettingsModal('ticket-types')"><span class="card-icon">🎫</span><div class="card-body"><h3>Типы заявок и SLA</h3><p>{{ ticketTypesSummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('passwords')" (keydown.enter)="openSettingsModal('passwords')"><span class="card-icon">🔑</span><div class="card-body"><h3>Пароли и блокировка</h3><p>{{ passwordsSummary }}</p></div><span class="card-arrow">›</span></article>
-          <article class="settings-card" role="button" tabindex="0" (click)="openSettingsModal('portal-sla')" (keydown.enter)="openSettingsModal('portal-sla')"><span class="card-icon">⏱️</span><div class="card-body"><h3>Сроки SLA на портале</h3><p>{{ portalSlaSummary }}</p></div><span class="card-arrow">›</span></article>
-        </div>
-        @if (settingsModal) {
-          <div class="modal-backdrop" (click)="closeSettingsModal()">
-            <section class="modal" [class.modal-wide]="settingsModal === 'general' || settingsModal === 'statuses' || settingsModal === 'ticket-types'" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
-              <header><div><p class="eyebrow">Настройки Service Desk</p><h2>{{ settingsModalTitle }}</h2><p class="modal-subtitle">{{ settingsModalSubtitle }}</p></div><button class="icon-button" type="button" aria-label="Закрыть" (click)="closeSettingsModal()">×</button></header>
-              <div class="modal-content">
-                @switch (settingsModal) {
+        <div class="settings-layout">
+          <nav class="settings-sidebar panel" aria-label="Разделы настроек">
+            <input type="search" aria-label="Поиск по настройкам" placeholder="Поиск по настройкам" [(ngModel)]="settingsSearch" />
+            @for (group of filteredSettingsGroups; track group.name) {
+              <h3>{{ group.name }}</h3>
+              @for (key of group.pages; track key) {
+                <a [routerLink]="key === 'general' ? '/admin/settings' : '/admin/settings/' + key"
+                   [attr.aria-current]="page === key ? 'page' : null">{{ pages[key][0] }}</a>
+              }
+            } @empty { <p>Разделы не найдены</p> }
+          </nav>
+          <section class="settings-panel panel">
+            <header><h2>{{ pages[page][0] }}</h2><p>{{ pages[page][1] }}</p></header>
+            @if (slaReadOnly) { <p class="field-note">Настройка SLA ограничена владельцем тенанта.</p> }
+            <fieldset class="settings-fields" [disabled]="!ready || settingsSaving || savingTenantPolicy || slaReadOnly">
+              @switch (page) {
+                  @case ('audit') {
+                    <div class="schedule-line">
+                      <input type="search" aria-label="Поиск по журналу" placeholder="Автор, раздел или значение" [(ngModel)]="auditSearch">
+                      <button class="quiet" type="button" [disabled]="auditLoading" (click)="loadAudit()">Обновить</button>
+                    </div>
+                    @if (auditLoading) { <p role="status">Загружаем журнал…</p> }
+                    @else {
+                      @for (event of filteredAudit; track event.id) {
+                        <details class="audit-item">
+                          <summary>{{ event.createdAt | date:'dd.MM.yyyy HH:mm:ss' }} · {{event.userFullName || 'Система'}} · {{event.action}}</summary>
+                          @for (change of event.changes; track change.label) {
+                            <p><strong>{{change.label}}</strong> {{change.before}} → {{change.after}}</p>
+                          }
+                        </details>
+                      } @empty { <p>Записей не найдено</p> }
+                    }
+                  }
                   @case ('admin-rights') {
                     @if (tenantPolicyLoading) { <p class="field-note" role="status">Загружаем текущее значение настройки…</p> }
                     @else if (tenantPolicyError) { <p class="field-note error" role="alert">{{ tenantPolicyError }}</p> }
@@ -77,32 +93,166 @@ interface SettingsModalSnapshot {
                     <div class="field-grid">
                       <label>Назначение исполнителя<select name="assignment" [(ngModel)]="settings.assignmentMode"><option value="automatic">Автоматическое: минимальная открытая очередь</option><option value="manual">Ручное</option></select></label>
                       @if (settings.assignmentMode === 'manual') { <label>Ответственный за ручное назначение<select name="manualAssigner" [(ngModel)]="manualAssignerUserId"><option [ngValue]="null">Любой администратор или менеджер</option>@for (user of assignerOptions; track user.id) { <option [ngValue]="user.id">{{ user.fullName }}</option> }</select></label> }
-                      <label>Руководитель службы поддержки (эскалации)<select name="serviceDeskHead" [(ngModel)]="serviceDeskHeadUserId">@for (engineer of serviceDeskHeadOptions; track engineer.id) { <option [ngValue]="engineer.id">{{ engineer.fullName }}</option> }</select></label>
-                      <label>Поставка<select name="tenantMode" [(ngModel)]="settings.tenantMode"><option value="on-premise">On-premise</option><option value="saas">SaaS с изоляцией тенантов</option></select></label>
-                      <label>Учёт SLA<select name="slaMode" [(ngModel)]="settings.slaMode"><option value="24/7">Круглосуточно</option><option value="working-hours">По рабочему графику</option></select></label>
-                      @if (settings.slaMode === 'working-hours') { <label>Рабочий график<input name="workingHours" [(ngModel)]="settings.workingHours" /></label><div class="calendar-settings"><strong>Рабочие дни</strong><div class="day-list">@for (day of weekDays; track day) { <label class="check"><input type="checkbox" [name]="'workday-' + day" [checked]="settings.workingDays.includes(day)" (change)="toggleWorkingDay(day,$event)" /> {{ day }}</label> }</div><strong>Праздничные исключения</strong><div class="inline"><input type="date" name="newHoliday" [(ngModel)]="newHoliday" /><button class="quiet" type="button" [disabled]="!newHoliday" (click)="addHoliday()">Добавить дату</button></div><div class="holiday-list">@for (holiday of settings.holidays; track holiday) { <span>{{ holiday }}<button type="button" [attr.aria-label]="'Убрать праздник ' + holiday" (click)="removeHoliday(holiday)">×</button></span> }</div></div> }
-                      <label class="check"><input type="checkbox" name="slaEnabled" [(ngModel)]="settings.slaEnabled" /> SLA включён в системе</label>
-                      <label class="check"><input type="checkbox" name="reportAdmin" [checked]="settings.reportAccessRoles?.includes('admin')" (change)="toggleReportRole('admin',$event)" /> Отчёты доступны администратору</label>
-                      <label class="check"><input type="checkbox" name="reportManager" [checked]="settings.reportAccessRoles?.includes('manager')" (change)="toggleReportRole('manager',$event)" /> Отчёты доступны руководителю</label>
                     </div>
+                  }
+                  @case ('head') {
+                    <div class="field-grid">
+                      <label>Руководитель эскалаций по умолчанию<select name="serviceDeskHead" [(ngModel)]="serviceDeskHeadUserId"><option [ngValue]="null" disabled>Выберите руководителя</option>@for (manager of serviceDeskHeadOptions; track manager.id) { <option [ngValue]="manager.id">{{ manager.fullName }}</option> }</select></label>
+                      <a routerLink="/admin/escalation-policies">Правила по типам заявок →</a>
+                    </div>
+                  }
+                  @case ('schedule') {
+                    <div class="field-grid">
+                      <label class="check"><input type="checkbox" name="slaEnabled" [(ngModel)]="settings.slaEnabled" /> SLA включён в системе</label>
+                      <label>Учёт SLA<select name="slaMode" [(ngModel)]="settings.slaMode"><option value="24/7">Круглосуточно</option><option value="working-hours">По рабочему графику</option></select></label>
+                      @if (settings.slaMode === 'working-hours' && settings.calendar; as calendar) {
+                        <label>Часовой пояс<input list="time-zones" [(ngModel)]="calendar.timeZone"></label>
+                        <datalist id="time-zones">@for (zone of timeZones; track zone) { <option [value]="zone"></option> }</datalist>
+                      }
+                    </div>
+                    @if (settings.slaMode === 'working-hours' && settings.calendar; as calendar) {
+                      <ng-template #intervals let-periods>
+                        @for (period of periods; track period; let i = $index) {
+                          <input type="time" aria-label="Начало" [(ngModel)]="period.start">
+                          <input type="time" aria-label="Окончание" [(ngModel)]="period.end">
+                          <button class="quiet" type="button" aria-label="Убрать интервал" (click)="periods.splice(i,1)">×</button>
+                        } @empty { <span>Выходной</span> }
+                        <button class="quiet" type="button" (click)="periods.push({start:'09:00',end:'18:00'})">+ Интервал</button>
+                      </ng-template>
+                      <p>Для перерыва добавьте второй интервал. День без интервалов считается выходным.</p>
+                      @for (day of weekDays; track day) {
+                        <div class="schedule-line"><strong>{{ day }}</strong>
+                          <ng-container *ngTemplateOutlet="intervals; context: {$implicit: calendar.week[day]}" />
+                        </div>
+                      }
+                      <h3>Исключения по датам</h3>
+                      <label>Месяц<input type="month" [(ngModel)]="calendarMonth"></label>
+                      <div class="calendar-month">
+                        @for (day of weekDays; track day) { <strong>{{ day }}</strong> }
+                        @for (day of monthDays; track $index) {
+                          @if (day) {
+                            <button type="button" class="quiet" [class.exception]="exceptionLabel(day)"
+                              [attr.aria-label]="day + ' ' + exceptionLabel(day)" (click)="newHoliday = day">
+                              {{day.slice(-2)}} <small>{{ exceptionLabel(day) }}</small>
+                            </button>
+                          } @else { <span></span> }
+                        }
+                      </div>
+                      <div class="schedule-line">
+                        <input type="date" aria-label="Дата исключения" [(ngModel)]="newHoliday">
+                        <button class="quiet" type="button" [disabled]="!newHoliday" (click)="addException()">Добавить дату</button>
+                      </div>
+                      @for (item of calendar.exceptions; track item.date; let i = $index) {
+                        <div class="schedule-line"><strong>{{ item.date | date:'dd.MM.yyyy' }}</strong>
+                          <ng-container *ngTemplateOutlet="intervals; context: {$implicit: item.periods}" />
+                          <button class="quiet" type="button" (click)="calendar.exceptions.splice(i,1)">Убрать дату</button>
+                        </div>
+                      }
+                    }
+                  }
+                  @case ('reports') {
+                    <div class="matrix-scroll">
+                      <table class="settings-matrix">
+                        <thead><tr><th>Действие</th>@for (role of deskRoles; track role.code) { <th>{{role.name}}</th> }</tr></thead>
+                        <tbody>@for (action of deskActions; track action.key) {
+                          <tr><th>{{action.name}}</th>@for (role of deskRoles; track role.code) {
+                            <td>
+                              @if (action.roles.includes(role.code)) {
+                                <input type="checkbox" [attr.aria-label]="action.name + ' · ' + role.name"
+                                  [disabled]="!canManageAdminCreationSetting"
+                                  [checked]="action.key === 'reports' ? settings.reportAccessRoles?.includes(role.code) : !settings.disabledDeskPermissions?.includes(action.key + '.' + role.code)"
+                                  (change)="togglePermission(action.key, role.code, $event)">
+                              } @else { <span title="Недоступно для этой роли">—</span> }
+                            </td>
+                          }</tr>
+                        }</tbody>
+                      </table>
+                    </div>
+                    <p>Права на отчёты включают сводку, детализацию и CSV. Управление SLA включает типы заявок, календарь, критичность и статусы.</p>
                   }
                   @case ('criticality') {
                     <div class="list-editor">@for (level of settings.criticalities; track $index; let index = $index) { <label>Уровень {{ index + 1 }}<div class="inline"><input [name]="'priority-' + index" [ngModel]="settings.criticalities[index]" (ngModelChange)="renameCriticality(index,$event)" />@if ((settings.criticalityLevels?.[index]?.assignedTicketCount ?? 0) > 0) { <small class="field-note">Используется в заявках</small> }<button class="icon-action" type="button" [attr.aria-label]="'Удалить уровень ' + settings.criticalities[index]" [title]="criticalityDeleteHint(index)" [disabled]="isCriticalityLocked(index)" (click)="removeCriticality(index)">×</button></div></label> }</div>
                     <div class="inline add-row"><input name="newCriticality" [(ngModel)]="newCriticality" placeholder="Новый уровень критичности" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)" /><button class="quiet" type="button" [disabled]="settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5) || !newCriticality.trim()" (click)="addCriticality()">Добавить уровень</button>@if (settings.criticalities.length >= (settings.maxCriticalityLevels ?? 5)) { <small class="field-note">Достигнут лимит {{ settings.maxCriticalityLevels ?? 5 }} уровней</small> }</div>
                   }
                   @case ('statuses') {
-                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [(ngModel)]="status.name" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" (click)="removeStatus(index)">×</button> }</div> }</div>
+                    <h3>Схема переходов</h3>
+                    <p>Выберите исходный статус слева. Справа нажмите статус, чтобы добавить или убрать переход.</p>
+                    <div class="workflow-map">
+                      <div>@for (status of settings.statuses; track status; let i = $index) {
+                        <button type="button" [attr.aria-pressed]="sourceIndex === i" (click)="sourceIndex = i">
+                          {{status.name}} · {{status.ticketCount ?? 0}}
+                          @if (status.pausesSla) { <small>Пауза SLA</small> }
+                        </button>
+                      }</div>
+                      @if (settings.statuses[sourceIndex]; as source) {
+                        <strong>{{ source.name }} →</strong>
+                        <div>@for (target of settings.statuses; track target) {
+                          @if (target !== source && target.name !== 'Открыта' && source.name !== 'Закрыта') {
+                            <button type="button" [attr.aria-pressed]="settings.statusTransitions[source.name]?.includes(target.name) ?? false"
+                              (click)="changeEdge(source.name,target.name)">
+                              {{ settings.statusTransitions[source.name]?.includes(target.name) ? '→' : '+' }} {{target.name}}
+                            </button>
+                          }
+                        }</div>
+                      }
+                    </div>
+                    @if (workflowError) { <p class="feedback error" role="alert">{{workflowError}}</p> }
+                    <h3>Свойства статусов</h3>
+                    <div class="status-list">@for (status of settings.statuses; track $index; let index = $index) { <div class="status-row"><input [name]="'status-' + index" [ngModel]="status.name" (change)="renameStatus(index, $event)" [disabled]="status.immutable" /><label class="check"><input type="checkbox" [name]="'pause-' + index" [(ngModel)]="status.pausesSla" /> Приостанавливает SLA</label>@if (!status.immutable) { <button class="icon-action" type="button" aria-label="Удалить статус" [disabled]="!!status.ticketCount" (click)="removeStatus(index)">×</button> }</div> }</div>
                     <div class="inline add-row"><input name="newStatus" [(ngModel)]="newStatus" placeholder="Дополнительный статус" /><button class="quiet" type="button" [disabled]="!newStatus.trim()" (click)="addStatus()">Добавить статус</button></div>
                     <div class="transition-matrix"><h3>Допустимые переходы</h3>@for (source of settings.statuses; track source.name) { <div class="transition-row"><strong>{{ source.name }}</strong><div>@for (target of settings.statuses; track target.name) { <label class="check"><input type="checkbox" [name]="'transition-' + source.name + '-' + target.name" [checked]="settings.statusTransitions[source.name]?.includes(target.name)" [disabled]="source.name === target.name || source.name === 'Закрыта' || target.name === 'Открыта'" (change)="toggleStatusTransition(source.name,target.name,$event)" /> {{ target.name }}</label> }</div></div> }</div>
                   }
                   @case ('ticket-types') {
                     <p class="field-note sla-guidance">Укажите время в минутах отдельно для каждого типа заявки и уровня критичности. Например: 60 — 1 час на реакцию, 240 — 4 часа на решение.</p>
+                    <div class="schedule-line">
+                      <label>Создание заявки (местное время)<input type="datetime-local" [(ngModel)]="previewStart" (ngModelChange)="previewResult = ''"></label>
+                      <span>Выберите «Рассчитать» в ячейке. Используется сохранённый календарь.</span>
+                    </div>
+                    @if (previewResult) { <p role="status">{{previewResult}}</p> }
                     <div class="type-toolbar"><button class="quiet" type="button" (click)="openTicketTypeEditor()">+ Добавить тип заявки</button></div>
-                    <div class="type-list">@for (type of ticketTypes; track type.id) { <article class="type-row"><div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div><div class="sla-grid">@for (level of settings.criticalities; track level) { <div class="sla-level"><strong>{{ level }}</strong><label>Реакция, мин<input [name]="'reaction-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.reaction || type.reactionSla" (ngModelChange)="setTypeSla(type,level,'reaction',$event)" /></label><label>Решение, мин<input [name]="'resolution-' + type.id + '-' + level" [ngModel]="type.slaByCriticality?.[level]?.resolution || type.resolutionSla" (ngModelChange)="setTypeSla(type,level,'resolution',$event)" /></label></div> }</div></article> }</div>
-                    @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок</h3>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button><button class="remove-type" type="button" (click)="deleteArchivedType(type)">Удалить</button></div> }</div> }
+                    <div class="matrix-scroll">
+                      <table class="settings-matrix">
+                        <thead><tr><th>Тип заявки</th>@for (level of settings.criticalities; track level) { <th>{{level}}</th> }</tr></thead>
+                        <tbody>@for (type of ticketTypes; track type.id) {
+                          <tr><th><div class="type-top"><div class="type-name"><strong>{{ type.name }}</strong>@if (type.builtIn || type.repair) { <span class="builtin">Встроенный тип</span> }</div><label class="check"><input type="checkbox" [name]="'portal-' + type.id" [(ngModel)]="type.portalAvailable" [disabled]="type.builtIn || type.repair" (ngModelChange)="ticketTypeChangesDirty = true" /> Доступен на портале</label><label class="check"><input type="checkbox" [name]="'type-sla-' + type.id" [(ngModel)]="type.slaEnabled" (ngModelChange)="ticketTypeChangesDirty = true" /> SLA включён</label><div class="type-actions">@if (!type.builtIn && !type.repair) { <button class="icon-button" type="button" [attr.aria-label]="'Редактировать тип ' + type.name" (click)="openTicketTypeEditor(type)">✎</button><button class="remove-type" type="button" [disabled]="(type.activeTicketCount ?? 0) > 0" [title]="(type.activeTicketCount ?? 0) > 0 ? 'Тип используется в активных заявках и не может быть удалён' : 'Архивировать тип'" (click)="archiveType(type)">Архивировать</button> }</div></div>
+                            <select aria-label="Копировать нормативы из типа" #source (change)="copySla(type,source.value); source.value=''">
+                              <option value="">Копировать из…</option>
+                              @for (other of ticketTypes; track other.id) { @if (type !== other) { <option [value]="other.id">{{other.name}}</option> } }
+                            </select>
+                          </th>
+                          @for (level of settings.criticalities; track level; let first = $first) {
+                            <td [class.invalid]="slaError(type,level)">
+                              @if (type.slaByCriticality?.[level]; as cell) {
+                                <label class="check"><input type="checkbox" [(ngModel)]="cell.disabled" [disabled]="!type.slaEnabled">Без SLA</label>
+                                @if (type.slaEnabled && !cell.disabled) {
+                                  <label>Реакция, мин<input inputmode="numeric" [(ngModel)]="cell.reaction"></label>
+                                  <label>Решение, мин<input inputmode="numeric" [(ngModel)]="cell.resolution"></label>
+                                  @if (slaError(type,level); as message) { <small role="alert">{{message}}</small> }
+                                  @else if (previewStart && settings.slaEnabled) {
+                                    <button type="button" class="quiet" [disabled]="previewLoading" (click)="previewSla(type,level)">Рассчитать</button>
+                                  }
+                                }
+                                @if (first && type.slaEnabled) { <button class="quiet" type="button" (click)="fillSla(type,level)">На все уровни</button> }
+                              }
+                            </td>
+                          }</tr>
+                        }</tbody>
+                      </table>
+                    </div>
+                    @if (archivedTicketTypes.length) { <div class="archived-types"><h3>Архив типов заявок ({{ archivedTicketTypes.length }})</h3><p>Восстановление вернёт тип с прежними нормативами после сохранения.</p>@for (type of archivedTicketTypes; track type.id) { <div><span>{{ type.name }}</span><button class="quiet" type="button" (click)="restoreType(type)">Восстановить</button>@if (type.id.startsWith('local-type-')) { <button class="remove-type" type="button" (click)="deleteArchivedType(type)">Убрать черновик</button> }</div> }</div> }
                   }
                   @case ('passwords') {
-                    @if (settings.passwordPolicy; as passwordPolicy) { <div class="field-grid"><label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label><label>Срок действия, дней<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label><label>Неудачных попыток до блокировки<input type="number" min="1" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label><label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label><label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label><label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label></div>
+                    @if (settings.passwordPolicy; as passwordPolicy) {
+                      <div class="field-grid">
+                        <label>Минимальная длина<input type="number" min="8" name="minLength" [(ngModel)]="passwordPolicy.minLength" /></label>
+                        <label>Срок действия, дней (0 — бессрочно)<input type="number" min="0" name="expiryDays" [(ngModel)]="passwordPolicy.expiryDays" /></label>
+                        <label>Неудачных попыток до блокировки (0 — отключено)<input type="number" min="0" max="100" name="maxAttempts" [(ngModel)]="passwordPolicy.maxFailedAttempts" /></label>
+                        <label>Блокировка, минут<input type="number" min="1" name="lockoutMinutes" [(ngModel)]="passwordPolicy.lockoutMinutes" /></label>
+                        <label class="check"><input type="checkbox" name="digit" [(ngModel)]="passwordPolicy.requireDigit" /> Требовать цифру</label>
+                        <label class="check"><input type="checkbox" name="lowercase" [(ngModel)]="passwordPolicy.requireLowercase" /> Требовать строчную букву</label>
+                        <label class="check"><input type="checkbox" name="uppercase" [(ngModel)]="passwordPolicy.requireUppercase" /> Требовать заглавную букву</label>
+                        <label class="check"><input type="checkbox" name="special" [(ngModel)]="passwordPolicy.requireSpecial" /> Требовать спецсимвол</label>
+                      </div>
                       @if (passwordPolicyError) { <p class="field-note error" role="alert">{{ passwordPolicyError }}</p> }
                     }
                   }
@@ -110,11 +260,16 @@ interface SettingsModalSnapshot {
                     <div class="field-grid"><label class="check"><input type="checkbox" [checked]="settings.portalSlaFields.includes('Время реакции')" (change)="togglePortalSla('Время реакции',$event)" /> Время реакции</label><label class="check"><input type="checkbox" [checked]="settings.portalSlaFields.includes('Время решения')" (change)="togglePortalSla('Время решения',$event)" /> Время решения</label></div>
                   }
                 }
-              </div>
-              <footer><button class="quiet" type="button" (click)="closeSettingsModal()">Отмена</button><button class="primary" type="button" [disabled]="settingsModalSaveDisabled" (click)="saveSettingsFromModal()">{{ settingsSaving || savingTenantPolicy ? 'Сохранение…' : 'Сохранить' }}</button></footer>
-            </section>
-          </div>
-        }
+            </fieldset>
+            @if (page !== 'audit') {
+            <footer>
+              <span role="status">{{ hasUnsavedSettings ? 'Есть несохранённые изменения' : '' }}</span>
+              <button class="quiet" type="button" [disabled]="!hasUnsavedSettings || settingsSaving || savingTenantPolicy" (click)="discardSettings()">Отменить</button>
+              <button class="primary" type="button" [disabled]="saveDisabled" (click)="saveSettings()">{{ settingsSaving || savingTenantPolicy ? 'Сохранение…' : 'Сохранить' }}</button>
+            </footer>
+            }
+          </section>
+        </div>
         @if (ticketTypeEditorOpen && ticketTypeDraft; as draft) {
           <div class="type-modal-backdrop" (click)="closeTicketTypeEditor()">
             <section class="type-modal" role="dialog" aria-modal="true" [attr.aria-label]="editingTicketTypeId ? 'Редактировать тип заявки' : 'Добавить тип заявки'" (click)="$event.stopPropagation()">
@@ -154,16 +309,16 @@ interface SettingsModalSnapshot {
       }
 
       @if (section === 'escalations') {
-        <section class="panel"><header><h2>Правила эскалации по типам</h2><p>Автоматический запуск при нарушении срока решения. Для каждого типа укажите активного инженера ТП или менеджера.</p></header>
+        <section class="panel"><header><h2>Правила эскалации по типам</h2><p>Автоматический запуск при нарушении срока решения. Для отдельных типов можно выбрать другого руководителя.</p></header>
           @if (policyLoading) { <p class="empty" role="status">Загрузка правил эскалации…</p> }
           @else if (!policies.length) { <p class="empty">Типы заявок для настройки эскалации не найдены.</p> }
-          @else { <div class="policy-list">@for (policy of policies; track policy.ticketTypeId) { <article class="policy-row"><div><h3>{{ policy.ticketTypeName }}</h3></div><label class="check"><input type="checkbox" [name]="'sla-' + policy.ticketTypeId" [(ngModel)]="policy.onSlaBreach" /> Нарушение времени решения</label><label class="check"><input type="checkbox" [name]="'manual-' + policy.ticketTypeId" [(ngModel)]="policy.onManual" /> Разрешить ручную эскалацию</label><label class="check"><input type="checkbox" [name]="'active-' + policy.ticketTypeId" [(ngModel)]="policy.isActive" /> Правило активно</label><label>Руководитель<select [name]="'manager-' + policy.ticketTypeId" [(ngModel)]="policy.managerUserId"><option [ngValue]="null">Выберите руководителя</option>@for (manager of escalationManagers; track manager.id) { <option [ngValue]="manager.id">{{ manager.fullName }} · {{ manager.roleName }}</option> }</select></label></article> }</div>
+          @else { <div class="policy-list">@for (policy of policies; track policy.ticketTypeId) { <article class="policy-row"><div><h3>{{ policy.ticketTypeName }}</h3></div><label class="check"><input type="checkbox" [name]="'sla-' + policy.ticketTypeId" [(ngModel)]="policy.onSlaBreach" /> Нарушение времени решения</label><label class="check"><input type="checkbox" [name]="'manual-' + policy.ticketTypeId" [(ngModel)]="policy.onManual" /> Разрешить ручную эскалацию</label><label class="check"><input type="checkbox" [name]="'active-' + policy.ticketTypeId" [(ngModel)]="policy.isActive" /> Правило активно</label><label>Руководитель<select [name]="'manager-' + policy.ticketTypeId" [(ngModel)]="policy.managerUserId"><option [ngValue]="null">{{ defaultManagerName ? 'По умолчанию · ' + defaultManagerName : 'Выберите руководителя' }}</option>@for (manager of escalationManagers; track manager.id) { <option [ngValue]="manager.id">{{ manager.fullName }} · {{ manager.roleName }}</option> }</select></label></article> }</div>
           <button class="primary save-button" type="button" [disabled]="savingPolicies" (click)="savePolicies()">{{ savingPolicies ? 'Сохранение…' : 'Сохранить правила' }}</button> }
         </section>
         <section class="panel history-panel"><header><h2>История эскалаций</h2><p>Реальные события по заявкам этого тенанта</p></header>
           @if (historyLoading) { <p class="empty" role="status">Загрузка истории…</p> }
           @else if (!escalationHistory.length) { <p class="empty">Эскалаций пока нет</p> }
-          @else { @for (entry of escalationHistory; track entry.id) { <article><strong>{{ entry.ticketNumber }} · {{ entry.ticketTitle }}</strong><small>{{ entry.createdAt | date:'dd.MM.yyyy, HH:mm' }} · {{ entry.initiator }} · {{ entry.previousCriticality || '—' }} → {{ entry.newCriticality || entry.previousCriticality || '—' }}</small><small>{{ entry.reason === 'OnManual' ? 'Ручная эскалация' : 'Нарушение SLA' }} · Уведомлены: {{ entry.recipients.join(', ') || '—' }}</small>@if (entry.acceptedBy) { <small>Принял: {{ entry.acceptedBy }} · {{ entry.acceptedAt | date:'dd.MM.yyyy, HH:mm' }}</small> }</article> } }
+          @else { @for (entry of escalationHistory; track entry.id) { <article><strong>{{ entry.ticketNumber }} · {{ entry.ticketTitle }}</strong><small>{{ entry.createdAt | date:'dd.MM.yyyy, HH:mm' }} · {{ entry.initiator }} · {{ entry.previousCriticality || '—' }} → {{ entry.newCriticality || entry.previousCriticality || '—' }}</small><small>{{ entry.reason === 'OnManual' ? 'Ручная эскалация' : 'Нарушение SLA' }} · Уведомлены: {{ entry.recipients.join(', ') || '—' }}</small>@if (entry.state) { <small>{{ escalationLabels[entry.state] }}</small> }@if (entry.acceptedBy) { <small>Принял: {{ entry.acceptedBy }} · {{ entry.acceptedAt | date:'dd.MM.yyyy, HH:mm' }}</small> }</article> } }
         </section>
       }
 
@@ -209,7 +364,11 @@ interface SettingsModalSnapshot {
               }
             </aside>
           }
-          <div class="users-toolbar"><button class="quiet" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
+          @if (usersReadOnly) {
+            <p class="field-note">Изменение пользователей ограничено владельцем тенанта.</p>
+          } @else {
+            <div class="users-toolbar"><button class="quiet" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
+          }
           @if (usersLoading) {
             <p class="empty" style="padding:16px;">Загрузка пользователей…</p>
           } @else if (usersList.length) {
@@ -288,7 +447,7 @@ interface SettingsModalSnapshot {
                       <td data-label="Роли"><span class="role-tags">@if (isTenantOwner(user)) { <span class="owner-badge">Владелец</span> }@for (role of getUserRoles(user); track role.id) { @if (role.code !== 'tenant_owner') { <span>{{ role.name }}</span> } }@if (!user.roleIds.length) { — }</span></td>
                       <td data-label="2FA"><span class="mfa-badge" [class.enabled]="user.isTwoFactorEnabled">{{ user.isTwoFactorEnabled ? 'Активна' : 'Не настроена' }}</span></td>
                       <td class="actions" data-label="Действия">
-                        <button type="button" [disabled]="!canEditUser(user)" [title]="canEditUser(user) ? 'Редактировать пользователя' : 'Изменять владельца может только глобальный администратор'" [attr.aria-label]="'Редактировать пользователя ' + user.fullName" (click)="editUser(user)">✎</button>
+                        <button type="button" [disabled]="!canEditUser(user)" [title]="canEditUser(user) ? 'Редактировать пользователя' : usersReadOnly ? 'Только просмотр' : 'Изменять владельца может только глобальный администратор'" [attr.aria-label]="'Редактировать пользователя ' + user.fullName" (click)="editUser(user)">✎</button>
                         @if (canResetUserPassword(user)) {
                           <button type="button" [title]="'Сбросить пароль для ' + user.fullName" [attr.aria-label]="'Сбросить пароль для ' + user.fullName" (click)="resetUserPassword(user)">🔑</button>
                         }
@@ -396,10 +555,12 @@ interface SettingsModalSnapshot {
     `],
 })
 export class AdminWorkspaceComponent implements OnInit {
+    readonly escalationLabels = escalationLabels;
     private readonly workspace = inject(WorkspaceService);
     private readonly tenantSettingsApi = inject(HttpWorkspaceApiService);
     private readonly admin = inject(AdminService);
     private readonly auth = inject(AuthService);
+    private readonly passwordRequirements = inject(PasswordRequirementsService);
     private readonly quotaService = inject(TenantUserQuotaService);
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
@@ -408,18 +569,28 @@ export class AdminWorkspaceComponent implements OnInit {
 
     section: AdminSection = 'settings';
     settings: AdminSettings | null = null;
-    settingsModal: SettingsModalKey | null = null;
-    settingsModalSnapshot: SettingsModalSnapshot | null = null;
+    readonly page: SettingsPage = this.route.snapshot.data['page'] ?? 'general';
+    readonly pages = settingsPages;
+    settingsSearch = '';
+
+    get filteredSettingsGroups() {
+        const query = this.settingsSearch.trim().toLowerCase();
+        return settingsGroups.map(group => ({
+            ...group,
+            pages: group.pages.filter(key => [group.name, ...settingsPages[key]].join(' ').toLowerCase().includes(query)),
+        })).filter(group => group.pages.length);
+    }
+
+    get ready(): boolean { return !!this.savedSettingsSnapshot; }
     settingsSaving = false;
     private savedSettingsSnapshot = '';
     private settingsLoaded = false;
     private ticketTypesLoaded = false;
     private serviceDeskHeadLoaded = false;
-    private assignmentSettingLoaded = false;
-    private savedServiceDeskHeadUserId: number | null = null;
     passwordPolicyError = '';
     manualAssignerUserId: number | null = null;
     assignerOptions: { id: number; fullName: string }[] = [];
+    defaultManagerName: string | null = null;
     serviceDeskHeadUserId: number | null = null;
     serviceDeskHeadOptions: UserRecord[] = [];
     ticketTypes: TicketType[] = [];
@@ -488,79 +659,49 @@ export class AdminWorkspaceComponent implements OnInit {
     reportFrom = '';
     reportTo = '';
     newHoliday = '';
+    calendarMonth = new Date().toISOString().slice(0, 7);
+    get monthDays(): string[] {
+        if (!this.calendarMonth) return [];
+        const [year, month] = this.calendarMonth.split('-').map(Number);
+        const offset = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+        return [...Array(offset).fill(''), ...Array.from({ length: new Date(year, month, 0).getDate() },
+            (_, i) => this.calendarMonth + '-' + String(i + 1).padStart(2, '0'))];
+    }
+
+    exceptionLabel(date: string): string {
+        const item = this.settings?.calendar?.exceptions.find(value => value.date === date);
+        return item ? (item.periods.length ? 'Рабочий' : 'Выходной') : '';
+    }
+
+    readonly timeZones = Intl.supportedValuesOf('timeZone');
+
+    addException(): void {
+        const dates = this.settings?.calendar?.exceptions;
+        if (!dates || !this.newHoliday) return;
+        if (dates.some(item => item.date === this.newHoliday)) {
+            this.error = 'Эта дата уже добавлена.';
+            return;
+        }
+        dates.push({ date: this.newHoliday, periods: [] });
+        dates.sort((a,b) => a.date.localeCompare(b.date));
+        this.newHoliday = this.error = '';
+    }
+
     readonly weekDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
     get assignableRoles(): RoleSummary[] { return this.availableRoles.filter(role => ['admin', 'manager', 'agent', 'portal_user'].includes(role.code)); }
     get canManageAdminCreationSetting(): boolean { return this.settings?.canManageAdminCreation ?? this.auth.isTenantOwner(); }
-    get adminRightsSummary(): string {
-        return this.allowAdminsCreateAdmins
-            ? 'Администраторам разрешено создавать учётные записи администраторов'
-            : 'Создавать администраторов может только владелец тенанта';
+    get slaReadOnly(): boolean {
+        return ['ticket-types','criticality','statuses','schedule','portal-sla'].includes(this.page)
+            && !this.auth.isTenantOwner() && !!this.settings?.disabledDeskPermissions?.includes('sla.admin');
     }
-    get securitySummary(): string {
-        const mode = { all: '2FA для всех', admins: '2FA для администраторов', optional: '2FA по желанию' }[this.twoFactorMode];
-        return this.twoFactorMode === 'optional'
-            ? mode
-            : `${mode} · льготный период ${this.twoFactorGraceDays} дн.`;
+
+    get saveDisabled(): boolean {
+        return this.slaReadOnly || !!this.workflowError || !this.hasUnsavedSettings || this.settingsSaving || this.savingTenantPolicy
+            || (['admin-rights', 'security', 'reports'].includes(this.page) && !this.canManageAdminCreationSetting)
+            || (this.page === 'head' && this.serviceDeskHeadUserId == null);
     }
-    get generalSummary(): string {
-        if (!this.settings) return '';
-        const assignment = this.settings.assignmentMode === 'manual' ? 'ручное назначение' : 'автоназначение';
-        const schedule = this.settings.slaMode === 'working-hours' ? 'рабочий график' : '24/7';
-        return `${assignment} · SLA ${schedule} · ${this.plural(this.settings.holidays.length, 'праздник', 'праздника', 'праздников')}`;
-    }
-    get criticalitySummary(): string {
-        return this.settings ? this.plural(this.settings.criticalities.length, 'уровень критичности', 'уровня критичности', 'уровней критичности') : '';
-    }
-    get statusesSummary(): string {
-        return this.settings ? this.plural(this.settings.statuses.length, 'статус', 'статуса', 'статусов') + ' · матрица переходов' : '';
-    }
-    get ticketTypesSummary(): string {
-        return this.plural(this.ticketTypes.length, 'тип заявки', 'типа заявки', 'типов заявок')
-            + (this.archivedTicketTypes.length ? ` · ${this.archivedTicketTypes.length} в архиве` : '');
-    }
-    get passwordsSummary(): string {
-        const policy = this.settings?.passwordPolicy;
-        return policy ? `От ${policy.minLength} символов · блокировка после ${policy.maxFailedAttempts} попыток` : 'Политика паролей не настроена';
-    }
-    get portalSlaSummary(): string {
-        const fields = this.settings?.portalSlaFields ?? [];
-        return fields.length ? fields.join(' · ') : 'Показатели SLA скрыты от автора заявки';
-    }
-    get settingsModalTitle(): string {
-        if (!this.settingsModal) return '';
-        return {
-            'admin-rights': 'Права администраторов',
-            security: 'Политики безопасности',
-            general: 'Общие параметры',
-            criticality: 'Критичность',
-            statuses: 'Статусы и SLA',
-            'ticket-types': 'Типы заявок и SLA',
-            passwords: 'Пароли и блокировка',
-            'portal-sla': 'Сроки SLA на портале',
-        }[this.settingsModal];
-    }
-    get settingsModalSubtitle(): string {
-        if (!this.settingsModal) return '';
-        return {
-            'admin-rights': 'Определите, кто может создавать учётные записи администраторов.',
-            security: 'Настройте требования двухфакторной аутентификации для сотрудников.',
-            general: 'Назначение, рабочее время, SLA и доступ к отчётам.',
-            criticality: 'Управляйте уровнями критичности заявок.',
-            statuses: 'Настройте статусы заявок и допустимые переходы между ними.',
-            'ticket-types': 'Установите доступность типов и нормативы SLA.',
-            passwords: 'Правила сложности пароля и блокировки учётной записи.',
-            'portal-sla': 'Выберите показатели, видимые автору заявки.',
-        }[this.settingsModal];
-    }
-    get settingsModalSaveDisabled(): boolean {
-        if (!this.settings || this.settingsSaving || this.savingTenantPolicy) return true;
-        if (!this.savedSettingsSnapshot) return true;
-        if (this.settingsModal === 'admin-rights' || this.settingsModal === 'security') {
-            return !this.tenantPolicyLoaded || !this.canManageAdminCreationSetting;
-        }
-        return false;
-    }
+
     get hasUnsavedSettings(): boolean {
         if (!this.settings || !this.savedSettingsSnapshot) return false;
         return this.settingsSnapshot() !== this.savedSettingsSnapshot;
@@ -638,11 +779,60 @@ export class AdminWorkspaceComponent implements OnInit {
         if (!this.userQuota) return 0;
         return Math.min(this.userQuota.usersOverLimit, this.userQuota.usersEligibleForDeactivation);
     }
-    private plural(n: number, one: string, few: string, many: string): string {
-        const value = Math.abs(n) % 100;
-        const lastDigit = value % 10;
-        const word = value > 10 && value < 20 ? many : lastDigit === 1 ? one : lastDigit >= 2 && lastDigit <= 4 ? few : many;
-        return `${n} ${word}`;
+    get showAdminNavigation(): boolean {
+        return this.section !== 'reports' || this.auth.isAdmin();
+    }
+
+    get canViewReports(): boolean {
+        return this.auth.isTenantOwner() || !!this.settings?.reportAccessRoles?.includes(this.auth.getRole());
+    }
+
+    auditLoading = false;
+    auditSearch = '';
+    auditEntries: (AuditLogEntry & { changes: { label: string; before: string; after: string }[] })[] = [];
+
+    get filteredAudit() {
+        const query = this.auditSearch.trim().toLowerCase();
+        return this.auditEntries.filter(item =>
+            [item.action, item.userFullName, ...item.changes.flatMap(c => [c.label, c.before, c.after])]
+                .join(' ').toLowerCase().includes(query));
+    }
+
+    loadAudit(): void {
+        this.auditLoading = true;
+        this.error = '';
+        this.admin.getAuditLog().pipe(finalize(() => {
+            this.auditLoading = false;
+            this.changeDetector.markForCheck();
+        })).subscribe({
+            next: rows => this.auditEntries = rows.map(row => ({ ...row, changes: this.auditChanges(row) })),
+            error: err => this.error = this.apiError(err, 'Не удалось загрузить журнал настроек.'),
+        });
+    }
+
+    private auditChanges(entry: AuditLogEntry) {
+        const labels: Record<string, string> = {
+            Id: 'Код', Name: 'Название', ReportAccessRoles: 'Доступ к отчётам', DisabledDeskPermissions: 'Ограничения прав',
+            MinLength: 'Длина пароля', ExpirationDays: 'Срок действия', MaxFailedAttempts: 'Лимит попыток',
+            LockoutMinutes: 'Блокировка, мин', RequireUppercase: 'Заглавные буквы', RequireSpecial: 'Спецсимволы',
+            SlaMode: 'Режим SLA', SlaEnabled: 'SLA', IsSlaEnabled: 'SLA', IsArchived: 'В архиве',
+            IsPortalAvailable: 'На портале', IsSlaPausing: 'Пауза SLA', TimeZoneId: 'Часовой пояс',
+            StartTime: 'Начало', EndTime: 'Окончание', ExceptionDate: 'Дата исключения', IsWorkDay: 'Рабочий день',
+            ReactionTimeMinutes: 'Реакция, мин', ResolutionTimeMinutes: 'Решение, мин', IsDisabled: 'Отключено',
+            TwoFactorMode: 'Режим 2FA', TwoFactorGraceDays: 'Отсрочка 2FA', AllowAdminsCreateAdmins: 'Создание администраторов',
+            TicketTypeId: 'Код типа заявки', CriticalityLevelId: 'Код критичности', UserId: 'Код пользователя',
+        };
+        const before = JSON.parse(entry.oldValues ?? '{}');
+        const after = JSON.parse(entry.newValues ?? '{}');
+        const format = (v: unknown): string => {
+            if (v == null) return '—';
+            if (typeof v === 'boolean') return v ? 'Да' : 'Нет';
+            if (Array.isArray(v)) return v.map(format).join(', ') || '—';
+            return String(v);
+        };
+        return [...new Set([...Object.keys(before), ...Object.keys(after)])].map(key => ({
+            label: labels[key] ?? key, before: format(before[key]), after: format(after[key]),
+        }));
     }
 
     ngOnInit(): void {
@@ -660,11 +850,15 @@ export class AdminWorkspaceComponent implements OnInit {
                 this.notice = `Пользователь ${createdUser} успешно создан.`;
             }
         }
+        if (this.page === 'audit') this.loadAudit();
         this.workspace.getAdminSettings().subscribe({
             next: settings => {
                 this.settings = this.normalizeSettings(settings);
-                this.allowAdminsCreateAdmins = settings.allowAdminsCreateAdmins ?? this.allowAdminsCreateAdmins;
+                if (!this.tenantPolicyLoaded) this.allowAdminsCreateAdmins = settings.allowAdminsCreateAdmins ?? this.allowAdminsCreateAdmins;
                 this.manualAssignerUserId = settings.manualAssignerUserId ?? this.manualAssignerUserId;
+                if (this.page === 'ticket-types' && settings.ticketTypes) {
+                    this.loadTypeLists(settings);
+                }
                 this.settingsLoaded = true;
                 this.remapTicketTypeSla();
                 this.refreshDirtyBaselineIfLoaded();
@@ -672,7 +866,7 @@ export class AdminWorkspaceComponent implements OnInit {
             },
             error: err => this.error = err.message,
         });
-        if (this.section === 'settings') {
+        if (this.section === 'settings' && this.page === 'head') {
             this.workspace.getServiceDeskHead().subscribe({
                 next: head => {
                     this.serviceDeskHeadUserId = head.userId;
@@ -687,30 +881,11 @@ export class AdminWorkspaceComponent implements OnInit {
                     this.changeDetector.markForCheck();
                 },
             });
-            this.workspace.getAssignmentSetting().subscribe({
-                next: assignment => {
-                    this.manualAssignerUserId = assignment.manualAssignerUserId ?? null;
-                    this.assignmentSettingLoaded = true;
-                    if (!this.settings) {
-                        this.refreshDirtyBaselineIfLoaded();
-                        return;
-                    }
-                    this.settings = {
-                        ...this.settings,
-                        assignmentMode: assignment.mode === 'manual' ? 'manual' : 'automatic',
-                        manualAssignerUserId: assignment.manualAssignerUserId ?? null,
-                    };
-                    this.refreshDirtyBaselineIfLoaded();
-                },
-                error: err => {
-                    this.error = err?.error?.detail ?? err.message;
-                    this.assignmentSettingLoaded = true;
-                    this.refreshDirtyBaselineIfLoaded();
-                },
-            });
+        }
+        if (this.section === 'settings' && ['general', 'head'].includes(this.page)) {
             this.workspace.getSystemRoles().subscribe({
                 next: roles => {
-                    const agentRoleId = roles.find(role => role.code === 'agent')?.id;
+                    const managerRoleId = roles.find(role => role.code === 'manager')?.id;
                     const assignmentRoleIds = new Set(roles
                         .filter(role => ['admin', 'tenant_owner', 'manager'].includes(role.code))
                         .map(role => role.id));
@@ -719,9 +894,9 @@ export class AdminWorkspaceComponent implements OnInit {
                             this.assignerOptions = users
                                 .filter(user => user.isActive && user.roleIds.some(roleId => assignmentRoleIds.has(roleId)))
                                 .map(user => ({ id: user.id, fullName: user.fullName }));
-                            this.serviceDeskHeadOptions = agentRoleId == null
+                            this.serviceDeskHeadOptions = managerRoleId == null
                                 ? []
-                                : users.filter(user => user.isActive && user.roleIds.includes(agentRoleId));
+                                : users.filter(user => user.isActive && user.roleIds.includes(managerRoleId));
                             this.changeDetector.markForCheck();
                         },
                         error: err => {
@@ -740,7 +915,7 @@ export class AdminWorkspaceComponent implements OnInit {
                 },
             });
         }
-        if (this.section === 'settings' || this.section === 'users') {
+        if ((this.section === 'settings' && ['admin-rights', 'security'].includes(this.page)) || this.section === 'users') {
             this.tenantPolicyLoading = true;
             this.tenantPolicyError = '';
             this.tenantSettingsApi.getTenantAdminCreationPolicy().subscribe({
@@ -760,21 +935,7 @@ export class AdminWorkspaceComponent implements OnInit {
                 },
             });
         }
-        if (this.section === 'settings') {
-            if (this.workspace.supportsTicketTypeConfiguration) {
-                this.workspace.getTicketTypes().subscribe({
-                    next: types => {
-                        this.ticketTypes = types;
-                        this.savedTicketTypes = this.cloneTicketTypes(types);
-                        this.savedArchivedTicketTypes = [];
-                        this.ticketTypesLoaded = true;
-                        this.remapTicketTypeSla();
-                        this.refreshDirtyBaselineIfLoaded();
-                        this.changeDetector.markForCheck();
-                    },
-                    error: err => this.error = err.message,
-                });
-            } else {
+        if (this.section === 'settings' && this.page === 'ticket-types' && !this.workspace.supportsTicketTypeConfiguration) {
                 this.tenantSettingsApi.getFormTicketTypes().subscribe({
                     next: types => {
                         this.ticketTypes = types.map(type => ({
@@ -799,7 +960,6 @@ export class AdminWorkspaceComponent implements OnInit {
                         this.changeDetector.markForCheck();
                     },
                 });
-            }
         }
         if (this.section === 'forms') {
             this.dictionaryApi.getAll().subscribe({
@@ -820,6 +980,10 @@ export class AdminWorkspaceComponent implements OnInit {
             });
         }
         if (this.section === 'escalations') {
+            this.workspace.getServiceDeskHead().subscribe({
+                next: head => { this.defaultManagerName = head.fullName; this.changeDetector.markForCheck(); },
+                error: err => this.error = this.apiError(err, 'Не удалось загрузить руководителя по умолчанию.'),
+            });
             this.policyLoading = true;
             this.historyLoading = true;
             this.error = '';
@@ -868,155 +1032,79 @@ export class AdminWorkspaceComponent implements OnInit {
         }
     }
 
-    openSettingsModal(key: SettingsModalKey): void {
-        if (!this.settings) return;
-        this.settingsModalSnapshot = {
-            settings: JSON.parse(JSON.stringify(this.settings)) as AdminSettings,
-            ticketTypes: this.cloneTicketTypes(this.ticketTypes),
-            archivedTicketTypes: this.cloneTicketTypes(this.archivedTicketTypes),
-            allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
-            twoFactorMode: this.twoFactorMode,
-            twoFactorGraceDays: this.twoFactorGraceDays,
-            manualAssignerUserId: this.manualAssignerUserId,
-            serviceDeskHeadUserId: this.serviceDeskHeadUserId,
-        };
-        this.settingsModal = key;
-        this.error = '';
-        this.tenantPolicyError = '';
-    }
-
-    closeSettingsModal(revert = true): void {
-        const snapshot = this.settingsModalSnapshot;
-        if (revert && snapshot) {
-            this.settings = JSON.parse(JSON.stringify(snapshot.settings)) as AdminSettings;
-            this.ticketTypes = this.cloneTicketTypes(snapshot.ticketTypes);
-            this.archivedTicketTypes = this.cloneTicketTypes(snapshot.archivedTicketTypes);
-            this.allowAdminsCreateAdmins = snapshot.allowAdminsCreateAdmins;
-            this.twoFactorMode = snapshot.twoFactorMode;
-            this.twoFactorGraceDays = snapshot.twoFactorGraceDays;
-            this.manualAssignerUserId = snapshot.manualAssignerUserId;
-            this.serviceDeskHeadUserId = snapshot.serviceDeskHeadUserId;
-            this.ticketTypeChangesDirty = false;
-            this.newCriticality = '';
-            this.newStatus = '';
-            this.newHoliday = '';
-            this.syncFormTicketTypes();
-        }
+    discardSettings(): void {
+        if (!this.ready || this.settingsSaving || this.savingTenantPolicy) return;
+        const snapshot = JSON.parse(this.savedSettingsSnapshot) as SettingsSnapshot;
+        Object.assign(this, snapshot);
+        this.sourceIndex = 0;
+        this.ticketTypeChangesDirty = false;
+        this.newCriticality = this.newStatus = this.newHoliday = '';
+        this.error = this.notice = this.passwordPolicyError = '';
         this.closeTicketTypeEditor();
-        this.settingsModal = null;
-        this.settingsModalSnapshot = null;
     }
 
-    saveSettingsFromModal(): void {
-        const key = this.settingsModal;
-        if (!key || this.settingsModalSaveDisabled) return;
-        const closeOnSuccess = (): void => this.closeSettingsModal(false);
-        if (key === 'admin-rights') {
-            this.saveAdminRights(closeOnSuccess);
-            return;
-        }
-        if (key === 'security') {
-            this.saveSecurityPolicy(closeOnSuccess);
-            return;
-        }
-        if (!this.hasUnsavedSettings) {
-            this.closeSettingsModal(false);
-            return;
-        }
-        this.saveSettings(closeOnSuccess);
-    }
-
-    saveAdminRights(onSuccess?: () => void): void {
-        this.saveTenantAdminCreationPolicy(onSuccess);
-    }
-
-    saveSecurityPolicy(onSuccess?: () => void): void {
-        this.saveTenantSecurityPolicy(onSuccess);
-    }
-
-    saveSettings(onSuccess?: () => void): void {
-        const currentSettings = this.settings;
-        if (!currentSettings || this.settingsSaving || !this.hasUnsavedSettings) return;
-        if (!this.validateSettings()) return;
+    saveSettings(): void {
+        const current = this.settings;
+        if (this.page === 'audit' || !current || this.saveDisabled || !this.validateSettings()) return;
+        if (this.page === 'admin-rights') return this.saveTenantAdminCreationPolicy();
+        if (this.page === 'security') return this.saveTenantSecurityPolicy();
 
         this.settingsSaving = true;
-        this.error = '';
-        this.notice = '';
-        const settingsForSave: AdminSettings = {
-            ...currentSettings,
-            allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
-            manualAssignerUserId: this.manualAssignerUserId,
-        };
-        this.workspace.saveAdminSettings(settingsForSave, this.ticketTypes).pipe(
-            switchMap(settings => {
-                if (this.serviceDeskHeadUserId == null
-                    || this.serviceDeskHeadUserId === this.savedServiceDeskHeadUserId) {
-                    return of(settings);
-                }
-                return this.workspace.saveServiceDeskHead(this.serviceDeskHeadUserId).pipe(map(() => settings));
-            }),
+        this.error = this.notice = '';
+        const request = this.page === 'head'
+            ? this.workspace.saveServiceDeskHead(this.serviceDeskHeadUserId!).pipe(map(() => current))
+            : this.workspace.saveAdminSettings(
+                { ...current, manualAssignerUserId: this.manualAssignerUserId },
+                this.page === 'ticket-types' ? this.ticketTypes : undefined,
+                this.page,
+            );
+        request.pipe(
             finalize(() => {
                 this.settingsSaving = false;
                 this.changeDetector.markForCheck();
             }),
         ).subscribe({
             next: settings => {
-                this.settings = this.normalizeSettings({
-                    ...settings,
-                    assignmentMode: settings.assignmentMode ?? currentSettings.assignmentMode,
-                });
-                this.allowAdminsCreateAdmins = this.settings.allowAdminsCreateAdmins ?? this.allowAdminsCreateAdmins;
-                this.manualAssignerUserId = this.settings.manualAssignerUserId ?? null;
-                this.reloadTicketTypes();
+                this.settings = this.normalizeSettings(settings);
+                this.manualAssignerUserId = settings.manualAssignerUserId ?? null;
+                if (this.page === 'ticket-types' && settings.ticketTypes) this.loadTypeLists(settings);
                 this.markSettingsClean();
                 this.notice = 'Настройки сохранены.';
-                this.changeDetector.markForCheck();
-                onSuccess?.();
             },
             error: err => this.error = this.apiError(err, 'Не удалось сохранить настройки Service Desk.'),
-        });
-    }
-
-    private reloadTicketTypes(): void {
-        this.workspace.getTicketTypes().subscribe({
-            next: types => {
-                this.ticketTypes = types;
-                this.savedTicketTypes = this.cloneTicketTypes(types);
-                this.savedArchivedTicketTypes = [];
-                this.ticketTypesLoaded = true;
-                this.remapTicketTypeSla();
-                this.markSettingsClean();
-                this.changeDetector.markForCheck();
-            },
-            error: err => this.error = this.apiError(err, 'Не удалось обновить типы заявок.'),
         });
     }
 
     private validateSettings(): boolean {
         if (!this.settings) return false;
         this.passwordPolicyError = '';
+        if (this.page === 'ticket-types' && this.ticketTypes.some(type =>
+            this.settings!.criticalities.some(level => this.slaError(type, level)))) {
+            this.error = 'Исправьте выделенные сроки SLA.';
+            return false;
+        }
         const policy = this.settings.passwordPolicy;
-        if (policy) {
+        if (this.page === 'passwords' && policy) {
             if (!Number.isFinite(policy.minLength) || policy.minLength < 8) {
                 this.passwordPolicyError = 'Минимальная длина пароля не может быть меньше 8.';
                 return false;
             }
-            if (!Number.isFinite(policy.maxFailedAttempts) || policy.maxFailedAttempts < 1) {
-                this.passwordPolicyError = 'Число неудачных попыток должно быть положительным.';
+            if (!Number.isInteger(policy.maxFailedAttempts) || policy.maxFailedAttempts < 0 || policy.maxFailedAttempts > 100) {
+                this.passwordPolicyError = 'Лимит неудачных попыток должен быть от 0 до 100.';
                 return false;
             }
             if (!Number.isFinite(policy.lockoutMinutes) || policy.lockoutMinutes < 1) {
                 this.passwordPolicyError = 'Время блокировки должно быть положительным.';
                 return false;
             }
-            if (policy.expiryDays < 0) {
+            if (!Number.isFinite(policy.expiryDays) || policy.expiryDays < 0) {
                 this.passwordPolicyError = 'Срок действия пароля не может быть отрицательным.';
                 return false;
             }
         }
 
         const max = this.settings.maxCriticalityLevels ?? 5;
-        if (this.settings.criticalities.length > max) {
+        if (this.page === 'criticality' && this.settings.criticalities.length > max) {
             this.error = `Максимальное количество уровней критичности — ${max}.`;
             return false;
         }
@@ -1156,9 +1244,39 @@ export class AdminWorkspaceComponent implements OnInit {
       const levels = this.settings?.criticalityLevels;
       return levels?.length ? levels.filter(level => level.isActive).length : (this.settings?.criticalities.length ?? 0);
     }
-    addStatus(): void { if (!this.settings || !this.newStatus.trim()) return; const name = this.newStatus.trim(); this.settings.statuses.push({ name, pausesSla: false, immutable: false }); this.settings.statusTransitions[name] = []; this.newStatus = ''; }
+    addStatus(): void {
+        const name = this.newStatus.trim();
+        if (!this.settings || !this.validStatusName(name)) return;
+        this.settings.statuses.push({ name, pausesSla: false, immutable: false });
+        this.settings.statusTransitions = { ...this.settings.statusTransitions, [name]: [] };
+        this.newStatus = '';
+    }
+
+    private validStatusName(name: string, index?: number): boolean {
+        const duplicate = this.settings?.statuses.some((status, i) =>
+            i !== index && status.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+        this.error = !name || duplicate || name === 'Эскалирована'
+            ? 'Укажите уникальное название статуса. Эскалация учитывается отдельно.' : '';
+        return !this.error;
+    }
+
+    renameStatus(index: number, event: Event): void {
+        if (!this.settings) return;
+        const input = event.target as HTMLInputElement;
+        const status = this.settings.statuses[index];
+        const name = input.value.trim();
+        if (status.immutable || !this.validStatusName(name, index)) {
+            input.value = status.name;
+            return;
+        }
+        const rename = (value: string) => value === status.name ? name : value;
+        this.settings.statusTransitions = Object.fromEntries(Object.entries(this.settings.statusTransitions)
+            .map(([source, targets]) => [rename(source), targets.map(rename)]));
+        status.name = name;
+    }
     removeStatus(index: number): void {
       if (!this.settings || this.settings.statuses[index].immutable) return;
+      this.sourceIndex = 0;
       const [removed] = this.settings.statuses.splice(index, 1);
       delete this.settings.statusTransitions[removed.name];
       for (const transitions of Object.values(this.settings.statusTransitions)) {
@@ -1166,11 +1284,36 @@ export class AdminWorkspaceComponent implements OnInit {
         if (transitionIndex >= 0) transitions.splice(transitionIndex, 1);
       }
     }
+    sourceIndex = 0;
+
+    get workflowError(): string {
+        if (!this.settings || this.page !== 'statuses') return '';
+        const { statuses, statusTransitions } = this.settings;
+        const reachable = new Set(['Открыта']);
+        const closable = new Set(['Закрыта']);
+        for (let pass = 0; pass < statuses.length; pass++) {
+            for (const [source, targets] of Object.entries(statusTransitions)) {
+                if (reachable.has(source)) targets.forEach(name => reachable.add(name));
+                if (targets.some(name => closable.has(name))) closable.add(source);
+            }
+        }
+        for (const { name } of statuses) {
+            if (!reachable.has(name)) return 'Нет пути из начального статуса в «' + name + '».';
+            if (!closable.has(name)) return 'Из статуса «' + name + '» нельзя закрыть заявку.';
+        }
+        return '';
+    }
+
+    changeEdge(source: string, target: string, enabled?: boolean): void {
+        if (!this.settings) return;
+        const targets = new Set(this.settings.statusTransitions[source]);
+        if (enabled ?? !targets.has(target)) targets.add(target);
+        else targets.delete(target);
+        this.settings.statusTransitions[source] = [...targets];
+    }
+
     toggleStatusTransition(source: string, target: string, event: Event): void {
-      if (!this.settings) return;
-      const allowed = this.settings.statusTransitions[source] ?? [];
-      const enabled = (event.target as HTMLInputElement).checked;
-      this.settings.statusTransitions[source] = enabled ? [...new Set([...allowed, target])] : allowed.filter(status => status !== target);
+        this.changeEdge(source, target, (event.target as HTMLInputElement).checked);
     }
     openTicketTypeEditor(type?: TicketType): void {
         if (type?.builtIn || type?.repair) return;
@@ -1187,7 +1330,7 @@ export class AdminWorkspaceComponent implements OnInit {
                 reactionSla: '1 ч',
                 resolutionSla: '4 ч',
                 slaByCriticality: Object.fromEntries(
-                    (this.settings?.criticalities ?? []).map(level => [level, { reaction: '1 ч', resolution: '4 ч' }]),
+                    (this.settings?.criticalities ?? []).map(level => [level, { reaction: '60', resolution: '240' }]),
                 ),
             };
         this.ticketTypeEditorOpen = true;
@@ -1259,6 +1402,7 @@ export class AdminWorkspaceComponent implements OnInit {
     }
 
     deleteArchivedType(type: TicketType): void {
+        if (!type.id.startsWith('local-type-')) return;
         if (!confirm(`Удалить тип заявки «${type.name}» из локального списка?`)) return;
         this.archivedTicketTypes = this.archivedTicketTypes.filter(item => item.id !== type.id);
         this.ticketTypeChangesDirty = true;
@@ -1278,6 +1422,49 @@ export class AdminWorkspaceComponent implements OnInit {
         this.error = '';
     }
 
+    previewStart = '';
+    previewLoading = false;
+    previewResult = '';
+
+    previewSla(type: TicketType, level: string): void {
+        const cell = type.slaByCriticality?.[level];
+        if (!this.previewStart || !cell || this.slaError(type, level)) return;
+        this.previewLoading = true;
+        this.previewResult = '';
+        this.tenantSettingsApi.previewSla(new Date(this.previewStart).toISOString(), +cell.reaction, +cell.resolution)
+            .pipe(finalize(() => {
+                this.previewLoading = false;
+                this.changeDetector.markForCheck();
+            })).subscribe({
+                next: result => {
+                    const local = (value: string) => new Date(value).toLocaleString('ru-RU');
+                    this.previewResult = type.name + ' · ' + level + ' · ' + cell.reaction + '/' + cell.resolution +
+                        ' мин. Реакция до ' + local(result.respondBy) + ', решение до ' + local(result.resolveBy) +
+                        ' при начале работы в момент окончания срока реакции и без пауз. Местное время, календарь ' + result.timeZoneId + '.';
+                },
+                error: err => this.previewResult = this.apiError(err, 'Не удалось рассчитать сроки.'),
+            });
+    }
+
+    slaError(type: TicketType, level: string): string {
+        const cell = type.slaByCriticality?.[level];
+        if (!type.slaEnabled || cell?.disabled) return '';
+        if (!cell || ![cell.reaction, cell.resolution].every(v => /^\d+$/.test(v) && +v > 0 && +v <= 2147483647))
+            return 'Укажите целые положительные минуты';
+        return +cell.reaction > +cell.resolution ? 'Решение раньше реакции' : '';
+    }
+
+    copySla(target: TicketType, id: string): void {
+        const source = this.ticketTypes.find(t => t.id === id);
+        if (source) target.slaByCriticality = structuredClone(source.slaByCriticality);
+    }
+
+    fillSla(type: TicketType, level: string): void {
+        const cell = type.slaByCriticality?.[level];
+        if (cell && this.settings && !this.slaError(type, level))
+            type.slaByCriticality = Object.fromEntries(this.settings.criticalities.map(key => [key, { ...cell }]));
+    }
+
     setTypeSla(type: TicketType, level: string, metric: 'reaction' | 'resolution', value: string): void {
         type.slaByCriticality ??= {};
         type.slaByCriticality[level] ??= { reaction: type.reactionSla, resolution: type.resolutionSla };
@@ -1288,12 +1475,34 @@ export class AdminWorkspaceComponent implements OnInit {
     toggleWorkingDay(day: string, event: Event): void { if (!this.settings) return; this.settings.workingDays = this.toggleString(this.settings.workingDays, day, (event.target as HTMLInputElement).checked); }
     addHoliday(): void { if (!this.settings || !this.newHoliday || this.settings.holidays.includes(this.newHoliday)) return; this.settings.holidays = [...this.settings.holidays, this.newHoliday].sort(); this.newHoliday = ''; }
     removeHoliday(date: string): void { if (this.settings) this.settings.holidays = this.settings.holidays.filter(holiday => holiday !== date); }
+    readonly deskRoles = [
+        { code: 'admin', name: 'Администратор' }, { code: 'manager', name: 'Руководитель' },
+        { code: 'agent', name: 'Инженер' },
+    ];
+    readonly deskActions = [
+        { key: 'queue', name: 'Общая очередь', roles: ['admin','manager','agent'] },
+        { key: 'assign', name: 'Назначение исполнителя', roles: ['admin','manager'] },
+        { key: 'priority', name: 'Изменение критичности', roles: ['admin','manager','agent'] },
+        { key: 'accept', name: 'Принятие эскалаций', roles: ['admin','manager'] },
+        { key: 'reject', name: 'Отклонение ручных эскалаций', roles: ['admin','manager'] },
+        { key: 'reports', name: 'Просмотр отчётов', roles: ['admin','manager','agent'] },
+        { key: 'users', name: 'Управление пользователями', roles: ['admin'] },
+        { key: 'sla', name: 'Настройка SLA', roles: ['admin'] },
+    ];
+
+    togglePermission(key: string, role: string, event: Event): void {
+        if (!this.settings || !this.canManageAdminCreationSetting) return;
+        if (key === 'reports') return this.toggleReportRole(role, event);
+        this.settings.disabledDeskPermissions = this.toggleString(this.settings.disabledDeskPermissions ?? [],
+            key + '.' + role, !(event.target as HTMLInputElement).checked);
+    }
+
     toggleReportRole(role: string, event: Event): void { if (!this.settings) return; this.settings.reportAccessRoles = this.toggleString(this.settings.reportAccessRoles ?? [], role, (event.target as HTMLInputElement).checked); }
     savePolicies(): void {
         if (this.savingPolicies || !this.policies.length) return;
-        const missingManager = this.policies.find(policy => policy.onSlaBreach && policy.managerUserId === null);
+        const missingManager = this.policies.find(policy => policy.isActive && (policy.onSlaBreach || policy.onManual) && !this.defaultManagerName && policy.managerUserId === null);
         if (missingManager) {
-            this.error = `Выберите руководителя для автоматической эскалации по типу «${missingManager.ticketTypeName}».`;
+            this.error = `Выберите руководителя для эскалации по типу «${missingManager.ticketTypeName}».`;
             this.changeDetector.markForCheck();
             return;
         }
@@ -1591,17 +1800,30 @@ export class AdminWorkspaceComponent implements OnInit {
         };
     }
 
+    private loadTypeLists(settings: AdminSettings): void {
+        this.ticketTypes = this.cloneTicketTypes(settings.ticketTypes ?? []);
+        this.archivedTicketTypes = this.cloneTicketTypes(settings.archivedTicketTypes ?? []);
+        this.remapTicketTypeSla();
+        this.savedTicketTypes = this.cloneTicketTypes(this.ticketTypes);
+        this.savedArchivedTicketTypes = this.cloneTicketTypes(this.archivedTicketTypes);
+        this.ticketTypesLoaded = true;
+        this.ticketTypeChangesDirty = false;
+    }
+
     private remapTicketTypeSla(): void {
         if (!this.settings) return;
         const levels = this.settings.criticalityLevels ?? [];
         const nameById = new Map(levels.map(level => [String(level.id), level.name]));
-        for (const type of this.ticketTypes) {
-            if (!type.slaValues?.length) continue;
-            const cells: Record<string, { reaction: string; resolution: string }> = {};
-            for (const value of type.slaValues) {
+        for (const type of [...this.ticketTypes, ...this.archivedTicketTypes]) {
+            const cells: NonNullable<TicketType['slaByCriticality']> = {};
+            for (const level of this.settings.criticalities) {
+                cells[level] = type.slaByCriticality?.[level] ?? { reaction: '', resolution: '' };
+            }
+            for (const value of type.slaValues ?? []) {
                 const name = value.criticalityName || nameById.get(String(value.criticalityLevelId)) || '';
                 if (!name) continue;
                 cells[name] = {
+                    disabled: value.isDisabled,
                     reaction: value.reactionTimeMinutes == null ? '' : String(value.reactionTimeMinutes),
                     resolution: value.resolutionTimeMinutes == null ? '' : String(value.resolutionTimeMinutes),
                 };
@@ -1614,7 +1836,7 @@ export class AdminWorkspaceComponent implements OnInit {
         return JSON.stringify({
             settings: this.settings,
             ticketTypes: this.ticketTypes,
-            archived: this.archivedTicketTypes.map(type => type.id),
+            archivedTicketTypes: this.archivedTicketTypes,
             manualAssignerUserId: this.manualAssignerUserId,
             serviceDeskHeadUserId: this.serviceDeskHeadUserId,
             allowAdminsCreateAdmins: this.allowAdminsCreateAdmins,
@@ -1626,10 +1848,10 @@ export class AdminWorkspaceComponent implements OnInit {
     private refreshDirtyBaselineIfLoaded(): void {
         if (!this.savedSettingsSnapshot
             && this.settingsLoaded
-            && this.ticketTypesLoaded
-            && (this.section !== 'settings'
-                || (this.serviceDeskHeadLoaded && this.assignmentSettingLoaded))
-            && (!['settings', 'users'].includes(this.section) || !this.tenantPolicyLoading)) {
+            && this.section === 'settings'
+            && (this.page !== 'ticket-types' || this.ticketTypesLoaded)
+            && (this.page !== 'head' || this.serviceDeskHeadLoaded)
+            && (!['admin-rights', 'security'].includes(this.page) || this.tenantPolicyLoaded)) {
             if (this.section === 'settings' && this.tenantPolicyLoaded && this.settings) {
                 this.settings.allowAdminsCreateAdmins = this.allowAdminsCreateAdmins;
             }
@@ -1639,7 +1861,6 @@ export class AdminWorkspaceComponent implements OnInit {
 
     private markSettingsClean(): void {
         this.savedSettingsSnapshot = this.settingsSnapshot();
-        this.savedServiceDeskHeadUserId = this.serviceDeskHeadUserId;
     }
 
     canDeactivate(): boolean {
@@ -1699,15 +1920,18 @@ export class AdminWorkspaceComponent implements OnInit {
 
     resetUserPassword(user: UserSummary): void {
         if (!this.canEditUser(user)) return;
-        const newPassword = prompt(`Введите новый пароль для «${user.fullName}» (не менее 8 символов):`);
-        if (newPassword === null) return;
-        if (newPassword.length < 8) {
-            this.error = 'Новый пароль должен содержать не менее 8 символов.';
-            return;
-        }
 
-        this.error = '';
-        this.notice = '';
+        this.passwordRequirements.describe().subscribe(description => {
+            const newPassword = prompt(`Введите новый пароль для «${user.fullName}».\n${description}`);
+            if (newPassword === null) return;
+
+            this.error = '';
+            this.notice = '';
+            this.saveUserPassword(user, newPassword);
+        });
+    }
+
+    private saveUserPassword(user: UserSummary, newPassword: string): void {
         this.admin.resetPassword(user.id, newPassword).subscribe({
             next: updated => {
                 this.usersList = this.usersList.map(item => item.id === updated.id ? updated : item);
@@ -1814,7 +2038,12 @@ export class AdminWorkspaceComponent implements OnInit {
             || user.roleIds.some(id => this.availableRoles.find(role => role.id === id)?.code === 'tenant_owner');
     }
 
+    get usersReadOnly(): boolean {
+        return !this.auth.isTenantOwner() && !!this.settings?.disabledDeskPermissions?.includes('users.admin');
+    }
+
     canEditUser(user: UserSummary): boolean {
+        if (this.usersReadOnly) return false;
         return !this.isTenantOwner(user) || this.auth.isTenantAdmin() || this.auth.isTenantOwner();
     }
 

@@ -1,9 +1,10 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AdminService } from '../../core/admin/admin.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { PasswordRequirementsService } from '../../core/auth/password-requirements.service';
 import { CreateAdminUserRequest, RoleSummary, UserSummary } from '../../core/admin/admin.models';
 import { DictionaryValueDto } from '../../core/dictionaries/dictionary.models';
 import { DictionaryApiService } from '../../core/dictionaries/dictionary.service';
@@ -85,14 +86,7 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
           <div class="security-grid">
             <label>Первичный пароль
               <input name="initialPassword" type="password" [(ngModel)]="form.initialPassword" autocomplete="new-password" required />
-              <small>Не менее 12 символов, с заглавной буквой и спецсимволом.</small>
-              @if (getPasswordErrors().length > 0) {
-                <div class="password-errors">
-                  @for (error of getPasswordErrors(); track error) {
-                    <p class="error-item">✘ {{ error }}</p>
-                  }
-                </div>
-              }
+              @if (passwordRequirements) { <small>{{ passwordRequirements }}</small> }
             </label>
             <label class="active-toggle"><input name="isActive" type="checkbox" [(ngModel)]="form.isActive" /><span><strong>Учётная запись активна</strong><small>Отключите, чтобы создать пользователя заблокированным.</small></span></label>
           </div>
@@ -137,7 +131,6 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
       .wide { grid-column:1/-1; }
       .security-grid { display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:18px; padding:16px; }
       .security-grid small { color:#8993a1; font-size:9px; line-height:1.5; }
-      .password-errors { margin-top:8px; padding:8px; border-radius:4px; background:#fff0ef; }
       .field-errors { margin-top:6px; padding:6px 8px; border-radius:4px; background:#fff0ef; }
       .error-item { margin:4px 0; color:#a93232; font-size:9px; line-height:1.4; }
       .error-item:first-child { margin-top:0; }
@@ -169,6 +162,8 @@ import { HttpWorkspaceApiService } from '../../core/workspace/http-workspace-api
     `],
 })
 export class UserCreateComponent implements OnInit {
+    private readonly requirements = inject(PasswordRequirementsService);
+    private readonly cdr = inject(ChangeDetectorRef);
     private readonly admin = inject(AdminService);
     private readonly auth = inject(AuthService);
     private readonly tenantSettingsApi = inject(HttpWorkspaceApiService);
@@ -181,6 +176,7 @@ export class UserCreateComponent implements OnInit {
     saving = false;
     error = '';
     notice = '';
+    passwordRequirements = '';
     selectedRoleId: number | null = null;
     allowAdminsCreateAdmins = true;
     form = this.emptyForm();
@@ -198,6 +194,7 @@ export class UserCreateComponent implements OnInit {
     }
 
     ngOnInit(): void {
+        this.loadPasswordRequirements();
         this.tenantSettingsApi.getTenantAdminCreationPolicy().subscribe({
             next: settings => {
                 this.allowAdminsCreateAdmins = settings.allowAdminsCreateAdmins;
@@ -221,6 +218,13 @@ export class UserCreateComponent implements OnInit {
         this.dictionaryApi.getValues('departments').subscribe({
             next: values => this.departmentValues = values.filter(value => !value.isArchived),
             error: err => this.error = err.message || 'Не удалось загрузить подразделения.',
+        });
+    }
+
+    private loadPasswordRequirements(): void {
+        this.requirements.describe().subscribe(description => {
+            this.passwordRequirements = description;
+            this.cdr.markForCheck();
         });
     }
 
@@ -261,8 +265,9 @@ export class UserCreateComponent implements OnInit {
                 });
             },
             error: err => {
-                this.error = err.message || 'Не удалось создать пользователя.';
+                this.error = err.error?.message || err.message || 'Не удалось создать пользователя.';
                 this.saving = false;
+                this.loadPasswordRequirements();
             },
         });
     }
@@ -278,7 +283,7 @@ export class UserCreateComponent implements OnInit {
         errors.push(...this.getFieldErrors('email'));
         errors.push(...this.getFieldErrors('username'));
         errors.push(...this.getFieldErrors('department'));
-        errors.push(...this.getPasswordErrors());
+        if (!this.form.initialPassword.trim()) errors.push('Укажите первичный пароль.');
 
         return errors;
     }
@@ -312,25 +317,6 @@ export class UserCreateComponent implements OnInit {
         if (field === 'department') {
             if (value.length < 2) errors.push('Департамент должен содержать минимум 2 символа');
             if (value.length > 100) errors.push('Департамент не должен превышать 100 символов');
-        }
-
-        return errors;
-    }
-
-    getPasswordErrors(): string[] {
-        const pwd = this.form.initialPassword;
-        const errors: string[] = [];
-
-        if (!pwd) return errors;
-
-        if (pwd.length < 12) {
-            errors.push('Пароль: минимум 12 символов');
-        }
-        if (!/[A-Z]/.test(pwd)) {
-            errors.push('Пароль: требуется заглавная буква');
-        }
-        if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(pwd)) {
-            errors.push('Пароль: требуется спецсимвол');
         }
 
         return errors;
