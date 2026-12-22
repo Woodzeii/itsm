@@ -1302,17 +1302,26 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
     }
 
     [Fact]
-    public async Task AssignmentAcceptsOnlyActiveSupportEngineers()
+    public async Task ManualAssignmentAcceptsActiveEngineersAndManagers()
     {
         await using var scope = await fixture.CreateScopeAsync();
         var service = CreateService(scope);
         var creator = await CreateUserAsync(scope.Db, "manager");
         var engineer = await CreateUserAsync(scope.Db, "agent");
+        var manager = await CreateUserAsync(scope.Db, "manager");
+        var inactiveManager = await CreateUserAsync(scope.Db, "manager", isActive: false);
         var portalUser = await CreateUserAsync(scope.Db);
         var ticket = await CreateTicketAsync(scope.Db, creator.Id);
 
+        var lookups = await service.GetLookupsAsync();
+        Assert.Contains(lookups.Assignees, assignee => assignee.Id == engineer.Id);
+        Assert.Contains(lookups.Assignees, assignee => assignee.Id == manager.Id);
+        Assert.DoesNotContain(lookups.Assignees, assignee => assignee.Id == inactiveManager.Id || assignee.Id == portalUser.Id);
+
         await Assert.ThrowsAsync<ArgumentException>(() =>
             service.AssignAsync(ticket.Id, new AssignTicketRequest { AssigneeId = portalUser.Id }, creator.Id));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.AssignAsync(ticket.Id, new AssignTicketRequest { AssigneeId = inactiveManager.Id }, creator.Id));
 
         var assigned = await service.AssignAsync(
             ticket.Id,
@@ -1321,6 +1330,14 @@ public sealed class TicketServiceIntegrationTests(TicketServiceFixture fixture)
 
         Assert.Equal(engineer.Id, assigned!.AssigneeId);
         Assert.Equal(engineer.FullName, assigned.AssigneeName);
+
+        var reassigned = await service.AssignAsync(
+            ticket.Id,
+            new AssignTicketRequest { AssigneeId = manager.Id },
+            creator.Id);
+
+        Assert.Equal(manager.Id, reassigned!.AssigneeId);
+        Assert.Equal(manager.FullName, reassigned.AssigneeName);
         Assert.True(await scope.Db.TicketAuditLogs.AnyAsync(log =>
             log.TicketId == ticket.Id && log.FieldName == "assigneeId"));
     }

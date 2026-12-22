@@ -65,6 +65,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     private readonly assigneeIds = new Map<string, number>();
     private readonly assetClassCodes = new Map<string, string>();
     private readonly assigneeNames = new Map<string, string>();
+    private assignableAssignees: BackendTicketLookups['assignees'] = [];
 
     getOverview(periodDays = 7, timeZoneId = 'UTC') {
         return this.http.get<OverviewData>(`${this.baseUrl}/dashboard/overview`, {
@@ -612,7 +613,8 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
                 for (const status of lookups.statuses) {
                     this.statusIds.set(status.name.toLocaleLowerCase(), status.id);
                 }
-                for (const assignee of lookups.assignees ?? []) {
+                this.assignableAssignees = lookups.assignees ?? [];
+                for (const assignee of this.assignableAssignees) {
                     const key = assignee.name.toLocaleLowerCase();
                     this.assigneeIds.set(key, assignee.id);
                     this.assigneeNames.set(key, assignee.name);
@@ -710,8 +712,7 @@ export class HttpWorkspaceApiService extends WorkspaceApi {
     }
 
     knownAssignableAssignees(): { id: number; name: string }[] {
-        return [...this.assigneeIds.entries()]
-            .map(([name, id]) => ({ id, name: this.assigneeNames.get(name) ?? name }))
+        return [...this.assignableAssignees]
             .sort((left, right) => left.name.localeCompare(right.name, 'ru'));
     }
 

@@ -34,7 +34,7 @@ interface SettingsSnapshot {
     imports: [CommonModule, DragDropModule, FormsModule, RouterLink],
     template: `
     <section class="page">
-      <header class="heading"><div><p class="eyebrow">Администрирование</p><h1>{{ pageTitle }}</h1></div></header>
+      <header class="heading"><div>@if (section !== 'settings') { <p class="eyebrow">Администрирование</p> }<h1>{{ pageTitle }}</h1></div></header>
       @if (error) { <p class="feedback error">{{ error }}</p> }
       @if (notice) { <p class="feedback success">{{ notice }}</p> }
 
@@ -46,7 +46,10 @@ interface SettingsSnapshot {
               <h3>{{ group.name }}</h3>
               @for (key of group.pages; track key) {
                 <a [routerLink]="key === 'general' ? '/admin/settings' : '/admin/settings/' + key"
-                   [attr.aria-current]="page === key ? 'page' : null"><span class="settings-icon" aria-hidden="true">{{ pages[key][2] }}</span><span>{{ pages[key][0] }}</span></a>
+                   [attr.aria-current]="page === key ? 'page' : null">
+                  <svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="pages[key][2]"/></svg>
+                  <span>{{ pages[key][0] }}</span>
+                </a>
               }
             } @empty { <p>Разделы не найдены</p> }
           </nav>
@@ -709,7 +712,7 @@ export class AdminWorkspaceComponent implements OnInit {
         if (this.auth.isTenantOwner() || this.auth.isTenantAdmin()) return true;
         return this.auth.isAdmin() && this.allowAdminsCreateAdmins;
     }
-    get pageTitle(): string { return { settings: 'Настройки Service Desk', forms: 'Конструктор форм', escalations: 'Процесс эскалации', reports: 'Отчёты', users: 'Управление пользователями' }[this.section]; }
+    get pageTitle(): string { return { settings: 'Настройки', forms: 'Конструктор форм', escalations: 'Процесс эскалации', reports: 'Отчёты', users: 'Управление пользователями' }[this.section]; }
     get repairOutcomeSlices(): { label: string; value: number; color: string; percentage: number }[] {
         const colors: Record<string, string> = {
             'В эксплуатацию': '#22a06b',

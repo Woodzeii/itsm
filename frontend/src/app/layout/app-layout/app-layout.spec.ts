@@ -77,7 +77,7 @@ describe('AppLayoutComponent role switch', () => {
         expect(Array.from(element.querySelector('nav[aria-label="Активы"]')!.querySelectorAll('a span'), link => link.textContent?.trim()))
             .toEqual(['Активы', 'Справочники', 'Классы активов']);
         expect(Array.from(element.querySelector('nav[aria-label="Администрирование"]')!.querySelectorAll('a span'), link => link.textContent?.trim()))
-            .toEqual(['Администрирование', 'Пользователи', 'Конструктор форм', 'Правила эскалации', 'Отчёты']);
+            .toEqual(['Настройки', 'Пользователи', 'Конструктор форм', 'Правила эскалации', 'Отчёты']);
         expect(labels).toHaveLength(12);
     });
 

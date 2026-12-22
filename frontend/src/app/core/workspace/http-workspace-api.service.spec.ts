@@ -754,6 +754,17 @@ describe('HttpWorkspaceApiService backend contract', () => {
         expect(service.resolveStatusId('в работе')).toBe(3);
         expect(service.resolveAssigneeId('Пётр Петров')).toBe(5);
         expect(service.knownAssigneeNames()).toEqual(['Пётр Петров']);
+
+        service.getTicketLookups().subscribe();
+        const manager = { id: 8, name: 'Руководитель ТП' };
+        http.expectOne(`${environment.apiBaseUrl}/tickets/lookups`).flush({
+            types: [],
+            statuses: [],
+            transitions: [],
+            assignees: [manager],
+        });
+
+        expect(service.knownAssignableAssignees()).toEqual([manager]);
     });
 
     it('unwraps paged backend users response', () => {
