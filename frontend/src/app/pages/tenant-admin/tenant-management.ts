@@ -240,7 +240,7 @@ import { TenantRecord } from '../../core/workspace/workspace.models';
       .quiet { border:1px solid var(--app-border); background:var(--app-surface-2); color:var(--app-text); }
       .danger { background:#fff0ef; color:#ae4545; }
       button:disabled { opacity:.55; cursor:default; }
-      .create-trigger { min-height:42px; padding:0 17px; }
+      .create-trigger { min-height:42px; padding:0 16px; border:0; border-radius:5px; font-size:12px; font-weight:650; }
       .edit { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:14px; margin:0 0 18px; padding:18px; }
       .edit h2 { grid-column:1/-1; margin:0; font-size:15px; }
       .panel { overflow:hidden; }

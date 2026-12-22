@@ -2034,6 +2034,25 @@ app-admin-workspace .policy-toggle small {
     line-height: 1.5;
 }
 
+app-assets-page .heading > .primary,
+app-ticket-queue .heading-actions > .primary,
+app-dictionaries .primary-button,
+app-asset-classes .header-actions > button:not(.basic-classes-button),
+app-admin-workspace .users-toolbar > button.primary,
+app-tenant-management .create-trigger,
+app-self-service-portal .portal-toolbar > button.primary,
+app-overview .primary-button {
+    min-height: 42px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 5px;
+    background: #2563eb;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
+}
+
 @keyframes modalFadeIn {
     from { opacity: 0; }
     to { opacity: 1; }

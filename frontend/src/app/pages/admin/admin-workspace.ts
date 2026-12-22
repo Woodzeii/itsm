@@ -367,7 +367,7 @@ interface SettingsSnapshot {
           @if (usersReadOnly) {
             <p class="field-note">Изменение пользователей ограничено владельцем тенанта.</p>
           } @else {
-            <div class="users-toolbar"><button class="quiet" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
+            <div class="users-toolbar"><button class="primary" type="button" routerLink="/admin/users/new">+ Добавить пользователя</button></div>
           }
           @if (usersLoading) {
             <p class="empty" style="padding:16px;">Загрузка пользователей…</p>
